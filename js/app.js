@@ -1,7 +1,7 @@
 // Main app: screens (Home / Stats / Accounts / More) and the transaction editor.
 (() => {
   const { esc, $, $$, money, short, MONTHS, pad, isoDate, today, parseDate, dayLabel, splitEmoji, colorFor, toast, sheet } = UI;
-  const APP_VERSION = 58;   // bump together with CACHE in sw.js
+  const APP_VERSION = 59;   // bump together with CACHE in sw.js
   const now = new Date();
   const S = {
     tab: 'trans', y: now.getFullYear(), m: now.getMonth(),
@@ -85,7 +85,65 @@
   const signed = (tx) => tx.type === 'income' ? tx.amount : tx.type === 'expense' ? -tx.amount : tx.type === 'adjust' ? tx.amount : 0;
   const amtClass = (tx) => tx.type === 'income' || (tx.type === 'adjust' && tx.amount >= 0) ? 'inc' : tx.type === 'transfer' ? 'tr' : 'exp';
   const sortTx = (a, b) => b.date.localeCompare(a.date) || (b.time || 0) - (a.time || 0);
-  const inPeriod = (tx, y, m) => m == null ? tx.date.startsWith(y + '-') : tx.date.startsWith(`${y}-${pad(m + 1)}`);
+  // ---------- MONTHS: a month can start on salary day ----------
+  // settings.monthDay: 1-28, 31 = the last day. A start after the 15th gets the name of the next month (26 Nov to 25 Dec = December).
+  // settings.monthFix {"2027-01": "2026-12-29"}: one month that starts on another day (at most 13 days away, so months never overlap).
+  // settings.monthOpen "2027-01": salary is late, this month starts when it comes. settings.monthNo[]: questions answered with No.
+  const FAR = 13, mday = () => D().settings.monthDay || 1, ownMonth = () => mday() > 1;
+  const daysFrom = (a, b) => Math.round((parseDate(b) - parseDate(a)) / 864e5);
+  const dm = (iso) => `${+iso.slice(8)} ${MONTHS[+iso.slice(5, 7) - 1]}`;
+  const ord = (d) => d === 31 ? 'last day' : d + (d > 3 && d < 21 ? 'th' : ['th', 'st', 'nd', 'rd'][d % 10] || 'th');
+  function usualStart(y, m, d = mday()) { const [a, b] = d > 15 ? monthOf(y, m, 1) : [y, m]; return isoDate(new Date(a, b, Math.min(d, new Date(a, b + 1, 0).getDate()))); }
+  let memo = {};   // asked for every entry, so the answers are kept for a second
+  function mStart(y, m) {
+    const s = D().settings, t = Date.now();
+    if (memo.s !== s || memo.d !== s.monthDay || memo.f !== s.monthFix || memo.o !== s.monthOpen || Math.abs(t - memo.t) > 1000) memo = { s, d: s.monthDay, f: s.monthFix, o: s.monthOpen, t, v: new Map(), e: new Map() };
+    const k = y * 12 + m; let v = memo.v.get(k); if (v) return v;
+    v = usualStart(y, m);
+    if (ownMonth()) {
+      const id = monthKey(y, m), f = (s.monthFix || {})[id], nx = addDays(today(), 1), cap = addDays(v, FAR);
+      if (f && Math.abs(daysFrom(v, f)) <= FAR) v = f; else if (s.monthOpen === id && today() >= v) v = nx < cap ? nx : cap;
+    }
+    memo.v.set(k, v); return v;
+  }
+  function mEnd(y, m) { const a = mStart(...monthOf(y, m, -1)), k = y * 12 + m; let v = memo.e.get(k); if (!v) memo.e.set(k, v = addDays(a, -1)); return v; }
+  const inPeriod = (tx, y, m) => tx.date >= mStart(y, m == null ? 0 : m) && tx.date <= mEnd(y, m == null ? 11 : m);
+  const daysIn = (y, m) => daysFrom(mStart(y, m), mEnd(y, m)) + 1;
+  // the [year, month] a day belongs to
+  function monthOfDate(iso) { const y = +iso.slice(0, 4), m = +iso.slice(5, 7) - 1; for (const b of [0, -1, 1]) { const x = monthOf(y, m, b); if (inPeriod({ date: iso }, ...x)) return x; } return [y, m]; }
+  const curMonth = () => monthOfDate(today());
+  const range = (y, m) => `${dm(mStart(y, m))} to ${dm(mEnd(y, m))}`;
+  // a month up to the same day as today in the running month
+  const sameDay = (y, m) => { const d = addDays(mStart(y, m), daysFrom(mStart(...curMonth()), today())), e = mEnd(y, m); return d < e ? d : e; };
+
+  const PAY = /salar|\bwages?\b|\bpay ?(roll|day|che(ck|que))\b/i;
+  const isSalary = (t) => t.type === 'income' && PAY.test([t.note, t.shop, (Store.category(t.categoryId) || {}).name, (Store.topCategory(t.categoryId) || {}).name].join(' '));
+  // the salary nearest to the usual first day of a month (typed or from an SMS, it is the same)
+  function salaryNear(y, m) {
+    const u = usualStart(y, m), a = addDays(u, -10), b = addDays(u, FAR), td = today();
+    return D().txs.filter(t => t.date >= a && t.date <= b && t.date <= td && isSalary(t)).sort((p, q) => Math.abs(daysFrom(u, p.date)) - Math.abs(daysFrom(u, q.date)))[0];
+  }
+  function setFix(id, date) { const s = D().settings; s.monthFix = { ...s.monthFix, [id]: date }; if (s.monthOpen === id) delete s.monthOpen; }
+  // the question for the bell: salary came on another day, or did not come yet
+  function monthAsk() {
+    const s = D().settings; if (!ownMonth() || s.monthOpen) return null;
+    const cur = curMonth(), no = s.monthNo || [], td = today();
+    for (const [y, m] of [monthOf(...cur, -1), cur]) {
+      const k = monthKey(y, m), u = usualStart(y, m); if ((s.monthFix || {})[k]) continue;
+      const pay = salaryNear(y, m);
+      if (pay) { if (pay.date !== u && !no.includes(k + pay.date)) return { y, m, k, u, pay }; continue; }
+      if (u <= td && daysFrom(u, td) < FAR && !no.includes(k) && D().txs.some(t => t.date >= addDays(td, -100) && isSalary(t))) return { y, m, k, u };
+    }
+    return null;
+  }
+  // a month kept open starts by itself when the salary is here
+  function monthSettle() {
+    const s = D().settings, id = s.monthOpen; if (!id) return;
+    const y = +id.slice(0, 4), m = +id.slice(5) - 1, u = usualStart(y, m), pay = ownMonth() && salaryNear(y, m);
+    if (ownMonth() && !pay && daysFrom(u, today()) < FAR) return;
+    if (ownMonth()) setFix(id, pay ? pay.date : addDays(u, FAR)); delete s.monthOpen; Store.save();
+    if (pay) { [S.y, S.m] = curMonth(); toast(`${FULL[m]} started on ${dm(pay.date)}, your salary day`); }
+  }
 
   // savings accounts: ticked by you, or (until you untick it) anything in a "Savings" group / named like one
   const isSavings = (a) => !!a && (a.savings === true || (a.savings !== false && !isPerson(a)
@@ -109,15 +167,16 @@
     return { inc, exp, net: inc - exp };
   }
 
-  function monthNav(label) {
+  function monthNav(label, sub = '') {
     return `<div class="month-nav"><button class="icon-btn" data-nav="-1" aria-label="Previous">‹</button>
-      <button class="month-label" data-nav="pick">${esc(label)}</button>
+      <button class="month-label" data-nav="pick">${esc(label)}${sub ? `<small>${esc(sub)}</small>` : ''}</button>
       <button class="icon-btn" data-nav="1" aria-label="Next">›</button></div>`;
   }
   function bindMonthNav(root, yearOnly = false) {
     $$('[data-nav]', root).forEach(b => b.onclick = () => {
       const v = b.dataset.nav;
-      if (v === 'pick') { S.y = now.getFullYear(); S.m = now.getMonth(); }
+      if (v === 'pick' && !yearOnly && ownMonth()) return openMonths();
+      if (v === 'pick') [S.y, S.m] = curMonth();
       else if (yearOnly) S.y += +v;
       else { S.m += +v; if (S.m < 0) { S.m = 11; S.y--; } if (S.m > 11) { S.m = 0; S.y++; } }
       render();
@@ -1304,7 +1363,7 @@
     }
     return out;
   }
-  const isThisMonth = () => { const n = new Date(); return S.y === n.getFullYear() && S.m === n.getMonth(); };
+  const isThisMonth = () => isNow(S.y, S.m);
   function budgetsCard() {
     const cats = budgetCats();
     if (!cats.length) return localStorage.getItem('budgetHint') === 'off' ? '' :
@@ -1322,14 +1381,14 @@
   }
   // what's left this month: income − spent − still to pay − savings goal. Always the real month, whatever month is on screen
   function monthLeft() {
-    const n = new Date(), y = n.getFullYear(), m = n.getMonth(), list = D().txs.filter(t => inPeriod(t, y, m)), tt = totals(list), spent = spentByTop(y, m);
-    const end = isoDate(new Date(y, m + 1, 0)), bills = subNext().filter(x => x.d <= end);   // subscriptions not paid yet
+    const [y, m] = curMonth(), list = D().txs.filter(t => inPeriod(t, y, m)), tt = totals(list), spent = spentByTop(y, m);
+    const end = mEnd(y, m), bills = subNext().filter(x => x.d <= end);   // subscriptions not paid yet
     const inCat = (id) => bills.filter(x => (x.s.categoryId && Store.topCategory(x.s.categoryId) || {}).id === id).reduce((a, x) => a + x.s.amount, 0);
     let reserve = 0;   // Need budgets not used yet (rent, bills…), without the subscriptions already counted
     for (const c of budgetCats()) if (catNw(c.id) === 'need') reserve += Math.max(0, +c.budget - (spent.get(c.id) || 0) - inCat(c.id));
     const toPay = bills.reduce((a, x) => a + x.s.amount, 0), saved = Math.max(0, savedIn(list)), goal = saveTarget() / 100 * tt.inc;
     // last month up to the same day
-    const pm = new Date(y, m - 1, 1), was = totals(D().txs.filter(t => inPeriod(t, pm.getFullYear(), pm.getMonth()) && +t.date.slice(8) <= n.getDate())).exp;
+    const pm = monthOf(y, m, 1), upto = sameDay(...pm), was = totals(D().txs.filter(t => inPeriod(t, ...pm) && t.date <= upto)).exp;
     const sofar = totals(list.filter(t => t.date <= today())).exp;
     return { inc: tt.inc, exp: tt.exp, bills, toPay, reserve, saved, goal, left: tt.inc - tt.exp - toPay - reserve - Math.max(goal, saved), was, sofar };
   }
@@ -1350,10 +1409,10 @@
   }
   function openBudgets() {
     const cats = D().categories.filter(c => c.type === 'expense' && !c.parentId && !c.deleted).sort((x, y) => x.order - y.order);
-    const n = new Date(), spent = spentByTop(n.getFullYear(), n.getMonth());
+    const cur = curMonth(), spent = spentByTop(...cur);
     // average of the last 3 full months, as a hint
     const avg = new Map();
-    for (let i = 1; i <= 3; i++) { const d = new Date(n.getFullYear(), n.getMonth() - i, 1); for (const [k, v] of spentByTop(d.getFullYear(), d.getMonth())) avg.set(k, (avg.get(k) || 0) + v / 3); }
+    for (let i = 1; i <= 3; i++) { for (const [k, v] of spentByTop(...monthOf(...cur, i))) avg.set(k, (avg.get(k) || 0) + v / 3); }
     sheet(`<div class="sheet-body bud-sheet"><h3>Monthly budgets</h3><p class="muted small">Leave empty for no budget. The grey number is what you spent on average over the last 3 months.</p>
       ${cats.map(c => { const e = splitEmoji(c.name); return `<div class="bud-edit"><span class="bud-e">${e.emoji || '🏷️'}</span><span class="bud-name">${esc(e.label)}
         <small>this month ${money(spent.get(c.id) || 0, false)} · avg ${money(Math.round(avg.get(c.id) || 0), false)}</small></span>
@@ -1414,15 +1473,15 @@
   // day dots: wants spending per day vs a daily wants allowance (income × wants share ÷ days)
   function wantsAllowance(y, m) {
     let inc = totals(D().txs.filter(t => inPeriod(t, y, m))).inc;
-    if (!inc) { const p = new Date(y, m - 1, 1); inc = totals(D().txs.filter(t => inPeriod(t, p.getFullYear(), p.getMonth()))).inc; }
-    return inc * Math.max(0, 50 - saveTarget()) / 100 / new Date(y, m + 1, 0).getDate();
+    if (!inc) inc = totals(D().txs.filter(t => inPeriod(t, ...monthOf(y, m, 1)))).inc;
+    return inc * Math.max(0, 50 - saveTarget()) / 100 / daysIn(y, m);
   }
   function dayStates(y, m) {
-    const days = new Date(y, m + 1, 0).getDate(), allow = wantsAllowance(y, m), td = today(), wants = {};
+    const days = daysIn(y, m), from = mStart(y, m), allow = wantsAllowance(y, m), td = today(), wants = {};
     for (const t of D().txs) if (t.type === 'expense' && inPeriod(t, y, m) && nwOf(t) === 'want') wants[t.date] = (wants[t.date] || 0) + t.amount;
     const out = [];
-    for (let i = 1; i <= days; i++) {
-      const ds = `${y}-${pad(m + 1)}-${pad(i)}`, w = wants[ds] || 0;
+    for (let i = 0; i < days; i++) {
+      const ds = addDays(from, i), w = wants[ds] || 0;
       out.push({ ds, w, st: ds > td ? 'future' : !allow ? 'none' : w === 0 ? 'zero' : w <= allow ? 'ok' : 'over' });
     }
     return { out, allow };
@@ -1430,8 +1489,8 @@
   function greenStreak() {
     let n = 0, day = today(); const cache = {};
     for (let i = 0; i < 400; i++) {
-      const y = +day.slice(0, 4), m = +day.slice(5, 7) - 1, k = y + '-' + m;
-      const st = (cache[k] || (cache[k] = dayStates(y, m))).out[+day.slice(8) - 1].st;
+      const [y, m] = monthOfDate(day), k = y + '-' + m;
+      const st = (cache[k] || (cache[k] = dayStates(y, m))).out[daysFrom(mStart(y, m), day)].st;
       if (st !== 'ok' && st !== 'zero') break;
       n++; day = addDays(day, -1);
     }
@@ -1440,9 +1499,9 @@
   // skipped jar: money you didn't spend, waiting to be moved to savings
   const skips = () => D().skips || (D().skips = []);
   function jarPending() {
-    const n = new Date(), cur = today().slice(0, 7), last = dstr(new Date(n.getFullYear(), n.getMonth() - 1, 1)).slice(0, 7);
-    const items = skips().filter(s => !s.moved && !s.gone && s.date.slice(0, 7) >= last);
-    return { items, total: items.reduce((a, s) => a + s.amount, 0), old: items.some(s => s.date.slice(0, 7) < cur) };
+    const now = curMonth(), cur = mStart(...now), last = mStart(...monthOf(...now, 1));
+    const items = skips().filter(s => !s.moved && !s.gone && s.date >= last);
+    return { items, total: items.reduce((a, s) => a + s.amount, 0), old: items.some(s => s.date < cur) };
   }
   const savingsAcc = () => {
     const savs = D().accounts.filter(x => !x.hidden && isSavings(x));
@@ -1564,7 +1623,7 @@
   function openSaving() {
     const ls = logStreak(), gs = greenStreak(), { out, allow } = dayStates(S.y, S.m);
     const cnt = (st) => out.filter(d => d.st === st).length;
-    const monthSkips = skips().filter(s => s.date.slice(0, 7) === today().slice(0, 7)).reduce((a, s) => a + s.amount, 0);
+    const monthSkips = skips().filter(s => inPeriod(s, ...curMonth())).reduce((a, s) => a + s.amount, 0);
     sheet(`<div class="sheet-body saving-sheet"><h3>🐷 Your saving game</h3>
       <div class="sg-row"><span class="sg-big">🔥 ${ls.n}</span><span><b>day logging streak</b><small>${ls.today ? 'Done for today ✓' : 'Add something today (or tap below) to keep it'}</small></span></div>
       <div class="sg-row"><span class="sg-big">🟢 ${gs}</span><span><b>days in a row under budget on wants</b><small>${allow ? `Your wants budget is about ${money(Math.round(allow), false)} a day (${Math.max(0, 50 - saveTarget())}% of income)` : 'Starts once you add income'}</small></span></div>
@@ -1720,9 +1779,11 @@
     const cmp = !s.was ? '' : Math.abs(d) < 1 ? ' · same as last month by today' : ` · <b class="${d > 0 ? 'inc' : 'exp'}">${money(Math.abs(d), false)} ${d > 0 ? 'less' : 'more'}</b> than last month by today`;
     const big = !s.inc ? [money(s.exp, false), 'spent this month', ''] : s.left >= 0 ? [money(s.left, false), 'left this month', 'ok'] : [money(-s.left, false), 'over your plan this month', 'bad'];
     const no = (a) => lastNo(a) && !a.name.includes(lastNo(a)) ? '•• ' + lastNo(a) : ((D().groups.find(g => g.id === a.groupId) || {}).name || '').replace(/^accounts?$/i, '');
-    return `<header class="top"><h1>${MONTH_FULL[new Date().getMonth()]}</h1>
+    const [cy, cm] = curMonth(), own = ownMonth(), open = D().settings.monthOpen === monthKey(...monthOf(cy, cm, -1)), gone = daysFrom(mStart(cy, cm), today()), to = daysFrom(today(), mEnd(cy, cm)) + 1;
+    if (own && s.inc && s.left >= 0) big[1] = open ? 'left until your salary comes' : 'left until salary day';
+    return `<header class="top">${own ? `<button class="top-mo" id="home-mo"><h1>${MONTH_FULL[cm]} <span>▼</span></h1><small>${range(cy, cm)}</small></button>` : `<h1>${MONTH_FULL[cm]}</h1>`}
         <button class="icon-btn bell" id="bell" aria-label="To do${todo ? ', ' + todo : ''}">🔔${todo ? `<i>${todo}</i>` : ''}</button></header>
-      <div class="home-hero ${big[2]}"><button class="hh-main" id="left-open"><b class="hh-big">${big[0]}</b><span>${big[1]}</span><small>${s.inc ? `Spent ${money(s.exp, false)} this month${cmp}` : `Add your income to see what is left${cmp}`}</small></button>
+      <div class="home-hero ${big[2]}"><button class="hh-main" id="left-open"><b class="hh-big">${big[0]}</b><span>${big[1]}</span><small>${s.inc ? `Spent ${money(s.exp, false)} this month${cmp}` : `Add your income to see what is left${cmp}`}</small>${own ? `<em class="hh-bar"><i style="width:${Math.round(gone / (gone + to) * 100)}%"></i></em><small>${open ? 'Waiting for your salary' : `${to} day${to === 1 ? '' : 's'} left`}</small>` : ''}</button>
         ${nx && nx.n <= 31 ? `<button class="hh-next" id="next-sub">${subIcon(nx.s)}<span><b>${esc(nx.s.name)}</b> ${money(nx.s.amount, false)}</span><small>${nx.n < 0 ? 'was due ' : ''}${subWhen(nx.n)}</small></button>` : ''}</div>
       ${accs.length ? `<div class="home-lbl">Accounts <button id="accs-all">See all</button></div>
       <div class="home-accs">${accs.map(a => `<button class="home-acc" data-hacc="${esc(a.id)}"><span>${accBadge(a)}<span>${esc(splitEmoji(a.name).emoji ? splitEmoji(a.name).label : a.name)}<small>${esc(no(a))}</small></span></span><b class="${(bal[a.id] || 0) < 0 ? 'exp' : ''}">${money(bal[a.id] || 0, false)}</b></button>`).join('')}</div>` : ''}
@@ -1732,10 +1793,10 @@
   function bindHome(root) {
     bindTxRows(root);
     const on = (id, fn) => { const b = $(id, root); if (b) b.onclick = fn; };
-    on('#bell', () => goPage('todo')); on('#left-open', openLeft); on('#next-sub', openSubs);
+    on('#bell', () => goPage('todo')); on('#left-open', openLeft); on('#home-mo', () => openMonths(...curMonth())); on('#next-sub', openSubs);
     on('#accs-all', () => { S.tab = 'accounts'; window.scrollTo(0, 0); render(); });
     on('#list-all', () => {   // opens on the month of the newest entry
-      const l = newest()[0]; if (l) { S.y = +l.date.slice(0, 4); S.m = +l.date.slice(5, 7) - 1; }
+      const l = newest()[0]; if (l) [S.y, S.m] = monthOfDate(l.date);
       goPage('list');
     });
     $$('[data-hacc]', root).forEach(b => b.onclick = () => openAccount(b.dataset.hacc));
@@ -1749,7 +1810,12 @@
   function todoList() {
     const out = [], n = smsFresh().length, nc = noCat().length, rem = dueReminder(), off = balOff(), names = shopAsk(), bals = Store.balances();
     const about = (s, low) => { const a = Store.account(s.accountId), b = a ? bals[a.id] || 0 : 0; return `${esc(s.fx ? s.fx + ' · ' : '')}About ${money(s.amount, false)}${a ? ' from ' + esc(accLabel(a)) : ''}${low && a && b < s.amount ? ` · ⚠️ the app shows only ${money(b, false)} there` : ''}`; };
-    const rec = recapDue(); if (rec) out.push({ e: '🎉', t: `Your ${FULL[rec.m]} is ready`, s: 'What you spent and saved', u: 'See', go: () => openRecap(rec.y, rec.m), hide: () => recapSeen(rec.y, rec.m) });
+    const q = monthAsk(); if (q) {
+      const say = async (f) => { f(D().settings); await Store.save(); [S.y, S.m] = curMonth(); render(); }, no = (id) => () => say(s => { s.monthNo = [...(s.monthNo || []), id].slice(-30); });
+      if (q.pay) { const a = Store.account(q.pay.accountId); out.push({ e: '💰', t: `Salary came on ${UI.DAYS[parseDate(q.pay.date).getDay()]}, ${dm(q.pay.date)}`, s: `${money(q.pay.amount, false)}${a ? ' to ' + esc(accLabel(a)) : ''}. Start ${FULL[q.m]} from this day?`, yes: 'Yes, start it', no: `No, keep ${dm(q.u)}`, go: () => say(() => setFix(q.k, q.pay.date)), hide: no(q.k + q.pay.date) }); }
+      else out.push({ e: '⏳', t: 'No salary yet', s: `Salary day was ${dm(q.u)}. Keep ${FULL[monthOf(q.y, q.m, 1)[1]]} open until it comes? If you have it, add it with ＋ → Income → Salary.`, yes: 'Yes, keep it open', no: `No, start ${FULL[q.m]}`, go: () => say(s => { s.monthOpen = q.k; }), hide: no(q.k) });
+    }
+    const rec = !(q && !q.pay) && recapDue(); if (rec) out.push({ e: '🎉', t: `Your ${FULL[rec.m]} is ready`, s: 'What you spent and saved', u: 'See', go: () => openRecap(rec.y, rec.m), hide: () => recapSeen(rec.y, rec.m) });
     if (n) out.push({ e: '📩', t: `${n} new bank SMS`, s: n > 1 ? 'Tick them and add together' : 'Check it and add it', u: 'Add', go: openSmsInbox });
     const same = smsSame().length; if (same) out.push({ e: '🔗', t: `${same} payment${same > 1 ? 's' : ''} you already added`, s: 'The bank SMS can add the shop', u: 'Merge', go: openSmsInbox });
     for (const c of newCards()) out.push({ e: '💳', t: '1 card to link', s: `Card ••${esc(c)}: which account?`, u: 'Link', go: () => linkCard(c) });
@@ -1770,6 +1836,7 @@
       ${todos.some(x => !x.soft) ? '' : '<div class="todo-ok">🎉<b>All done</b><small>Nothing needs you now.</small></div>'}
       ${todos.map((x, i) => {
         const h = x.part && x.part !== part ? `<div class="todo-lbl">${x.part}</div>` : ''; part = x.part;
+        if (x.yes) return `${h}<div class="todo ask"><div class="todo-go"><i>${x.e}</i><span><b>${x.t}</b><small>${x.s}</small></span></div><div class="todo-two"><button class="yes" data-todo="${i}">${x.yes}</button><button data-todo-x="${i}">${x.no}</button></div></div>`;
         return `${h}<div class="todo"><button class="todo-go" data-todo="${i}"><i>${x.e}</i><span><b>${x.t}</b><small>${x.s}</small></span><u>${x.u} ›</u></button>${x.hide ? `<button class="rem-x" data-todo-x="${i}" aria-label="Hide">✕</button>` : ''}</div>`;
       }).join('')}`;
   }
@@ -1840,7 +1907,7 @@
     const periodLbl = F.period === 'all' ? 'All time' : F.period === 'year' ? `${S.y}` : `${MONTHS[S.m]} ${S.y}`;
     return `<header class="top">
         ${S.searching ? `<input class="search-in" id="search" placeholder="Search notes, categories, accounts…" value="${esc(S.search)}">`
-                      : monthNav(`${MONTHS[S.m]} ${S.y}`)}
+                      : monthNav(`${MONTHS[S.m]} ${S.y}`, ownMonth() ? range(S.y, S.m) : '')}
         <span class="top-btns">
           ${S.searching ? '' : `<button class="icon-btn" id="cal-btn" aria-label="${S.homeMode === 'calendar' ? 'List' : 'Calendar'}">${S.homeMode === 'calendar' ? '📋' : '📅'}</button>`}
           <button class="icon-btn filter-btn ${fc ? 'on' : ''}" id="filter-btn" aria-label="Filter"><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h16l-6 7.5V19l-4 1.5v-8z"/></svg>${fc ? `<i class="badge">${fc}</i>` : ''}</button>
@@ -1886,14 +1953,14 @@
     const imp = $('#empty-import', root); if (imp) imp.onclick = () => $('#file-import').click();
   }
   function calendar(list) {
-    const first = new Date(S.y, S.m, 1), days = new Date(S.y, S.m + 1, 0).getDate();
+    const from = mStart(S.y, S.m), days = daysIn(S.y, S.m);
     const by = {};
     list.forEach(t => { const d = by[t.date] || (by[t.date] = { inc: 0, exp: 0 }); if (t.type === 'income') d.inc += t.amount; if (t.type === 'expense') d.exp += t.amount; });
     let cells = UI.DAYS.map(d => `<div class="cal-h">${d[0]}</div>`).join('');
-    for (let i = 0; i < first.getDay(); i++) cells += '<div></div>';
-    for (let d = 1; d <= days; d++) {
-      const key = `${S.y}-${pad(S.m + 1)}-${pad(d)}`, v = by[key];
-      cells += `<button class="cal-d ${key === today() ? 'today' : ''}" data-day="${key}"><span>${d}</span>
+    for (let i = 0; i < parseDate(from).getDay(); i++) cells += '<div></div>';
+    for (let i = 0; i < days; i++) {
+      const key = addDays(from, i), d = +key.slice(8), v = by[key];
+      cells += `<button class="cal-d ${key === today() ? 'today' : ''}" data-day="${key}"><span${ownMonth() && (!i || d === 1) ? ` class="mo">${dm(key)}` : `>${d}`}</span>
         ${v && v.inc ? `<small class="inc">${short(v.inc)}</small>` : ''}${v && v.exp ? `<small class="exp">${short(v.exp)}</small>` : ''}</button>`;
     }
     return `<div class="cal">${cells}</div>`;
@@ -1989,9 +2056,9 @@
     }
 
     S._donut = { items, sum };
-    return `<header class="top">${monthNav(yearOnly ? `${S.y}` : `${MONTHS[S.m]} ${S.y}`)}
+    return `<header class="top">${monthNav(yearOnly ? `${S.y}` : `${MONTHS[S.m]} ${S.y}`, !yearOnly && ownMonth() ? range(S.y, S.m) : '')}
         <div class="seg tiny"><button data-sm="month" class="${!yearOnly ? 'on' : ''}">Month</button><button data-sm="year" class="${yearOnly ? 'on' : ''}">Year</button></div></header>
-      ${!yearOnly && !parent && list.some(t => t.type === 'expense') && new Date(S.y, S.m + 1, 1) <= new Date() ? `<button class="recap-link" id="recap-open">🎉 Your ${FULL[S.m]} in short ›</button>` : ''}
+      ${!yearOnly && !parent && list.some(t => t.type === 'expense') && mEnd(S.y, S.m) < today() ? `<button class="recap-link" id="recap-open">🎉 Your ${FULL[S.m]} in short ›</button>` : ''}
       ${yearOnly || parent ? '' : savingCard() + budgetsLine()}
       <div class="seg big">
         <button data-st="income" class="${type === 'income' ? 'on inc-on' : ''}">Income<b>${money(tt.inc, false)}</b></button>
@@ -2065,7 +2132,7 @@
   const FULL = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
   const sumOf = (l) => l.reduce((s, t) => s + t.amount, 0);
   const monthOf = (y, m, back = 0) => { const d = new Date(y, m - back, 1); return [d.getFullYear(), d.getMonth()]; };
-  const isNow = (y, m) => { const n = new Date(); return y === n.getFullYear() && m === n.getMonth(); };
+  const isNow = (y, m) => { const [a, b] = curMonth(); return y === a && m === b; };
   // a list of entries; tapping one opens it (and closes the pages under it)
   function txSheet(title, list) {
     sheet(`<div class="sheet-body"><h3>${title}</h3><p class="muted">${list.length} ${list.length === 1 ? 'entry' : 'entries'} · ${money(sumOf(list))}</p></div>
@@ -2092,8 +2159,8 @@
     const top = Store.topCategory(id), isSub = top && top.id !== id, name = splitEmoji(c.name).label;
     const mine = D().txs.filter(t => { if (t.type !== type) return false; if (isSub) return t.categoryId === id; const p = Store.topCategory(t.categoryId); return p && p.id === id; });
     const inM = (back) => { const [a, b] = monthOf(y, m, back); return mine.filter(t => inPeriod(t, a, b)); };
-    const live = isNow(y, m), day = new Date().getDate(), [py, pm] = monthOf(y, m, 1), upto = (l) => live ? l.filter(t => +t.date.slice(8) <= day) : l;
-    const list = inM(0).sort(sortTx), now = sumOf(upto(list)), was = sumOf(upto(inM(1))), diff = now - was, lastDay = Math.min(day, new Date(py, pm + 1, 0).getDate());
+    const live = isNow(y, m), [py, pm] = monthOf(y, m, 1), end = today(), pend = sameDay(py, pm), upto = (l, e) => live ? l.filter(t => t.date <= e) : l;
+    const list = inM(0).sort(sortTx), now = sumOf(upto(list, end)), was = sumOf(upto(inM(1), pend)), diff = now - was, whole = (a, b) => ownMonth() ? range(a, b) : 'whole month';
     const pts = [5, 4, 3, 2, 1, 0].map(b => ({ l: MONTHS[monthOf(y, m, b)[1]], v: b ? sumOf(inM(b)) : now }));
     const bars = (rows) => { const max = Math.max(1, ...rows.map(r => r.v)); return rows.map(r => `<${r.go ? 'button' : 'div'} class="cp-bar" ${r.go || ''}>${r.icon}<span>${esc(r.n)}<u style="width:${Math.max(2, r.v / max * 100)}%"></u></span><b>${money(r.v, false)}</b></${r.go ? 'button' : 'div'}>`).join(''); };
     // where the money went inside this category
@@ -2107,7 +2174,7 @@
     const when = live ? 'this month' : `in ${FULL[m]}`, box = (a, v, b) => `<div><small>${a}</small><b>${money(v, false)}</b><small>${b}</small></div>`;
     sheet(`<div class="same cp"><div class="add-top"><button class="add-x" data-a="back" aria-label="Back">‹</button>${Icons.tile(Icons.forName(c.name, type), 'sm', 20, splitEmoji(c.name).emoji || splitEmoji(top.name).emoji)}<h3>${esc(name)}</h3></div>
       <div class="same-mid">
-        <div class="cp-two">${live ? box('This month', now, `up to ${day} ${MONTHS[m]}`) + box('Last month', was, `up to ${lastDay} ${MONTHS[pm]}`) : box(`${FULL[m]}`, now, 'whole month') + box(`${FULL[pm]}`, was, 'whole month')}</div>
+        <div class="cp-two">${live ? box('This month', now, `up to ${dm(end)}`) + box('Last month', was, `up to ${dm(pend)}`) : box(`${FULL[m]}`, now, whole(y, m)) + box(`${FULL[pm]}`, was, whole(py, pm))}</div>
         <p class="cp-diff">${!was && !now ? `Nothing here ${when}.` : !was ? `Nothing ${live ? 'last month by the same day' : 'in ' + FULL[pm]}` : Math.abs(diff) < 0.5 ? `The same as ${live ? 'last month by the same day' : FULL[pm]}` : `${moreLess(diff, type)} than ${live ? 'last month by the same day' : FULL[pm]}`}</p>
         <div class="card"><div class="card-h">Last 6 months <small class="muted" id="cp-mo">${live ? MONTHS[m] + ' so far' : 'tap a month'}</small></div>${sixLine(pts, live)}</div>
         ${subRows.length > 1 || (subRows[0] && subRows[0].go) ? `<div class="card"><div class="card-h">Inside ${esc(name)} <small class="muted">${when}</small></div>${bars(subRows)}</div>` : ''}
@@ -2120,6 +2187,64 @@
         $$('[data-shop]', el).forEach(b => b.onclick = () => { const l = list.filter(t => (shopIn(t) || {}).k === b.dataset.shop); txSheet(esc(shops.find(x => x.k === b.dataset.shop).n), l); });
         $$('[data-mo]', el).forEach(g => g.onclick = () => { const i = +g.dataset.mo; $$('[data-mo]', el).forEach(x => x.classList.toggle('on', x === g)); $('#cp-mo', el).textContent = `${pts[i].l}${live && i === 5 ? ' so far' : ''}: ${money(pts[i].v, false)}`; });
       } });
+  }
+
+  // ---------- MY MONTH: the usual day, and one month that is different ----------
+  function openMonthDay() {
+    let d = mday(); const [y, m] = curMonth(), ny = monthOf(y, m, -1);
+    sheet('<div class="sheet-body md-sheet"></div>', { onMount: (el, close) => {
+      const box = el.querySelector('.md-sheet'), line = ([a, b]) => `<b>${FULL[b]}</b> will be ${dm(usualStart(a, b, d))} to ${dm(addDays(usualStart(...monthOf(a, b, -1), d), -1))}`;
+      const paint = () => {
+        box.innerHTML = `<h3>📅 My month starts on</h3><p class="muted small">Pick your salary day. Your entries stay the same.</p>
+          <div class="md-days">${Array.from({ length: 28 }, (_, i) => `<button data-d="${i + 1}" class="${d === i + 1 ? 'on' : ''}">${i + 1}</button>`).join('')}</div>
+          <button class="md-last ${d === 31 ? 'on' : ''}" data-d="31">Last day of the month</button>
+          <p class="md-eg">${line([y, m])}<br>${line(ny)}</p><button class="save-big" data-a="save">Save</button>`;
+        $$('[data-d]', box).forEach(b => b.onclick = () => { d = +b.dataset.d; paint(); });
+        box.querySelector('[data-a=save]').onclick = async () => {
+          const s = D().settings; if (d !== mday()) delete s.monthOpen;
+          if (d > 1) s.monthDay = d; else delete s.monthDay;
+          await Store.save(); [S.y, S.m] = curMonth(); close(); render(); toast(d > 1 ? `Your month starts on the ${ord(d)}` : 'Your month starts on the 1st');
+        };
+      };
+      paint();
+    } });
+  }
+  function openMonths(y = S.y, m = S.m) {
+    const cur = curMonth(), key = ([a, b]) => monthKey(a, b), list = [-1, 0, 1, 2, 3, 4].map(b => monthOf(...cur, b));
+    if (!list.some(x => key(x) === monthKey(y, m))) list.push([y, m]);
+    list.sort((a, b) => key(b).localeCompare(key(a)));
+    sheet('<div class="sheet-body mo-sheet"></div>', { onMount: (el, close) => {
+      const box = el.querySelector('.mo-sheet'), s = D().settings, nk = key(list.find(x => isNow(...x)) || cur);
+      const paint = () => {
+        const k = monthKey(y, m), later = k > nk;
+        box.innerHTML = `<h3>Your months</h3>${list.map(x => { const q = key(x), w = q === nk ? ' · now' : q > nk ? ' · next' : '';
+          return `<button class="big-row ${q === k ? 'on' : ''}" data-mk="${q}">${Icons.tile('tag', 'menu-ic', 22, '📅')}<span>${FULL[x[1]]}${x[0] !== cur[0] ? ' ' + x[0] : ''}<small>${s.monthOpen === q ? 'Starts when your salary comes' : range(...x) + w + ((s.monthFix || {})[q] && mStart(...x) !== usualStart(...x) ? ' · changed' : '')}</small></span>${q === k ? '<u>✓</u>' : ''}</button>`; }).join('')}
+          <button class="save-big" data-a="ch">✏️ Change when ${FULL[m]} starts</button>${later ? '' : `<button class="btn block" data-a="see">See ${FULL[m]}</button>`}
+          <p class="muted small center">The other months keep the ${ord(mday())}.</p>`;
+        $$('[data-mk]', box).forEach(b => b.onclick = () => { y = +b.dataset.mk.slice(0, 4); m = +b.dataset.mk.slice(5) - 1; paint(); });
+        box.querySelector('[data-a=ch]').onclick = () => { close(); setTimeout(() => openMonthStart(y, m), 240); };
+        const see = box.querySelector('[data-a=see]'); if (see) see.onclick = () => { close(); Object.assign(S, { y, m }); if (S.tab === 'trans' && S.page !== 'list') Object.assign(S, { tab: 'stats', statsMode: 'month', statsParent: null }); window.scrollTo(0, 0); render(); };
+      };
+      paint();
+    } });
+  }
+  // one month starts earlier or later than usual; the month before it ends the day before
+  function openMonthStart(y, m) {
+    const u = usualStart(y, m), lo = addDays(u, -FAR), hi = addDays(u, FAR), pm = monthOf(y, m, 1); let v = mStart(y, m), cy = +v.slice(0, 4), cm = +v.slice(5, 7) - 1;
+    sheet('<div class="sheet-body day-sheet"></div>', { onMount: (el, close) => {
+      const box = el.querySelector('.day-sheet'), key = (d) => `${cy}-${pad(cm + 1)}-${pad(d)}`;
+      const paint = () => {
+        const first = new Date(cy, cm, 1).getDay(), days = new Date(cy, cm + 1, 0).getDate();
+        box.innerHTML = `<h3>When does ${FULL[m]} start?</h3><p class="muted small">Usually ${dm(u)}. Salary early or late? Pick the real day.</p>
+          <div class="day-m"><button data-mv="-1" aria-label="Month before" ${key(1) <= lo ? 'disabled' : ''}>‹</button><b>${FULL[cm]} ${cy}</b><button data-mv="1" aria-label="Next month" ${key(days) >= hi ? 'disabled' : ''}>›</button></div>
+          <div class="day-cal">${UI.DAYS.map(x => `<i>${x[0]}</i>`).join('')}${'<span></span>'.repeat(first)}${Array.from({ length: days }, (_, i) => key(i + 1)).map((k, i) => `<button data-day="${k}" class="${k === v ? 'on' : ''} ${k === u ? 'now' : ''}" ${k < lo || k > hi ? 'disabled' : ''}>${i + 1}</button>`).join('')}</div>
+          <p class="md-eg"><b>${FULL[pm[1]]}</b> becomes ${dm(mStart(...pm))} to ${dm(addDays(v, -1))}<br><b>${FULL[m]}</b> becomes ${dm(v)} to ${dm(mEnd(y, m))}</p><button class="save-big" data-a="save">Save</button>`;
+        $$('[data-day]', box).forEach(b => b.onclick = () => { v = b.dataset.day; paint(); });
+        $$('[data-mv]', box).forEach(b => b.onclick = () => { [cy, cm] = monthOf(cy, cm, -b.dataset.mv); paint(); });
+        box.querySelector('[data-a=save]').onclick = async () => { setFix(monthKey(y, m), v); await Store.save(); close(); render(); toast(`${FULL[m]} starts on ${dm(v)}`); };
+      };
+      paint();
+    } });
   }
 
   // ---------- MONTHLY RECAP ----------
@@ -2135,8 +2260,8 @@
   }
   // the month that just ended, in the first 10 days of the new one, until you looked at it
   function recapDue() {
-    const n = new Date(); if (n.getDate() > 10) return null;
-    const [y, m] = monthOf(n.getFullYear(), n.getMonth(), 1); if (localStorage.getItem('recapSeen') === monthKey(y, m)) return null;
+    const cur = curMonth(); if (daysFrom(mStart(...cur), today()) > 9) return null;
+    const [y, m] = monthOf(...cur, 1); if (localStorage.getItem('recapSeen') === monthKey(y, m)) return null;
     return D().txs.filter(t => t.type === 'expense' && inPeriod(t, y, m)).length >= 3 ? { y, m } : null;
   }
   const recapSeen = (y, m) => { const k = monthKey(y, m); if (k > (localStorage.getItem('recapSeen') || '')) localStorage.setItem('recapSeen', k); };
@@ -2387,6 +2512,7 @@
         <button id="m-restore">${Icons.tile('restore', 'menu-ic')}<span>Restore backup file<small>Load a .json backup made by this app</small></span></button>
         ${Tidy.needed(d) ? `<button id="m-tidy">${Icons.tile('wand', 'menu-ic')}<span>Tidy up categories<small>Simpler, cleaner categories — see every change first</small></span></button>` : ''}
         <button id="m-subs">${Icons.tile('ticket', 'menu-ic', 22, '🔁')}<span>Subscriptions<small>${subList().length ? `${subList().length} tracked · next: ${esc((() => { const n = subList().map(s => [subDue(s), s.name]).sort()[0]; return n[1] + ', ' + dayLabel(n[0]); })())}` : 'Monthly bills, with a reminder the day before'}</small></span></button>
+        <button id="m-month">${Icons.tile('tag', 'menu-ic', 22, '📅')}<span>My month starts on<small>${ownMonth() ? `The ${ord(mday())}${mday() === 31 ? ' of the month' : ''}` : 'The 1st · tap to use your salary day'}</small></span></button>
         <button id="m-cats">${Icons.tile('tag', 'menu-ic')}<span>Categories<small>Add, rename or remove categories</small></span></button>
         <div class="theme-row"><span class="theme-lbl">${Icons.tile('palette', 'menu-ic')}Look</span><div class="seg small theme-seg">${[['light', '☀️ Light'], ['dark', '🌙 Dark'], ['auto', '📱 Auto']].map(([v, l]) => `<button data-theme-pick="${v}" class="${(localStorage.getItem('theme') || 'light') === v ? 'on' : ''}">${l}</button>`).join('')}</div></div>
         <div class="theme-row"><span class="theme-lbl">${Icons.tile('text', 'menu-ic', 20, '🔠')}Size</span><div class="seg small theme-seg">${[['compact', 'Compact'], ['comfy', 'Bigger']].map(([v, l]) => `<button data-size-pick="${v}" class="${(localStorage.getItem('size') || 'compact') === v ? 'on' : ''}">${l}</button>`).join('')}</div></div>
@@ -2554,6 +2680,7 @@
 
   function bindMore(root) {
     const msc = $("#m-scan", root); if (msc) msc.onclick = startScan;
+    $('#m-month', root).onclick = openMonthDay;
     const mno = $('#m-nosms', root); if (mno) mno.onclick = () => sheet(`<div class="sheet-body"><h3>🔍 Scan messages</h3><p>This is the website version of Pocket Ledger, and a website can't read SMS, also when it is installed as an app.</p>
       <p>The Android version can. The two apps don't share entries: make a backup here, then restore it there.</p><p class="muted">Here you can still copy one SMS: tap <b>＋</b>, then <b>More</b>, then <b>Fill from a bank SMS</b>.</p>
       <div class="row-btns"><button class="btn primary" data-a="ok">OK</button></div></div>`, { onMount: (el, close) => { el.querySelector('[data-a=ok]').onclick = close; } });
@@ -2968,7 +3095,7 @@
             note: 'Transfer fee' + (out.note ? ' · ' + out.note : ''), time: out.time + 1, feeOf: out.id, nw: (prevFee && prevFee.nw) || 'need' });
         } else if (prevFee) await Store.deleteTx(prevFee.id);
         localStorage.setItem('lastAcc_' + st.type, st.accountId);
-        S.y = +out.date.slice(0, 4); S.m = +out.date.slice(5, 7) - 1;
+        [S.y, S.m] = monthOfDate(out.date);
         close(); toast(dup ? 'Duplicated for today' : editing ? 'Updated' : mode === 'again' ? 'Saved ✓ Add the next one' : 'Saved'); render();
         if (mode === 'again') setTimeout(() => openEditor(null, out.date, null, null, out.type), 240);
         else if (repeat && out.type === 'expense') setTimeout(() => editSub(null, D().txs.find(t => t.id === out.id) || out), 260);
@@ -3067,10 +3194,11 @@
         const ok = cur.txs.length === 0 || await UI.confirm('Replace all data?',
           `“${f.name}” has ${inc.txs.length} transactions. This replaces the ${cur.txs.length} transactions now in this app.`, 'Replace', true);
         if (!ok) return;
+        for (const k of ['monthDay', 'monthFix', 'monthNo']) if (cur.settings[k]) inc.settings[k] = cur.settings[k];
         await Store.replace(inc);
         await Store.setBlob('mmTemplate', bytes);
         const latest = inc.txs.reduce((m, t) => t.date > m ? t.date : m, '');
-        if (latest) { S.y = +latest.slice(0, 4); S.m = +latest.slice(5, 7) - 1; }
+        if (latest) [S.y, S.m] = monthOfDate(latest);
         goPage('home');
         toast(`Imported ${inc.txs.length} transactions ✓`);
         return;
@@ -3145,6 +3273,7 @@
   function render() {
     const view = $('#view');
     document.body.classList.toggle('setup', inSetup());
+    monthSettle();
     const [v, b] = views[S.tab];
     view.innerHTML = v();
     b(view);
@@ -3186,10 +3315,10 @@
 
   Store.load().then(() => {
     // open on the month with the latest data if current month is empty
-    const d = D();
+    const d = D(); [S.y, S.m] = curMonth();
     if (d.txs.length && !d.txs.some(t => inPeriod(t, S.y, S.m))) {
       const latest = d.txs.reduce((m, t) => t.date > m ? t.date : m, '');
-      S.y = +latest.slice(0, 4); S.m = +latest.slice(5, 7) - 1;
+      [S.y, S.m] = monthOfDate(latest);
     }
     render();
     armAutoBackup();

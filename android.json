@@ -1,8 +1,8 @@
 {
   "test": {
-    "versionCode": 58,
-    "versionName": "58",
-    "url": "https://github.com/Bhagyawijenayake/Bhagyawijenayake.github.io/releases/download/android-v58/Pocket-Ledger-TEST.apk",
-    "notes": "Back button leaves the Android app on the second press"
+    "versionCode": 59,
+    "versionName": "59",
+    "url": "https://github.com/Bhagyawijenayake/Bhagyawijenayake.github.io/releases/download/android-v59/Pocket-Ledger-TEST.apk",
+    "notes": "Your month can start on your salary day"
   }
 }

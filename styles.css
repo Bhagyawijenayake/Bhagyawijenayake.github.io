@@ -800,3 +800,16 @@ html.sheet-open, html.sheet-open body { overflow: hidden; } .sheet-backdrop { to
 .cp-hero { padding: 20px 14px; text-align: center; border-radius: 24px; border: 1px solid var(--line); background: linear-gradient(135deg, var(--bg2), color-mix(in srgb, var(--accent) 20%, var(--bg2))); } .cp-hero > small { display: block; font-size: 14px; color: var(--muted); } .cp-hero > b { display: block; margin: 3px 0; font-size: clamp(28px, 10vw, 40px); font-weight: 800; letter-spacing: -1px; line-height: 1.15; overflow-wrap: anywhere; }
 .cp .same-mid > .big-row { margin-top: 9px; } .cp .big-row > b { white-space: nowrap; font-size: 15.5px; } .cp .big-row em { font-size: 13px; white-space: nowrap; } .cp .big-row > .ico { flex: none; width: 42px; height: 42px; }
 .recap-link { display: block; width: 100%; margin: 0 0 10px; min-height: 46px; border-radius: 16px; background: var(--bg2); border: 1px solid var(--line); color: var(--text); font-weight: 700; font-size: 14.5px; }
+
+/* v59: a month that starts on salary day */
+.top-mo { text-align: left; min-width: 0; } .top-mo h1 span { color: var(--muted); font-size: .6em; vertical-align: 3px; } .top-mo small { display: block; color: var(--muted); font-size: 13px; }
+.month-label { line-height: 1.15; } .month-label small { display: block; font-size: 11.5px; font-weight: 500; color: var(--muted); }
+.hh-bar { display: block; height: 8px; margin: 12px 0 6px; border-radius: 5px; background: var(--line); overflow: hidden; } .hh-bar i { display: block; height: 100%; background: var(--accent); border-radius: 5px; }
+.md-days { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; margin: 10px 0 8px; } .md-days button, .md-last { min-height: 42px; border-radius: 13px; background: var(--bg2); border: 1px solid var(--line); font-weight: 600; font-size: 15px; } .md-last { width: 100%; min-height: 46px; }
+.md-days button.on, .md-last.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+.md-eg { margin: 12px 0; padding: 12px 14px; border-radius: 16px; background: var(--bg3); font-size: 14px; line-height: 1.5; }
+.md-sheet .save-big, .mo-sheet .save-big, .day-sheet .save-big { width: 100%; } .mo-sheet .save-big { margin-top: 6px; } .mo-sheet .btn.block { margin-top: 8px; } .mo-sheet > p { margin: 10px 0 0; }
+.day-sheet button:disabled { opacity: .3; }
+.todo.ask { display: block; } .todo.ask .todo-go { padding-bottom: 10px; } .todo-two { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding: 0 15px 14px; } .todo-two button { min-height: 46px; padding: 6px 8px; border-radius: 15px; font-weight: 700; font-size: 14px; background: var(--bg3); } .todo-two .yes { background: var(--accent); color: #fff; }
+.cal-d .mo { color: var(--accent); font-weight: 700; white-space: nowrap; }
+.mo-sheet .big-row .menu-ic { flex: none; width: 38px; }
