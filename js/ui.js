@@ -42,18 +42,20 @@ const UI = (() => {
   }
 
   // ---- bottom sheet ----
+  // the page behind stays still while a sheet is open
+  const lock = () => document.documentElement.classList.toggle('sheet-open', $$('#sheet-root .sheet-wrap').some(w => !w._gone));
   function sheet(html, { onMount, full = false } = {}) {
     const root = $('#sheet-root');
     const wrap = document.createElement('div');
     wrap.className = 'sheet-wrap';
     wrap.innerHTML = `<div class="sheet-backdrop"></div><div class="sheet ${full ? 'full' : ''}"><div class="sheet-grip"></div>${html}</div>`;
-    root.appendChild(wrap);
+    root.appendChild(wrap); lock();
     requestAnimationFrame(() => wrap.classList.add('open'));
     let closed = false;
     const close = () => {
       if (closed) return; closed = true;
       if (wrap._onClose) setTimeout(wrap._onClose, 0);
-      wrap.classList.remove('open');
+      wrap.classList.remove('open'); wrap._gone = true; lock();
       setTimeout(() => wrap.remove(), 220);
       // drop this sheet's own history step, unless Back already used it
       if (wrap._entry && stack[stack.length - 1] === wrap._entry) { stack.pop(); ignorePop++; history.back(); }

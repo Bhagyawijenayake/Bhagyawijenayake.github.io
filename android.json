@@ -1,8 +1,8 @@
 {
   "test": {
-    "versionCode": 53,
-    "versionName": "53",
-    "url": "https://github.com/Bhagyawijenayake/Bhagyawijenayake.github.io/releases/download/android-v53/Pocket-Ledger-TEST.apk",
-    "notes": "Category templates for new users, with bank messages going to the right place"
+    "versionCode": 54,
+    "versionName": "54",
+    "url": "https://github.com/Bhagyawijenayake/Bhagyawijenayake.github.io/releases/download/android-v54/Pocket-Ledger-TEST.apk",
+    "notes": "New Add screen with big buttons, and popups that scroll properly"
   }
 }
