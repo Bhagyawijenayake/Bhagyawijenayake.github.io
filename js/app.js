@@ -1,7 +1,7 @@
 // Main app: screens (Home / Stats / Accounts / More) and the transaction editor.
 (() => {
   const { esc, $, $$, money, short, MONTHS, pad, isoDate, today, parseDate, dayLabel, splitEmoji, colorFor, toast, sheet } = UI;
-  const APP_VERSION = 55;   // bump together with CACHE in sw.js
+  const APP_VERSION = 56;   // bump together with CACHE in sw.js
   const now = new Date();
   const S = {
     tab: 'trans', y: now.getFullYear(), m: now.getMonth(),
@@ -1735,6 +1735,7 @@
   function todoList() {
     const out = [], n = smsFresh().length, nc = noCat().length, rem = dueReminder(), off = balOff(), names = shopAsk(), bals = Store.balances();
     const about = (s, low) => { const a = Store.account(s.accountId), b = a ? bals[a.id] || 0 : 0; return `${esc(s.fx ? s.fx + ' · ' : '')}About ${money(s.amount, false)}${a ? ' from ' + esc(accLabel(a)) : ''}${low && a && b < s.amount ? ` · ⚠️ the app shows only ${money(b, false)} there` : ''}`; };
+    const rec = recapDue(); if (rec) out.push({ e: '🎉', t: `Your ${FULL[rec.m]} is ready`, s: 'What you spent and saved', u: 'See', go: () => openRecap(rec.y, rec.m), hide: () => recapSeen(rec.y, rec.m) });
     if (n) out.push({ e: '📩', t: `${n} new bank SMS`, s: n > 1 ? 'Tick them and add together' : 'Check it and add it', u: 'Add', go: openSmsInbox });
     const same = smsSame().length; if (same) out.push({ e: '🔗', t: `${same} payment${same > 1 ? 's' : ''} you already added`, s: 'The bank SMS can add the shop', u: 'Merge', go: openSmsInbox });
     for (const c of newCards()) out.push({ e: '💳', t: '1 card to link', s: `Card ••${esc(c)}: which account?`, u: 'Link', go: () => linkCard(c) });
@@ -1976,6 +1977,7 @@
     S._donut = { items, sum };
     return `<header class="top">${monthNav(yearOnly ? `${S.y}` : `${MONTHS[S.m]} ${S.y}`)}
         <div class="seg tiny"><button data-sm="month" class="${!yearOnly ? 'on' : ''}">Month</button><button data-sm="year" class="${yearOnly ? 'on' : ''}">Year</button></div></header>
+      ${!yearOnly && !parent && list.some(t => t.type === 'expense') && new Date(S.y, S.m + 1, 1) <= new Date() ? `<button class="recap-link" id="recap-open">🎉 Your ${FULL[S.m]} in short ›</button>` : ''}
       ${yearOnly || parent ? '' : savingCard() + budgetsLine()}
       <div class="seg big">
         <button data-st="income" class="${type === 'income' ? 'on inc-on' : ''}">Income<b>${money(tt.inc, false)}</b></button>
@@ -1990,7 +1992,7 @@
           <span class="pct" style="background:${it.color}">${pct.toFixed(0)}%</span>
           <span class="stat-name"><span class="stat-title">${Icons.tile(Icons.forName(it.name, type), 'sm', 17, splitEmoji(it.name).emoji)}${esc(splitEmoji(it.name).label)}</span><small>${it.count} transaction${it.count > 1 ? 's' : ''}</small>
             <span class="stat-bar"><i style="width:${pct}%;background:${it.color}"></i></span></span>
-          <span class="stat-amt">${money(it.value, false)}${canDrill ? ' ›' : ''}</span></button>`;
+          <span class="stat-amt">${money(it.value, false)}${canDrill || (!yearOnly && it.key !== '_none') ? ' ›' : ''}</span></button>`;
       }).join('') || '<p class="empty-msg">Nothing here for this period.</p>'}</div>
       ${plan}
       ${nw}
@@ -1998,6 +2000,7 @@
       <div class="card"><div class="card-h">Last 6 months <span class="leg"><i style="background:var(--inc)"></i>Income <i style="background:var(--exp)"></i>Expense</span></div>${UI.bars(series)}</div>`;
   }
   function bindStats(root) {
+    const rc = $('#recap-open', root); if (rc) rc.onclick = () => openRecap(S.y, S.m);
     bindSaving(root);
     $$('[data-tag]', root).forEach(b => b.onclick = () => openTag(b.dataset.tag));
     const mtag = $('#mp-tag', root); if (mtag) mtag.onclick = () => openTagger(S.y, S.statsMode === 'year' ? null : S.m);
@@ -2026,7 +2029,7 @@
       $$('[data-dl]', root).forEach(b => b.onclick = () => pick(+b.dataset.dl));
     }
     bindMonthNav(root, S.statsMode === 'year');
-    $$('[data-sm]', root).forEach(b => b.onclick = () => { S.statsMode = b.dataset.sm; render(); });
+    $$('[data-sm]', root).forEach(b => b.onclick = () => { S.statsMode = b.dataset.sm; S.statsParent = null; render(); });
     $$('[data-st]', root).forEach(b => b.onclick = () => { S.statsType = b.dataset.st; S.statsParent = null; render(); });
     const cr = $('#crumb', root); if (cr) cr.onclick = () => { S.statsParent = null; render(); };
     $$('[data-nwl]', root).forEach(b => b.onclick = () => {
@@ -2039,10 +2042,107 @@
         } });
     });
     $$('[data-cat]', root).forEach(b => b.onclick = () => {
+      if (S.statsMode !== 'year' && Store.category(b.dataset.cat)) return openCat(b.dataset.cat);
       if (!S.statsParent && !b.dataset.nodrill) { S.statsParent = b.dataset.cat; render(); return; }
       showCategoryTx(b.dataset.cat);
     });
   }
+  // ---------- CATEGORY PAGE: tap a category in Stats ----------
+  const FULL = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+  const sumOf = (l) => l.reduce((s, t) => s + t.amount, 0);
+  const monthOf = (y, m, back = 0) => { const d = new Date(y, m - back, 1); return [d.getFullYear(), d.getMonth()]; };
+  const isNow = (y, m) => { const n = new Date(); return y === n.getFullYear() && m === n.getMonth(); };
+  // a list of entries; tapping one opens it (and closes the pages under it)
+  function txSheet(title, list) {
+    sheet(`<div class="sheet-body"><h3>${title}</h3><p class="muted">${list.length} ${list.length === 1 ? 'entry' : 'entries'} · ${money(sumOf(list))}</p></div>
+      <div class="list sheet-list">${dayGroups(list)}</div>`, { full: true, onMount: (el) => {
+        $$('[data-tx]', el).forEach(b => b.onclick = () => { $$('.sheet-wrap').reverse().forEach(w => w._close && !w._gone && w._close()); setTimeout(() => openEditor(D().txs.find(t => t.id === b.dataset.tx)), 260); });
+      } });
+  }
+  // "1,800 less". Less spending and more income are good (green)
+  const moreLess = (diff, type) => { const good = type === 'income' ? diff > 0 : diff < 0; return `<span class="${good ? 'good' : 'bad'}">${diff < 0 ? '▼' : '▲'} ${money(Math.abs(diff), false)} ${diff < 0 ? 'less' : 'more'}</span>`; };
+  // six months as one line: the running month is not finished, so its part is dotted. Tap a month to read it
+  function sixLine(pts, live) {
+    const max = Math.max(1, ...pts.map(p => p.v)), X = (i) => 26 + i * 52, Y = (v) => 96 - Math.max(0, v) / max * 68, xy = pts.map((p, i) => `${X(i)},${Y(p.v).toFixed(1)}`);
+    return `<svg viewBox="0 0 312 124" class="cp-line" role="img" aria-label="${pts.map(p => `${p.l} ${Math.round(p.v)}`).join(', ')}"><line x1="6" x2="306" y1="96" y2="96" class="cp-base"/>
+      <polyline points="${xy.slice(0, live ? 5 : 6).join(' ')}"/>${live ? `<polyline points="${xy.slice(4).join(' ')}" stroke-dasharray="3 5"/>` : ''}
+      ${pts.map((p, i) => `<g data-mo="${i}" class="${i > 3 ? 'on' : ''}"><rect x="${X(i) - 26}" y="0" width="52" height="124"/><circle cx="${X(i)}" cy="${Y(p.v).toFixed(1)}" r="4.5"/><text class="cp-v" x="${X(i)}" y="${(Y(p.v) - 11).toFixed(1)}">${short(p.v)}</text><text x="${X(i)}" y="116">${p.l}</text></g>`).join('')}</svg>`;
+  }
+  // a note can be anything ("new shoes"), so a name counts as a shop when it is a known one, came from an SMS, or is used again
+  function realShop() {
+    const often = new Set(shopList(2).map(x => x[0]));
+    return (t) => { const s = shopFor({ ...t, categoryId: null }); return s && (brand(s.name) || t.shop || often.has(s.k)) ? s : null; };
+  }
+  function openCat(id, type = S.statsType, y = S.y, m = S.m) {
+    const c = Store.category(id); if (!c) return;
+    const top = Store.topCategory(id), isSub = top && top.id !== id, name = splitEmoji(c.name).label;
+    const mine = D().txs.filter(t => { if (t.type !== type) return false; if (isSub) return t.categoryId === id; const p = Store.topCategory(t.categoryId); return p && p.id === id; });
+    const inM = (back) => { const [a, b] = monthOf(y, m, back); return mine.filter(t => inPeriod(t, a, b)); };
+    const live = isNow(y, m), day = new Date().getDate(), [py, pm] = monthOf(y, m, 1), upto = (l) => live ? l.filter(t => +t.date.slice(8) <= day) : l;
+    const list = inM(0).sort(sortTx), now = sumOf(upto(list)), was = sumOf(upto(inM(1))), diff = now - was, lastDay = Math.min(day, new Date(py, pm + 1, 0).getDate());
+    const pts = [5, 4, 3, 2, 1, 0].map(b => ({ l: MONTHS[monthOf(y, m, b)[1]], v: b ? sumOf(inM(b)) : now }));
+    const bars = (rows) => { const max = Math.max(1, ...rows.map(r => r.v)); return rows.map(r => `<${r.go ? 'button' : 'div'} class="cp-bar" ${r.go || ''}>${r.icon}<span>${esc(r.n)}<u style="width:${Math.max(2, r.v / max * 100)}%"></u></span><b>${money(r.v, false)}</b></${r.go ? 'button' : 'div'}>`).join(''); };
+    // where the money went inside this category
+    const subs = new Map(); if (!isSub) for (const t of list) subs.set(t.categoryId, (subs.get(t.categoryId) || 0) + t.amount);
+    const subRows = [...subs].sort((a, b) => b[1] - a[1]).map(([k, v]) => { const s = Store.category(k), self = k === id, e = splitEmoji(s.name); return { n: self ? 'No subcategory' : e.label, v, go: self ? '' : `data-sub="${esc(k)}"`, icon: Icons.tile(Icons.forName(s.name, type), 'sm', 17, e.emoji || splitEmoji(c.name).emoji) }; });
+    const by = new Map(), shopIn = realShop(); let other = 0;
+    for (const t of list) { const s = shopIn(t); if (!s) { other += t.amount; continue; } const x = by.get(s.k) || by.set(s.k, { k: s.k, n: s.name, v: 0, t }).get(s.k); x.v += t.amount; }
+    const all = [...by.values()].sort((a, b) => b.v - a.v), shops = all.slice(0, 5); other += sumOf(all.slice(5).map(x => ({ amount: x.v })));
+    const shopRows = shops.map(x => ({ n: x.n, v: x.v, go: `data-shop="${esc(x.k)}"`, icon: txIcon({ type, note: x.n, categoryId: x.t.categoryId }, catInfo(x.t)) }));
+    if (other && shops.length) shopRows.push({ n: 'Other', v: other, icon: Icons.tile('tag', 'sm', 17, '🧾') });
+    const when = live ? 'this month' : `in ${FULL[m]}`, box = (a, v, b) => `<div><small>${a}</small><b>${money(v, false)}</b><small>${b}</small></div>`;
+    sheet(`<div class="same cp"><div class="add-top"><button class="add-x" data-a="back" aria-label="Back">‹</button>${Icons.tile(Icons.forName(c.name, type), 'sm', 20, splitEmoji(c.name).emoji || splitEmoji(top.name).emoji)}<h3>${esc(name)}</h3></div>
+      <div class="same-mid">
+        <div class="cp-two">${live ? box('This month', now, `up to ${day} ${MONTHS[m]}`) + box('Last month', was, `up to ${lastDay} ${MONTHS[pm]}`) : box(`${FULL[m]}`, now, 'whole month') + box(`${FULL[pm]}`, was, 'whole month')}</div>
+        <p class="cp-diff">${!was && !now ? `Nothing here ${when}.` : !was ? `Nothing ${live ? 'last month by the same day' : 'in ' + FULL[pm]}` : Math.abs(diff) < 0.5 ? `The same as ${live ? 'last month by the same day' : FULL[pm]}` : `${moreLess(diff, type)} than ${live ? 'last month by the same day' : FULL[pm]}`}</p>
+        <div class="card"><div class="card-h">Last 6 months <small class="muted" id="cp-mo">${live ? MONTHS[m] + ' so far' : 'tap a month'}</small></div>${sixLine(pts, live)}</div>
+        ${subRows.length > 1 || (subRows[0] && subRows[0].go) ? `<div class="card"><div class="card-h">Inside ${esc(name)} <small class="muted">${when}</small></div>${bars(subRows)}</div>` : ''}
+        ${type === 'expense' && list.length ? `<div class="card"><div class="card-h">Top shops <small class="muted">${when}</small></div>${shopRows.length ? bars(shopRows) : '<p class="muted small">No shops yet. They show here when an entry has the shop in its note, or comes from a bank SMS.</p>'}</div>` : ''}
+        ${list.length ? `<button class="big-row cp-all" data-a="all"><span>${list.length} ${list.length === 1 ? 'entry' : 'entries'} ${when}</span><em>See all ›</em></button>` : ''}
+      </div></div>`, { full: true, onMount: (el, close) => {
+        el.querySelector('[data-a=back]').onclick = close;
+        const allB = el.querySelector('[data-a=all]'); if (allB) allB.onclick = () => txSheet(esc(name), list);
+        $$('[data-sub]', el).forEach(b => b.onclick = () => openCat(b.dataset.sub, type, y, m));
+        $$('[data-shop]', el).forEach(b => b.onclick = () => { const l = list.filter(t => (shopIn(t) || {}).k === b.dataset.shop); txSheet(esc(shops.find(x => x.k === b.dataset.shop).n), l); });
+        $$('[data-mo]', el).forEach(g => g.onclick = () => { const i = +g.dataset.mo; $$('[data-mo]', el).forEach(x => x.classList.toggle('on', x === g)); $('#cp-mo', el).textContent = `${pts[i].l}${live && i === 5 ? ' so far' : ''}: ${money(pts[i].v, false)}`; });
+      } });
+  }
+
+  // ---------- MONTHLY RECAP ----------
+  // months in a row, ending with this one, where you saved at least your goal
+  function goalRun(y, m) {
+    let n = 0; for (; n < 120; n++) { const [a, b] = monthOf(y, m, n), l = D().txs.filter(t => inPeriod(t, a, b)), inc = totals(l).inc; if (!inc || savedIn(l) < saveTarget() / 100 * inc) break; }
+    return n;
+  }
+  function recapOf(y, m) {
+    const list = D().txs.filter(t => inPeriod(t, y, m)), ex = list.filter(t => t.type === 'expense'), [py, pm] = monthOf(y, m, 1), tt = totals(list), cats = [...spentByTop(y, m)].sort((a, b) => b[1] - a[1]), by = new Map();
+    const shopIn = realShop(); for (const t of ex) { const s = shopIn(t); if (s) { const x = by.get(s.k) || by.set(s.k, { n: s.name, v: 0, t }).get(s.k); x.v += t.amount; } }
+    return { n: ex.length, exp: tt.exp, inc: tt.inc, was: totals(D().txs.filter(t => inPeriod(t, py, pm))).exp, pm, cat: cats[0], shop: [...by.values()].sort((a, b) => b.v - a.v)[0], saved: savedIn(list), goal: saveTarget() / 100 * tt.inc, run: goalRun(y, m) };
+  }
+  // the month that just ended, in the first 10 days of the new one, until you looked at it
+  function recapDue() {
+    const n = new Date(); if (n.getDate() > 10) return null;
+    const [y, m] = monthOf(n.getFullYear(), n.getMonth(), 1); if (localStorage.getItem('recapSeen') === monthKey(y, m)) return null;
+    return D().txs.filter(t => t.type === 'expense' && inPeriod(t, y, m)).length >= 3 ? { y, m } : null;
+  }
+  const recapSeen = (y, m) => { const k = monthKey(y, m); if (k > (localStorage.getItem('recapSeen') || '')) localStorage.setItem('recapSeen', k); };
+  function openRecap(y, m) {
+    const r = recapOf(y, m), d = r.exp - r.was, cat = r.cat && Store.category(r.cat[0]); recapSeen(y, m);
+    const row = (icon, sm, t, v = '') => `<div class="big-row">${icon}<span><small>${sm}</small>${t}</span>${v ? `<b>${v}</b>` : ''}</div>`, e = (x) => Icons.tile('tag', 'menu-ic', 22, x);
+    sheet(`<div class="same cp"><div class="add-top"><h3>🎉 Your ${FULL[m]}</h3><button class="add-x" data-a="x" aria-label="Close">✕</button></div>
+      <div class="same-mid">
+        <div class="cp-hero"><small>You spent</small><b>${money(r.exp, false)}</b><small>${!r.was ? `${r.n} ${r.n === 1 ? 'entry' : 'entries'}` : Math.abs(d) < 0.5 ? `the same as ${FULL[r.pm]}` : `${moreLess(d, 'expense')} than ${FULL[r.pm]}`}</small></div>
+        ${cat ? row(e(splitEmoji(cat.name).emoji || Icons.emoji(Icons.forName(cat.name, 'expense'))), 'Biggest category', esc(splitEmoji(cat.name).label), money(r.cat[1], false)) : ''}
+        ${r.shop ? row(txIcon({ type: 'expense', note: r.shop.n, categoryId: r.shop.t.categoryId }, catInfo(r.shop.t)), 'Top shop', esc(r.shop.n), money(r.shop.v, false)) : ''}
+        ${r.inc && !D().settings.hideSave ? row(e('🐷'), `Saved · goal was ${money(r.goal, false)}`, `${money(r.saved, false)}${r.saved >= r.goal ? ' <em class="good">✓ goal reached</em>' : ''}`) : ''}
+        ${r.run > 1 && !D().settings.hideSave ? row(e('🔥'), 'Savings goal streak', `${r.run} months in a row`) : ''}
+      </div>
+      <div class="same-foot"><button class="save-big" data-a="stats">See ${FULL[m]} in Stats</button><button class="btn block" data-a="x">Done</button></div></div>`, { full: true, onMount: (el, close) => {
+        $$('[data-a=x]', el).forEach(b => b.onclick = () => { close(); render(); });
+        el.querySelector('[data-a=stats]').onclick = () => { close(); Object.assign(S, { y, m, tab: 'stats', statsMode: 'month', statsType: 'expense', statsParent: null }); window.scrollTo(0, 0); render(); };
+      } });
+  }
+
   function showCategoryTx(key) {
     const yearOnly = S.statsMode === 'year';
     const list = D().txs.filter(t => t.type === S.statsType && inPeriod(t, S.y, yearOnly ? null : S.m)).filter(t => {

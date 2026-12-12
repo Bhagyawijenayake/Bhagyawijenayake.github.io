@@ -1,8 +1,8 @@
 {
   "test": {
-    "versionCode": 55,
-    "versionName": "55",
-    "url": "https://github.com/Bhagyawijenayake/Bhagyawijenayake.github.io/releases/download/android-v55/Pocket-Ledger-TEST.apk",
-    "notes": "Merge a bank SMS with the entry you typed"
+    "versionCode": 56,
+    "versionName": "56",
+    "url": "https://github.com/Bhagyawijenayake/Bhagyawijenayake.github.io/releases/download/android-v56/Pocket-Ledger-TEST.apk",
+    "notes": "Category page and monthly recap"
   }
 }
