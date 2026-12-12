@@ -1,7 +1,7 @@
 // Main app: screens (Home / Stats / Accounts / More) and the transaction editor.
 (() => {
   const { esc, $, $$, money, short, MONTHS, pad, isoDate, today, parseDate, dayLabel, splitEmoji, colorFor, toast, sheet } = UI;
-  const APP_VERSION = 61;   // bump together with CACHE in sw.js
+  const APP_VERSION = 62;   // bump together with CACHE in sw.js
   const now = new Date();
   const S = {
     tab: 'trans', y: now.getFullYear(), m: now.getMonth(),
@@ -490,12 +490,15 @@
     let text = prefill || '';
     if (!text) { try { text = await Promise.race([navigator.clipboard.readText(), new Promise(r => setTimeout(() => r(''), 2500))]) || ''; } catch (e) { text = ''; } }
     const refused = () => toast('That card payment was declined, so there is nothing to add');
+    const back = () => toast('That payment was cancelled, so there is nothing to add');
     if (prefill && Sms.declined(text)) return refused();
+    if (prefill && Sms.cancelled(text)) return back();
     let draft = text && smsToDraft(text);
     if (!draft) {
       text = await UI.prompt('Paste bank SMS', '', 'Long-press the SMS → Copy, then paste here');
       if (!text) return;
       if (Sms.declined(text)) return refused();
+      if (Sms.cancelled(text)) return back();
       draft = smsToDraft(text);
       if (!draft) { toast("Couldn't read an amount from that message"); return; }
     }
@@ -514,23 +517,24 @@
     catch (e) { return { on: false, since: 0, done: [] }; }
   }
   const smsSave = (st) => { st.done = st.done.slice(-5000); localStorage.setItem('smsInbox', JSON.stringify(st)); };
-  let smsNew = [], smsRaw = [];
+  let smsNew = [], smsRaw = [], smsCan = [];   // smsCan = cancelled payments that are still in the app
   // turn the bank SMS into entries. Done again each time the list opens, because accounts change after a restore or sync
   function smsBuild() {
     const done = smsSt().done;
-    smsNew = smsList(smsRaw.filter(m => !done.includes(m.id)));
+    smsNew = smsList(smsRaw.filter(m => !done.includes(m.id)), smsRaw);
+    smsCan = smsRaw.some(m => Sms.cancelled(m.body)) ? smsList(smsRaw).filter(x => x.cancel && x.hit) : [];
     let b = false; for (const m of [...smsRaw].reverse()) b = noteBal(m.body, m.date, m.from) || b;   // oldest first
     if (b) Store.save();
   }
   async function checkSms() {
     await Native.ready;
     const st = smsSt();
-    if (!Native.info.sms || !st.on || !Native.info.smsAllowed) { smsNew = []; smsRaw = []; return; }
+    if (!Native.info.sms || !st.on || !Native.info.smsAllowed) { smsNew = []; smsRaw = []; smsCan = []; return; }
     try {
       smsRaw = await Native.readSms(st.since);
       await Store.ready;
       smsBuild();
-    } catch (e) { smsNew = []; }
+    } catch (e) { smsNew = []; smsCan = []; }
     if (S.tab === 'trans' && !document.querySelector('.sheet-wrap.open')) render();
   }
   // one transfer → 2 SMS (the transfer + the debit with the fee). Keep one entry: amount from the first, fee = the difference.
@@ -564,6 +568,22 @@
   }
   const smsSame = () => smsNew.filter(x => x.same);      // typed by you, the SMS can fill in the rest
   const smsFresh = () => smsNew.filter(x => !x.old && !x.same);   // waiting, without the ones already added
+  // a payment you added, and the shop cancelled it later: remove it, or keep it
+  async function cancelDrop(x) { const t = D().txs.find(t => t.id === x.hit.id); if (t) await Store.deleteTx(t.id); smsDone([x.id]); smsBuild(); toast('Removed'); }
+  async function cancelKeep(x) { const st = smsSt(); st.keep = [...(st.keep || []), x.id].slice(-500); smsSave(st); smsBuild(); }
+  const cancelText = (x) => { const t = x.hit, a = Store.account(t.accountId), c = catInfo(t); return { t: `${esc(shopOf(x.draft.note) || 'Payment')} ${money(t.amount, false)} was cancelled`, s: `${[c.sub || c.title, a && accLabel(a), dayLabel(t.date)].filter(Boolean).map(esc).join(' · ')}` }; };
+  function openCancelled(l, done) {
+    l = [...l];
+    sheet(`<div class="sheet-body"><h3>↩️ Cancelled payments</h3><p class="muted small">You added these, and the bank said later that they were cancelled.</p><div id="cx"></div></div>`, { onMount: (el, close) => {
+      const box = el.querySelector('#cx');
+      const paint = () => {
+        box.innerHTML = l.map((x, i) => { const c = cancelText(x); return `<div class="card cancel-item"><b>${c.t}</b><small>${c.s}</small><div class="todo-two"><button class="yes" data-cx="${i}">Remove it</button><button data-ck="${i}">Keep it</button></div></div>`; }).join('');
+        const go = (k, fn) => $$('[data-' + k + ']', box).forEach(b => b.onclick = async () => { const x = l[+b.dataset[k]]; if (!x || b.disabled) return; b.disabled = true; await fn(x); l = l.filter(y => y !== x); x.hit = null; render(); if (done) done(); if (l.length) paint(); else close(); });
+        go('cx', cancelDrop); go('ck', cancelKeep);
+      };
+      paint();
+    } });
+  }
   function smsBanner() {
     const n = smsFresh().length; if (!n) return '';
     return `<div class="rem-banner" id="sms-open"><span class="rem-e">📩</span><span class="rem-t"><b>${n} new bank SMS</b>
@@ -572,15 +592,30 @@
   // ---------- SCAN MESSAGES: many bank SMS → tick the ones you want → add them together ----------
   // a real money message, not an advert or a bill reminder
   function smsIsMoney(m) {
+    if (Sms.cancelled(m.body)) return false;
     if (Sms.isPaid(m.body) && (Sms.bankName(m.from) || /\bcall 1961\b/i.test(m.body))) return !!Sms.parse(m.body, m.from);   // "Payment Successful": only from a bank, shops write it too
     const hard = Sms.isMove(m.body) || /\b(debited|credited|authori[sz]ed|withdraw\w*|deposited)\b/i.test(m.body);
     if (!hard && (!/\b(transfer\w*|purchase)\b/i.test(m.body) || /% ?off|\boffers?\b|discount|cash\s?back|\bwin\b|apply now|t&c/i.test(m.body))) return false;
     const r = Sms.parse(m.body, m.from); if (!r) return false;
     return !!(r.card || Sms.bankName(r.sourceBank) || (hard && /\ba\/c\b|\bacc(?:oun)?t\b|\bac\b|\bcard\b/i.test(m.body)));
   }
+  // payments that were cancelled afterwards (a ride cancelled before it started): id of the payment SMS → the cancel SMS
+  function smsCancels(all) {
+    const out = new Map(), no = all.map(m => ({ m, c: Sms.cancelled(m.body) })).filter(x => x.c && x.c.card).sort((a, b) => a.m.date - b.m.date); if (!no.length) return out;
+    const buys = all.filter(m => /purchase\s+at/i.test(m.body)).map(m => ({ m, r: Sms.parse(m.body, m.from) })).filter(x => x.r && x.r.card && x.r.type === 'expense').sort((a, b) => b.m.date - a.m.date);
+    for (const { m, c } of no) {
+      const k = shopKey(c.shop), near = buys.filter(b => !out.has(b.m.id) && b.r.card === c.card && b.m.date <= m.date && m.date - b.m.date <= 6 * 3600e3), key = (b) => shopKey(b.r.note);
+      const hit = near.find(b => key(b) === k) || near.find(b => k.length > 2 && key(b).length > 2 && (key(b).startsWith(k) || k.startsWith(key(b))));
+      if (hit) out.set(hit.m.id, m);
+    }
+    return out;
+  }
   const smsEntry = (m) => ({ id: m.id, from: m.from, body: m.body, at: m.date, draft: smsToDraft(m.body, isoDate(new Date(m.date)), m.from) });
-  function smsList(raw) {
-    let list = smsPairs(raw.filter(smsIsMoney).map(smsEntry).filter(x => x.draft && (x.draft.amount > 0 || x.draft.fx)));
+  // all = every message we have, so a cancel SMS finds its own payment also when that one was added before
+  function smsList(raw, all = raw) {
+    const off = smsCancels(all), make = (l) => l.filter(smsIsMoney).map(smsEntry).filter(x => x.draft && (x.draft.amount > 0 || x.draft.fx));
+    const dead = make(raw.filter(m => off.has(m.id)));
+    let list = smsPairs(make(raw.filter(m => !off.has(m.id))));
     // money sent from one of your banks to another = two SMS (out of one, into the other). Keep the transfer only.
     const gone = new Set();
     for (const t of list.filter(x => x.draft.type === 'transfer' && x.draft.toNo !== 'ATM' && !x.draft.cashIn)) {
@@ -591,10 +626,17 @@
     }
     list = list.filter(x => !gone.has(x));
     // already in the app? One entry can only answer for one SMS, so two bus rides of Rs 100 stay two.
-    const used = new Set(), { done, no = [] } = smsSt(), isNew = (x) => (x.ids || [x.id]).some(id => no.includes(id)), txs = D().txs.filter(t => t.type !== 'adjust');
+    const used = new Set(), { done, no = [], keep = [] } = smsSt(), isNew = (x) => (x.ids || [x.id]).some(id => no.includes(id)), txs = D().txs.filter(t => t.type !== 'adjust');
     const claim = (x, ok) => { const t = !x.old && !isNew(x) && txs.find(t => !used.has(t.id) && ok(t, x.draft)); if (t) { used.add(t.id); x.old = 'Already added'; x.hit = t; } };
     const same = (t, d) => t.type === d.type && (!d.accountId || t.accountId === d.accountId), near = (t, d, n) => Math.abs(dayGap(t.date, d.date)) <= n;
     list.forEach(x => claim(x, (t, d) => same(t, d) && t.date === d.date && (d.fx ? t.note === d.note : Math.abs(t.amount - d.amount) < 0.01)));
+    // cancelled payments: never offered. x.hit = it is in the app already, so the app asks to remove it
+    for (const x of dead) {
+      const d = x.draft, key = shopKey(shopOf(d.note)), gap = (t) => Math.abs((t.time || 0) - x.at), other = (t) => { const s = shopFor(t); return s && brand(s.name) && shopKey(s.name) !== key; };
+      x.cancel = true; x.old = '↩️ Cancelled, so it is not added';
+      const t = txs.filter(t => !used.has(t.id) && same(t, d) && t.date === d.date && (d.fx ? t.note === d.note || t.fx === d.fx : Math.abs(t.amount - d.amount) < 0.01) && !other(t)).sort((a, b) => gap(a) - gap(b))[0];
+      if (t) { used.add(t.id); if (!keep.includes(x.id)) x.hit = t; }
+    }
     list.forEach(x => claim(x, (t, d) => !d.fx && same(t, d) && near(t, d, d.cardNo ? 5 : 2) && Math.abs(t.amount - d.amount) < 1));
     list.forEach(x => claim(x, (t, d) => d.debitOnly && same(t, d) && t.date === d.date && d.amount - t.amount >= 0 && d.amount - t.amount <= 500));
     list.forEach(x => claim(x, (t, d) => d.type === 'income' && t.type === 'transfer' && t.toAccountId === d.accountId && near(t, d, 1) && Math.abs(t.amount - d.amount) < 0.01));
@@ -620,7 +662,7 @@
       if (!x.old && !x.same && !isNew(x) && !x.draft.fx && txs.some(t => !used.has(t.id) && t.date === x.draft.date && Math.abs(t.amount - x.draft.amount) < 0.01)) x.maybe = true;   // same day and amount, another account or type
       if (x.draft.newBank && noBank().includes(x.draft.newBank)) delete x.draft.newBank;
     }
-    return list;
+    return [...list, ...dead];
   }
   const smsMissing = (d) => !(d.amount > 0) ? 'amount' : !d.accountId && !d.newBank ? 'account'
     : d.type === 'transfer' ? (!d.toAccountId || d.toAccountId === d.accountId ? 'to' : '') : !d.categoryId ? 'category' : '';
@@ -785,9 +827,9 @@
       ${mode === 'new' ? '' : '<div id="sc-span"></div>'}<div id="sc-list"></div></div>
       <div class="ed-foot"><button class="save-big" id="sc-add"></button></div>`, { full: true, onMount: (el, close) => {
       const box = el.querySelector('#sc-list'), add = el.querySelector('#sc-add'), foot = el.querySelector('.ed-foot');
-      const prep = (raw) => { const old = new Map(list.map(x => [x.id, x])); list = smsList(raw).map(x => old.get(x.id) && !x.old && !x.same ? old.get(x.id) : Object.assign(x, { on: !x.old && !x.same && !x.maybe && !smsMissing(x.draft) })); };
+      const prep = (raw, all) => { const old = new Map(list.map(x => [x.id, x])); list = smsList(raw, all).map(x => old.get(x.id) && !x.old && !x.same ? old.get(x.id) : Object.assign(x, { on: !x.old && !x.same && !x.maybe && !smsMissing(x.draft) })); };
       const load = async () => {
-        if (mode === 'new') { const ids = new Set(smsRaw.map(m => m.id)), done = smsSt().done; prep(smsRaw.filter(m => ids.has(m.id) && !done.includes(m.id))); return paint(); }
+        if (mode === 'new') { const ids = new Set(smsRaw.map(m => m.id)), done = smsSt().done; prep(smsRaw.filter(m => ids.has(m.id) && !done.includes(m.id)), smsRaw); return paint(); }
         busy = true; paint();
         const a = new Date(from + 'T00:00'), b = new Date(to + 'T23:59:59');
         try { const raw = (await Native.readSms(+a, 10000)).filter(m => m.date <= +b); list = []; prep(raw); }
@@ -833,12 +875,14 @@
         const same = byDay(list.filter(x => x.same)), fresh = byDay(list.filter(x => !x.old && !x.same)), old = byDay(list.filter(x => x.old && !x.same)), on = list.filter(x => x.on), can = fresh.filter(x => !smsMissing(x.draft) && !x.maybe);
         const need = fresh.filter(x => smsMissing(x.draft)).length;
         if (mode === 'new' && !list.length) { close(); render(); return; }
+        const off = list.filter(x => x.cancel), still = mode === 'new' ? smsCan : off.filter(x => x.hit);
         box.innerHTML = busy ? '<p class="muted center scan-empty">Looking through your messages…</p>' : `
+          ${still.length ? `<button class="big-row" id="sc-cancel"><i class="cancel-e">↩️</i><span>${still.length} cancelled payment${still.length > 1 ? 's are' : ' is'} in the app<small>Remove ${still.length > 1 ? 'them' : 'it'}, or keep ${still.length > 1 ? 'them' : 'it'}</small></span><u>›</u></button>` : ''}
           ${sameHtml(same)}
           ${fresh.length ? `<div class="scan-head"><b>${fresh.length} to add</b><button class="link-btn" id="sc-all">${can.length && can.every(x => x.on) ? 'Untick all' : 'Tick all'}</button></div>
             ${need ? `<p class="small muted">${need} need${need > 1 ? '' : 's'} one more detail. Tap the orange button on ${need > 1 ? 'them' : 'it'}.</p>` : ''}${days(fresh)}`
             : same.length ? '' : `<p class="muted center scan-empty">${list.length ? '✅ Everything here is already added' : 'No bank SMS in these dates'}</p>`}
-          ${old.length ? `<button class="link-btn" id="sc-old">${showOld ? 'Hide' : 'Show'} ${old.length} already added or skipped</button>${showOld ? days(old) : ''}` : ''}
+          ${old.length ? `<button class="link-btn" id="sc-old">${showOld ? 'Hide' : 'Show'} ${old.length} already added${off.length ? ', skipped or cancelled' : ' or skipped'}</button>${showOld ? days(old) : ''}` : ''}
           ${mode === 'new' && fresh.length ? '<button class="link-btn" id="sc-skip">Skip the ones without a tick</button>' : ''}`;
         foot.style.display = list.length && !busy && (fresh.length || !same.length) ? '' : 'none';
         add.disabled = !on.length; add.textContent = on.length ? `＋ Add ${on.length} ${on.length > 1 ? 'entries' : 'entry'}` : 'Tick what you want to add';
@@ -891,6 +935,7 @@
         // after a merge: that SMS is answered. A "no" puts it with the ones to add
         const after = (l) => { list = list.filter(x => !l.includes(x)); render(); if (Native.on && Drive.due(D())) driveBackup(true); paint(); };
         $$('[data-same]', box).forEach(b => b.onclick = () => { const x = list[+b.dataset.same]; openSame(x, (r) => { if (r === 'merged') after([x]); else { x.on = !smsMissing(x.draft); paint(); } }); });
+        on('#sc-cancel', () => openCancelled(mode === 'new' ? smsCan : list.filter(x => x.cancel && x.hit), () => paint()));
         on('#sc-more', () => { allSame = true; paint(); });
         on('#sc-merge', async () => {
           const l = list.filter(x => x.same && !x.ask), u = await mergeAll(l);
@@ -1817,6 +1862,8 @@
     }
     const rec = !(q && !q.pay) && recapDue(); if (rec) out.push({ e: '🎉', t: `Your ${FULL[rec.m]} is ready`, s: 'What you spent and saved', u: 'See', go: () => openRecap(rec.y, rec.m), hide: () => recapSeen(rec.y, rec.m) });
     if (n) out.push({ e: '📩', t: `${n} new bank SMS`, s: n > 1 ? 'Tick them and add together' : 'Check it and add it', u: 'Add', go: openSmsInbox });
+    if (smsCan.length === 1) { const x = smsCan[0], c = cancelText(x); out.push({ e: '↩️', t: c.t, s: `${c.s}. Remove it from the app?`, yes: 'Yes, remove it', no: 'No, keep it', go: async () => { await cancelDrop(x); render(); }, hide: () => cancelKeep(x) }); }
+    else if (smsCan.length) out.push({ e: '↩️', t: `${smsCan.length} cancelled payments are in the app`, s: 'Remove them, or keep them', u: 'Check', go: () => openCancelled(smsCan) });
     const same = smsSame().length; if (same) out.push({ e: '🔗', t: `${same} payment${same > 1 ? 's' : ''} you already added`, s: 'The bank SMS can add the shop', u: 'Merge', go: openSmsInbox });
     for (const c of newCards()) out.push({ e: '💳', t: '1 card to link', s: `Card ••${esc(c)}: which account?`, u: 'Link', go: () => linkCard(c) });
     if (nc) out.push({ e: '🏷️', t: `${nc} need${nc > 1 ? '' : 's'} a category`, s: 'One tap each', u: 'Sort', go: openSort });
@@ -3313,7 +3360,7 @@
   // Android app: Messages → Share → Pocket Ledger, and new bank SMS
   Native.onShared(t => { document.querySelectorAll('#sheet-root .sheet-wrap').forEach(w => w.remove()); setTimeout(() => fromSms(t), 400); });
   Native.onResume(() => checkSms());
-  Native.onSmsTap(() => checkSms().then(() => { if (smsNew.length && !document.querySelector('.sheet-wrap.open')) openSmsInbox(); }));
+  Native.onSmsTap(() => checkSms().then(() => { if (smsCan.length && !smsFresh().length && !document.querySelector('.sheet-wrap.open')) { S.tab = 'trans'; return goPage('todo'); } if (smsNew.length && !document.querySelector('.sheet-wrap.open')) openSmsInbox(); }));
 
   // phone Back button with nothing open: close search, then go to Home, then "press again to exit"
   UI.onRootBack(() => {

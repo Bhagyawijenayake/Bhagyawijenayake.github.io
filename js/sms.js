@@ -55,6 +55,9 @@ const Sms = (() => {
   }
   // the bank said no: nothing was paid
   const declined = (text) => /\bdeclined\b|insufficient (?:funds|balance)|\bunsuccessful\b/i.test(text || '') && !/\b(?:debited|credited)\b/i.test(text || '');
+  // a payment that was taken back ("Your transaction at Some Shop on your card ending with 1234 has been cancelled"): no amount in it, only the shop and the card
+  const CANCEL = /\btransaction\s+at\s+(.+?)\s+on\s+your\s+(?:debit\s+|credit\s+)?card\b.{0,40}?\bhas\s+been\s+(?:cancell?ed|reversed)\b/i;
+  const cancelled = (text) => { const t = String(text || '').replace(/\s+/g, ' '), m = t.match(CANCEL); return m ? { shop: shopName(m[1]), card: cardNumber(t) } : null; };
   // the end of the debit/credit card number, e.g. "debit card ending #1234"
   const cardNumber = (text) => (String(text || '').match(/\bcard\s+(?:no\.?\s*|number\s*)?(?:ending\s*(?:with|in)?\s*)?[#:]?\s*[0-9xX*\-]*?(\d{4})\b/i) || [])[1] || '';
 
@@ -260,5 +263,5 @@ const Sms = (() => {
     if (l.length) return l;
     const a = accountFor(bankText, accounts); return a ? [a] : [];
   }
-  return { isMove, isPaid, accountsFor, BANK_NAMES, bankBadge, bankName, ownTail, parse, declined, cardNumber, shopName, accountFor, accountByNumber, numbers, numberFits, toNumber };
+  return { isMove, isPaid, accountsFor, BANK_NAMES, bankBadge, bankName, ownTail, parse, declined, cancelled, cardNumber, shopName, accountFor, accountByNumber, numbers, numberFits, toNumber };
 })();
