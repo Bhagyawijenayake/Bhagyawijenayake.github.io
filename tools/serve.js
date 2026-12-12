@@ -1,7 +1,7 @@
 // Tiny static server for testing on this PC. Run: node tools/serve.js  → http://localhost:8080
 const http = require('http'), fs = require('fs'), path = require('path');
 const root = path.join(__dirname, '..');
-const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.wasm': 'application/wasm', '.png': 'image/png',
+const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.wasm': 'application/wasm', '.png': 'image/png', '.webp': 'image/webp',
   '.webmanifest': 'application/manifest+json', '.json': 'application/json' };
 const port = +process.env.PORT || 8080;
 http.createServer((req, res) => {

@@ -762,3 +762,23 @@ html[data-size=compact] .ed-top .sms-btn { grid-column: 3; grid-row: 1; }
 .pick-cat { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 0; border-bottom: 1px solid var(--line); } .pick-top { font-weight: 700; }
 #sc-add:disabled { opacity: .55; }
 .scan-foot { display: flex; align-items: flex-start; gap: 6px; } .scan-foot p { flex: 1; min-width: 0; padding-top: 5px; } .scan-edit { flex: none; padding: 5px 8px; margin: 0 -8px -4px 0; font-size: 14px; }
+
+/* ---------- colourful pictures + account badges (v47) ---------- */
+.em { width: 1.22em; height: 1.22em; vertical-align: -.26em; pointer-events: none; object-fit: contain; }
+em-t { display: inline; }
+.ti .em { width: 24px; height: 24px; }
+.btn .emo, .sms-btn .emo { vertical-align: middle; margin: -4px 4px 0 0; }
+.emo { line-height: 0; } .emo .em, .ti .em, .ce-e .em, .ce-big .em, .bud-e .em, .badge .em { display: block; vertical-align: 0; } .emo em-t, .ti em-t, .badge em-t, .bud-e em-t, .ce-e em-t, .ce-big em-t { display: block; line-height: 0; }
+.tx-ic.ico .emo { font-size: 24px !important; } html[data-size=compact] .tx-ic .emo { font-size: 19px !important; }
+.cat-pill .ce.ico .emo { font-size: 29px !important; } html[data-size=compact] .cat-pill .ce.ico .emo { font-size: 23px !important; }
+.cat-pill.sel .ce.ico { background: color-mix(in srgb, var(--ic) 28%, var(--bg2)); }
+.badge { flex: none; display: inline-grid; place-items: center; width: 36px; height: 36px; border-radius: 11px; font-style: normal; font-weight: 800; font-size: 14px; letter-spacing: -.2px; line-height: 1; }
+.badge.n3 { font-size: 12px; } .badge.n4 { font-size: 10px; } .badge.who { border-radius: 50%; } .badge.emoji { background: var(--bg3); font-size: 20px; }
+.badge.in-chip { width: 22px; height: 22px; border-radius: 7px; font-size: 10px; margin-left: -4px; } .badge.in-chip.n3 { font-size: 8px; } .badge.in-chip.n4 { font-size: 6.5px; } .badge.in-chip.who { border-radius: 50%; } .badge.in-chip.emoji { background: none; font-size: 16px; }
+.badge.big { width: 44px; height: 44px; border-radius: 14px; font-size: 16px; box-shadow: 0 0 0 1.5px rgba(255, 255, 255, .45); } .badge.big.n3 { font-size: 14px; } .badge.big.n4 { font-size: 12px; } .badge.big.emoji { font-size: 26px; box-shadow: none; } .badge.big.who { border-radius: 50%; }
+.acc { align-items: center; gap: 12px; } .acc-n { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+html[data-size=compact] .acc .badge { width: 32px; height: 32px; border-radius: 10px; } html[data-size=compact] .acc .badge.who { border-radius: 50%; }
+.acc-card { padding: 14px 16px; margin: 2px 0 12px; border-radius: 20px; color: var(--bf); background: linear-gradient(135deg, var(--bk), color-mix(in srgb, var(--bk) 78%, #000)); box-shadow: 0 8px 20px color-mix(in srgb, var(--bk) 30%, transparent); }
+.acc-card.plain { color: var(--text); background: var(--bg3); box-shadow: none; }
+.acc-card > div { display: flex; align-items: center; gap: 12px; } .acc-card h3 { margin: 0; text-align: left; font-size: 17px; color: inherit; } .acc-card h3 small { display: block; font-size: 12.5px; font-weight: 500; opacity: .85; margin-top: 2px; }
+.acc-card > b { display: block; margin-top: 12px; font-size: 26px; font-variant-numeric: tabular-nums; }

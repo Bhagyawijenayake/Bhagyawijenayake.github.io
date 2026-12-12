@@ -1,7 +1,7 @@
 // Main app: screens (Home / Stats / Accounts / More) and the transaction editor.
 (() => {
   const { esc, $, $$, money, short, MONTHS, pad, isoDate, today, parseDate, dayLabel, splitEmoji, colorFor, toast, sheet } = UI;
-  const APP_VERSION = 46;   // bump together with CACHE in sw.js
+  const APP_VERSION = 47;   // bump together with CACHE in sw.js
   const now = new Date();
   const S = {
     tab: 'trans', y: now.getFullYear(), m: now.getMonth(),
@@ -35,6 +35,19 @@
   }
   const nwOf = (tx) => tx.type === 'expense' ? (tx.nw || catNw(tx.categoryId)) : null;
   const isPerson = (a) => !!a && (a.person || /people|lend|loan|debt|owe/i.test((D().groups.find(g => g.id === a.groupId) || {}).name || ''));
+  // the little picture in front of an account: bank colour + short name, a person's first letter, or an emoji
+  function accLook(a) {
+    if (isPerson(a) || /\b(lending|lent|borrow\w*|owes?)\b/i.test(a.name)) return { text: (splitEmoji(a.name).label.trim()[0] || '?').toUpperCase(), bg: UI.colorFor([...a.name].reduce((s, c) => s + c.charCodeAt(0), 0)), fg: '#33221a', who: true };
+    const b = Sms.bankBadge(a.name); if (b) return b;
+    const n = a.name + ' ' + ((D().groups.find(g => g.id === a.groupId) || {}).name || '');
+    return { e: splitEmoji(a.name).emoji || (/wallet|purse/i.test(a.name) ? '👛' : /card/i.test(a.name) ? '💳' : isSavings(a) ? '🐷' : /cash/i.test(a.name) ? '💵' : /bank/i.test(n) ? '🏦' : /cash/i.test(n) ? '💵' : '👛') };
+  }
+  function accBadge(a, cls = '') {
+    const k = accLook(a);
+    return k.e ? `<i class="badge emoji ${cls}">${k.e}</i>` : `<i class="badge ${k.who ? 'who' : ''} n${k.text.length} ${cls}" style="background:${k.bg};color:${k.fg}">${esc(k.text)}</i>`;
+  }
+  const accName = (a) => accBadge(a, 'in-chip') + esc(splitEmoji(a.name).emoji ? splitEmoji(a.name).label : a.name);
+  const accTail = (a) => { const l = [...new Set([a.acctNo, a.cardNo].map(x => (String(x || '').match(/\d{3,4}(?=\D*$)/) || [''])[0]).filter(Boolean))]; return l.map(x => '•• ' + x).join('  '); };
   const signed = (tx) => tx.type === 'income' ? tx.amount : tx.type === 'expense' ? -tx.amount : tx.type === 'adjust' ? tx.amount : 0;
   const amtClass = (tx) => tx.type === 'income' || (tx.type === 'adjust' && tx.amount >= 0) ? 'inc' : tx.type === 'transfer' ? 'tr' : 'exp';
   const sortTx = (a, b) => b.date.localeCompare(a.date) || (b.time || 0) - (a.time || 0);
@@ -156,7 +169,7 @@
             <label class="lbl">Need or Want</label><div class="chip-row wrap">${chip('nw', 'need', '✅ Need')}${chip('nw', 'want', '🎈 Want')}${chip('nw', 'none', 'Not set')}</div>
             ${allTags().length ? `<label class="lbl">Tag</label><div class="chip-row wrap">${allTags().map(g => chip('tags', g, '#' + esc(g))).join('')}</div>` : ''}
             <label class="lbl">Category</label><div class="chip-row wrap">${cats.map(c => { const s = splitEmoji(c.name); return chip('cats', c.id, `<span class="chip-ic">${s.emoji || Icons.emoji(Icons.forName(c.name, c.type))}</span>${esc(s.label)}`); }).join('')}</div>
-            <label class="lbl">Account</label><div class="chip-row wrap">${accs.map(a => chip('accs', a.id, esc(a.name))).join('')}</div>
+            <label class="lbl">Account</label><div class="chip-row wrap">${accs.map(a => chip('accs', a.id, accName(a))).join('')}</div>
             <label class="lbl">Amount</label><div class="amt-range">
               <input class="input" id="fs-min" inputmode="decimal" placeholder="Min" value="${esc(draft.min)}"><span>to</span>
               <input class="input" id="fs-max" inputmode="decimal" placeholder="Max" value="${esc(draft.max)}"></div>`;
@@ -217,6 +230,16 @@
       const sub = cats.find(c => c.parentId && w.test(label(c))); if (sub) return sub.id;
     }
     return null;
+  }
+  // where this shop went before, most used first: [[categoryId, how many times]]
+  function shopHistory(note, type) {
+    const k = shopKey(shopOf(note)); if (k.length < 3) return [];
+    const n = new Map(), live = (c) => c && !c.deleted;
+    for (const t of D().txs) if (t.type === type && t.categoryId && shopKey(shopOf(t.note)) === k) {
+      const c = Store.category(t.categoryId);
+      if (live(c) && (!c.parentId || live(Store.category(c.parentId)))) n.set(c.id, (n.get(c.id) || 0) + 1);
+    }
+    return [...n].sort((a, b) => b[1] - a[1]);
   }
   const cardsOf = (a) => String(a.cardNo || '').match(/\d{4}/g) || [];
   function smsToDraft(text, fallbackDate, sender) {
@@ -392,7 +415,7 @@
   }
   const smsMissing = (d) => !(d.amount > 0) ? 'amount' : !d.accountId && !d.newBank ? 'account'
     : d.type === 'transfer' ? (!d.toAccountId || d.toAccountId === d.accountId ? 'to' : '') : !d.categoryId ? 'category' : '';
-  const catLabel = (id) => { const c = Store.category(id); if (!c) return ''; const top = Store.topCategory(id), s = splitEmoji(top.name); return `${s.emoji || ''} ${top.id === id ? s.label : splitEmoji(c.name).label}`.trim(); };
+  const catLabel = (id) => { const c = Store.category(id); if (!c) return ''; const top = Store.topCategory(id), s = splitEmoji(top.name); return `${s.emoji || Icons.emoji(Icons.forName(top.name, top.type))} ${top.id === id ? s.label : splitEmoji(c.name).label}`.trim(); };
 
   function pickList(title, html, onPick) {
     sheet(`<div class="sheet-body"><h3>${esc(title)}</h3>${html}</div>`, { onMount: (el, close) => {
@@ -407,7 +430,7 @@
   }
   function pickAccount(title, skip, onPick, turn) {
     const d = D(), ord = (a) => ((d.groups.find(g => g.id === a.groupId) || {}).order || 0) * 1000 + (a.order || 0);
-    pickList(title, `<div class="chip-row wrap">${d.accounts.filter(a => !a.hidden && a.id !== skip).sort((a, b) => ord(a) - ord(b)).map(a => `<button class="chip" data-pick="${esc(a.id)}">${esc(a.name)}</button>`).join('')}</div>`
+    pickList(title, `<div class="chip-row wrap">${d.accounts.filter(a => !a.hidden && a.id !== skip).sort((a, b) => ord(a) - ord(b)).map(a => `<button class="chip" data-pick="${esc(a.id)}">${accName(a)}</button>`).join('')}</div>`
       + (turn ? `<button class="link-btn" data-pick="turn">${turn}</button>` : ''), onPick);
   }
 
@@ -486,13 +509,13 @@
         const d = x.draft, i = list.indexOf(x), miss = smsMissing(d), a = Store.account(d.accountId), b = Store.account(d.toAccountId);
         const title = d.toNo === 'ATM' ? '🏧 Cash withdrawal' : d.type === 'transfer' ? '🔁 Transfer' : d.note ? esc(shopOf(d.note)) : d.type === 'income' ? 'Money in' : 'Payment';
         const chip = (k, txt, need) => `<button class="chip sc-chip ${need ? 'need' : ''}" data-set="${k}" data-i="${i}">${txt}</button>`;
-        const acc = chip('acc', a ? esc(a.name) : d.newBank ? `${esc(d.newBank)} <small>new</small>` : 'Pick account', !a && !d.newBank);
+        const acc = chip('acc', a ? accName(a) : d.newBank ? `${esc(d.newBank)} <small>new</small>` : 'Pick account', !a && !d.newBank);
         return `<div class="card scan-item ${x.on ? 'on' : ''}">
           <button class="scan-tick" data-tick="${i}" role="checkbox" aria-checked="${!!x.on}" aria-label="Add this one"><i>${x.on ? '✓' : ''}</i></button>
           <div class="scan-main"><div class="sms-top"><b class="scan-t">${title}</b><b class="scan-a ${d.type === 'income' ? 'inc' : d.type === 'expense' ? 'exp' : ''}">${d.fx ? esc(d.fx) : (d.type === 'income' ? '+' : d.type === 'expense' ? '−' : '') + money(d.amount, false)}</b></div>
             ${x.old ? `<p class="small muted">${x.old}</p>` : x.maybe ? '<p class="small"><b class="exp">Maybe already added</b> · same day and amount</p>' : ''}
             ${d.fx ? `<label class="scan-fx">Paid in rupees <input class="input" inputmode="decimal" data-fx="${i}" placeholder="from your bank app" value="${d.amount || ''}"></label>` : ''}
-            <div class="chip-row wrap">${acc}${d.type === 'transfer' ? `<span class="scan-arrow">→</span>${chip('to', b ? esc(b.name) : d.toNo && d.toNo !== 'ATM' ? `acct ${esc(d.toNo)}: pick` : 'Pick where to', miss === 'to')}`
+            <div class="chip-row wrap">${acc}${d.type === 'transfer' ? `<span class="scan-arrow">→</span>${chip('to', b ? accName(b) : d.toNo && d.toNo !== 'ATM' ? `acct ${esc(d.toNo)}: pick` : 'Pick where to', miss === 'to')}`
               : chip('cat', d.categoryId ? esc(catLabel(d.categoryId)) : 'Pick category', !d.categoryId)}${d.fee ? `<span class="small muted">fee ${money(d.fee, false)}</span>` : ''}</div>
             <div class="scan-foot"><p class="muted small scan-sms" data-sms>${esc(x.body)}</p><button class="scan-edit" data-edit="${i}" aria-label="Edit">✏️</button></div></div></div>`;
       };
@@ -1603,7 +1626,7 @@
       return `<section class="acc-group"><header><span>${esc(g.name)}</span><b class="${gt < 0 ? 'exp' : ''}">${money(gt, false)}</b></header>
         ${list.map(a => { const v = bal[a.id] || 0, p = isPerson(a);
           const owe = !p ? '' : v > 0.004 ? '<small class="owe inc">owes you</small>' : v < -0.004 ? '<small class="owe exp">you owe</small>' : '<small class="owe">settled ✓</small>';
-          return `<button class="acc" data-acc="${esc(a.id)}"><span>${esc(a.name)}${owe}</span>
+          return `<button class="acc" data-acc="${esc(a.id)}">${accBadge(a)}<span class="acc-n">${esc(splitEmoji(a.name).emoji ? splitEmoji(a.name).label : a.name)}${owe || (accTail(a) ? `<small class="owe">${accTail(a)}</small>` : '')}</span>
           <b class="${v < 0 ? 'exp' : 'inc'}">${money(p ? Math.abs(v) : v, false)}</b></button>`; }).join('')}</section>`;
     }).join('');
     let owedToMe = 0, iOwe = 0;
@@ -1619,6 +1642,11 @@
     $$('[data-acc]', root).forEach(b => b.onclick = () => openAccount(b.dataset.acc));
     $('#add-acc', root).onclick = () => editAccount(null);
   }
+  // the coloured card on top of an account's page
+  function accCard(a, bal) {
+    const k = accLook(a), tail = accTail(a);
+    return `<div class="acc-card ${k.e ? 'plain' : ''}" style="${k.e ? '' : `--bk:${k.bg};--bf:${k.fg}`}"><div>${accBadge(a, 'big')}<h3>${esc(splitEmoji(a.name).emoji ? splitEmoji(a.name).label : a.name)}${tail ? `<small>${tail}</small>` : ''}</h3></div><b>${money(bal)}</b></div>`;
+  }
   function openAccount(id) {
     const a = Store.account(id);
     const list = D().txs.filter(t => t.accountId === id || t.toAccountId === id).sort(sortTx);
@@ -1633,7 +1661,7 @@
         <span class="tx-amt ${eff >= 0 ? 'inc' : 'exp'}">${sign}${money(Math.abs(eff), false)}<small>${money(r, false)}</small></span></button>`;
     }).join('');
     const oweTxt = !isPerson(a) ? '' : bal > 0.004 ? `<p class="inc">${esc(a.name)} owes you ${money(bal)}</p>` : bal < -0.004 ? `<p class="exp">You owe ${esc(a.name)} ${money(-bal)}</p>` : '<p class="muted">All settled ✓</p>';
-    sheet(`<div class="sheet-body"><h3>${esc(a.name)}</h3><div class="nw-big ${bal < 0 ? 'exp' : ''}">${money(bal)}</div>${oweTxt}${(() => { const x = balDiff(id); return !x ? '' : Math.abs(x.diff) < 1 ? `<p class="muted small">✅ Matches the bank SMS of ${esc(dayLabel(x.day))}</p>` : `<button class="link-btn" data-a="bal">⚖️ ${money(Math.abs(x.diff), false)} different from the bank SMS ›</button>`; })()}
+    sheet(`<div class="sheet-body">${accCard(a, bal)}${oweTxt}${(() => { const x = balDiff(id); return !x ? '' : Math.abs(x.diff) < 1 ? `<p class="muted small">✅ Matches the bank SMS of ${esc(dayLabel(x.day))}</p>` : `<button class="link-btn" data-a="bal">⚖️ ${money(Math.abs(x.diff), false)} different from the bank SMS ›</button>`; })()}
       <div class="chip-row"><button class="chip" data-a="adjust">⚖️ Adjust balance</button><button class="chip" data-a="edit">✏️ Edit</button>
       <button class="chip" data-a="add">＋ Add here</button></div></div>
       <div class="list sheet-list">${rows || '<p class="empty-msg">No transactions</p>'}</div>`, { full: true, onMount: (el, close) => {
@@ -2102,6 +2130,7 @@
         <button class="amount-box" id="ed-amtbox"><span class="cur">${esc(d.settings.currency)}</span><span id="ed-amt">0</span><span class="amt-edit">✎</span></button>
       </div>
       <div class="ed-scroll">
+        <div id="ed-hist"></div>
         <div id="ed-cats"></div>
         <div id="ed-subs"></div>
         <div id="ed-nw"></div>
@@ -2196,7 +2225,20 @@
         });
         paintSubs();
       }
+      // from a bank SMS: the categories this shop had before, one tap to switch
+      const hist = draft && st.type !== 'transfer' ? shopHistory(st.note, st.type).slice(0, 3) : [], histType = st.type;
+      function paintHist() {
+        const box = q('#ed-hist'); if (hist.length < 2 || st.type !== histType) { box.innerHTML = ''; return; }
+        box.innerHTML = `<label class="lbl">${esc(shopOf(draft.note))} <span class="lbl-hint">you used before</span></label><div class="chip-row wrap">${hist.map(([id, n]) =>
+          `<button class="chip ${(subId || topId) === id ? 'sel' : ''}" data-hist="${esc(id)}">${esc(catLabel(id))} (${n})</button>`).join('')}</div>`;
+        $$('[data-hist]', box).forEach(b => b.onclick = () => {
+          topId = Store.topCategory(b.dataset.hist).id; subId = b.dataset.hist !== topId ? b.dataset.hist : null;
+          const row = q('.cat-row'); if (row) row.scrollLeft = 0;
+          paintCats(); paintNotes(); paintTags(); paintSaveKey();
+        });
+      }
       function paintNw() {
+        paintHist();
         if (st.type !== 'expense') { q('#ed-nw').innerHTML = ''; return; }   // always there for expenses
         const cur = nwTouched ? nwChoice : (topId ? catNw(subId || topId) : null);
         q('#ed-nw').innerHTML = `<div class="nw-switch"><span class="lbl">This was a</span>
@@ -2230,7 +2272,7 @@
         let shown = showAllAccs || accs.length <= FIRST + 1 ? accs : accs.slice(0, FIRST);
         if (cur && !shown.includes(cur)) shown = [...shown, cur];
         const more = shown.length < accs.length;
-        return `<div class="chip-row wrap acc-chips">${shown.map(a => `<button class="chip ${a.id === sel ? 'sel' : ''}" data-${attr}="${esc(a.id)}">${esc(a.name)}</button>`).join('')}
+        return `<div class="chip-row wrap acc-chips">${shown.map(a => `<button class="chip ${a.id === sel ? 'sel' : ''}" data-${attr}="${esc(a.id)}">${accName(a)}</button>`).join('')}
           ${more ? `<button class="chip ghost" data-moreacc="1">More ▾</button>` : ''}</div>`;
       }
       function paintAccs() {

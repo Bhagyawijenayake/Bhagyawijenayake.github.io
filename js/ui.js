@@ -128,9 +128,11 @@ const UI = (() => {
     const total = items.reduce((s, i) => s + i.value, 0) || 1;
     const R = 80, r = 54, C = 100;
     let a0 = -Math.PI / 2, paths = '', icons = '', i = 0;
+    const mark = (e, x, y) => { const s = Icons.src(e); return s ? `<image href="${s}" x="${(x - 9).toFixed(1)}" y="${(y - 9).toFixed(1)}" width="18" height="18" class="donut-ic"/>`
+      : `<text x="${x.toFixed(1)}" y="${(y + 5.5).toFixed(1)}" text-anchor="middle" class="donut-ic">${esc(e)}</text>`; };
     if (items.length === 1) {
       paths = `<circle data-di="0" cx="${C}" cy="${C}" r="${(R + r) / 2}" fill="none" stroke="${items[0].color}" stroke-width="${R - r}"/>`;
-      if (items[0].icon) icons = `<text x="${C}" y="${C - (R + r) / 2 + 6}" text-anchor="middle" class="donut-ic">${esc(items[0].icon)}</text>`;
+      if (items[0].icon) icons = mark(items[0].icon, C, C - (R + r) / 2);
     } else for (const it of items) {
       const a1 = a0 + (it.value / total) * Math.PI * 2;
       const large = a1 - a0 > Math.PI ? 1 : 0;
@@ -138,7 +140,7 @@ const UI = (() => {
       paths += `<path d="M ${p(R, a0)} A ${R} ${R} 0 ${large} 1 ${p(R, a1)} L ${p(r, a1)} A ${r} ${r} 0 ${large} 0 ${p(r, a0)} Z" fill="${it.color}" stroke="var(--bg)" stroke-width="1.5" data-di="${i}"/>`;
       if (it.icon && it.value / total >= 0.055) {           // emoji sits inside its slice
         const m = (a0 + a1) / 2, rr = (R + r) / 2;
-        icons += `<text x="${(C + rr * Math.cos(m)).toFixed(1)}" y="${(C + rr * Math.sin(m) + 5.5).toFixed(1)}" text-anchor="middle" class="donut-ic">${esc(it.icon)}</text>`;
+        icons += mark(it.icon, C + rr * Math.cos(m), C + rr * Math.sin(m));
       }
       a0 = a1; i++;
     }

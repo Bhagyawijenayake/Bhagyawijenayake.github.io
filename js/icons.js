@@ -123,5 +123,39 @@ const Icons = (() => {
   const svg = (k, size = 22, e) => `<span class="emo" style="font-size:${Math.round(size * 0.95)}px">${e || emoji(k)}</span>`;
   const tile = (k, cls = '', size = 22, e) => `<span class="ico ${cls}" style="--ic:${color(k)}">${svg(k, size, e)}</span>`;
   const inner = (k) => P[k] || P.tag;
-  return { forName, svg, lineSvg, color, tile, inner, emoji };
+  // ---- colourful pictures: every emoji on screen that we have a picture for is shown as that picture.
+  // The data keeps the plain emoji (Money Manager needs it); an emoji without a picture stays as it is.
+  const PICS = new Set(self.EMOJI_PICS || []);
+  const RE = /\p{Extended_Pictographic}(?:\uFE0F|\u200D\p{Extended_Pictographic}|\p{Emoji_Modifier})*/gu;
+  const src = (e) => {
+    const code = [...String(e || '')].map(c => c.codePointAt(0).toString(16)).filter(c => c !== 'fe0f' && !/^1f3f[b-f]$/.test(c)).join('-');
+    return PICS.has(code) ? `icons/emoji/${code}.webp` : '';
+  };
+  const img = (e, url) => { const i = new Image(); i.className = 'em'; i.alt = e; i.draggable = false; i.src = url; return i; };
+  function swap(node) {
+    const text = node.data; RE.lastIndex = 0;
+    if (!RE.test(text)) return; RE.lastIndex = 0;
+    const out = document.createElement('em-t'); let at = 0, any = false;
+    for (const m of text.matchAll(RE)) {
+      const url = src(m[0]); if (!url) continue;
+      any = true; out.append(text.slice(at, m.index), img(m[0], url)); at = m.index + m[0].length;
+    }
+    if (!any) return;
+    out.append(text.slice(at));
+    node.replaceWith(out);
+  }
+  const SKIP = 'svg, textarea, option, script, style, em-t';
+  function paint(root) {
+    if (root.nodeType === 3) { if (root.parentElement && !root.parentElement.closest(SKIP)) swap(root); return; }
+    if (root.nodeType !== 1 || root.closest(SKIP)) return;
+    const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT), list = [];
+    while (w.nextNode()) if (!w.currentNode.parentElement.closest(SKIP)) list.push(w.currentNode);
+    list.forEach(swap);
+  }
+  if (PICS.size && document.body) {
+    paint(document.body);
+    new MutationObserver(ms => ms.forEach(m => m.type === 'characterData' ? paint(m.target) : m.addedNodes.forEach(n => n.isConnected && paint(n))))
+      .observe(document.body, { childList: true, subtree: true, characterData: true });
+  }
+  return { forName, svg, lineSvg, color, tile, inner, emoji, src };
 })();

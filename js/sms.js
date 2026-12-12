@@ -184,5 +184,9 @@ const Sms = (() => {
   // the visible end of your own account number in the SMS
   const ownTail = (text) => { const n = numbers(text).find(x => x.role === 'from' && !/card/i.test(x.kind)); return n ? (n.mask.match(/(\d+)$/) || [])[1] || '' : ''; };
 
-  return { bankName, ownTail, parse, declined, cardNumber, shopName, accountFor, accountByNumber, numbers, numberFits, toNumber };
+  // a simple badge for each bank: short name, card colour, text colour (no logos)
+  const BADGE = [['PB', '#f2b71b', '#7a1420'], ['CB', '#1f6fb8', '#fff'], ['BOC', '#f5c01f', '#2b2b2b'], ['SB', '#ee7623', '#fff'], ['HNB', '#1d3f7c', '#ffd24a'], ['SEY', '#d3232f', '#fff'],
+    ['NDB', '#a3202c', '#fff'], ['NTB', '#1b4f8f', '#fff'], ['DFCC', '#c21f2d', '#fff'], ['PAB', '#2a5ca8', '#fff'], ['UB', '#1c84c6', '#fff'], ['NSB', '#c8542a', '#fff']];
+  const bankBadge = (s) => { const i = s ? BANKS.findIndex(([re]) => re.test(s)) : -1; return i < 0 ? null : { text: BADGE[i][0], bg: BADGE[i][1], fg: BADGE[i][2] }; };
+  return { bankBadge, bankName, ownTail, parse, declined, cardNumber, shopName, accountFor, accountByNumber, numbers, numberFits, toNumber };
 })();
