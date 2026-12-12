@@ -1,0 +1,8 @@
+[{
+      "relation": ["delegate_permission/common.handle_all_urls"],
+      "target": {
+        "namespace": "android_app",
+        "package_name": "com.pocketledger.app",
+        "sha256_cert_fingerprints": ["01:99:88:BB:B2:F1:B2:C8:46:F9:52:A4:CA:29:B5:42:8D:C6:64:08:FB:52:ED:E0:EB:E9:AF:0B:12:1A:59:EA"]
+      }
+    }]
