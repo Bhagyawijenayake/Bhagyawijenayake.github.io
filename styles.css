@@ -800,3 +800,32 @@ html[data-size=compact] .acc .badge { width: 32px; height: 32px; border-radius: 
 .sf-n { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; text-align: left; padding: 0; } .sf-n span:last-child { min-width: 0; } .sf-n b, .sf-n small { display: block; } .sf-a { display: flex; align-items: center; gap: 10px; } .sf-a .btn { padding: 6px 12px; min-height: 36px; }
 .menu .theme-seg { width: auto; min-width: 0; flex: 0 1 220px; } .menu .theme-lbl { flex: none; }
 .shop-in { display: flex; gap: 8px; margin: 4px 0 12px; } .shop-in .input { flex: 1; min-width: 0; }
+
+/* ---------- new Home and the bell (v52) ---------- */
+.top h1 { margin: 0; }
+.bell { position: relative; width: 42px; height: 42px; border-radius: 14px; border: 1px solid var(--line); }
+.bell i { position: absolute; top: -6px; right: -6px; min-width: 20px; height: 20px; padding: 0 5px; border-radius: 10px; background: #c8452f; color: #fff; font: 700 12px/20px system-ui, sans-serif; text-align: center; }
+.home-hero { border: 1px solid var(--line); border-radius: 24px; overflow: hidden; background: linear-gradient(135deg, var(--bg2), var(--bg3)); }
+[data-theme=light] .home-hero { background: linear-gradient(135deg, #fffdfb, #fbeadb); box-shadow: 0 6px 18px rgba(122, 82, 52, .07); }
+.hh-main { display: block; width: 100%; text-align: left; padding: 20px 20px 17px; }
+.hh-big { display: block; font-size: clamp(30px, 10.5vw, 40px); font-weight: 800; letter-spacing: -1px; line-height: 1.08; font-variant-numeric: tabular-nums; }
+.home-hero.ok .hh-big { color: var(--inc); } .home-hero.bad .hh-big { color: var(--exp); }
+.hh-main > span { display: block; margin-top: 4px; font-weight: 600; font-size: 15px; } .hh-main small { display: block; margin-top: 2px; color: var(--muted); font-size: 13px; line-height: 1.45; }
+.hh-next { display: flex; align-items: center; gap: 11px; width: 100%; min-height: 52px; padding: 9px 20px; text-align: left; font-size: 14.5px; border-top: 1px solid var(--line); background: color-mix(in srgb, var(--bg2) 60%, transparent); }
+.hh-next > span:nth-child(2) { flex: 1; min-width: 0; } .hh-next b { font-weight: 600; margin-right: 4px; } .hh-next small { flex: none; color: var(--muted); font-size: 13px; } .hh-next .tx-ic { flex: none; width: 32px; height: 32px; border-radius: 10px; }
+.home-lbl { display: flex; justify-content: space-between; align-items: center; margin: 12px 2px 2px; font-weight: 700; font-size: 15px; } .home-lbl button { padding: 10px 4px; color: var(--accent); font-size: 14px; font-weight: 600; }
+.home-accs { display: flex; gap: 10px; overflow-x: auto; margin: 0 -14px; padding: 0 14px 4px; scroll-snap-type: x proximity; scroll-padding: 14px; scrollbar-width: none; } .home-accs::-webkit-scrollbar { display: none; }
+.home-acc { flex: 0 0 152px; display: flex; flex-direction: column; justify-content: space-between; gap: 11px; padding: 13px 14px; text-align: left; scroll-snap-align: start; border-radius: 20px; background: var(--bg2); border: 1px solid var(--line); }
+.home-acc > span { display: flex; align-items: center; gap: 9px; font-weight: 600; font-size: 13.5px; line-height: 1.2; } .home-acc > span > span { min-width: 0; overflow-wrap: anywhere; } .home-acc small { display: block; margin-top: 1px; color: var(--muted); font-weight: 400; font-size: 12px; }
+.home-acc > b { font-size: 18px; font-variant-numeric: tabular-nums; } .home-acc > b.exp { color: var(--exp); }
+.day.home-latest { margin-top: 0; }
+.safe-list { margin: 0; padding: 0 0 9px; font-size: 13px; line-height: 1.7; color: var(--muted); }
+.todo { display: flex; align-items: center; margin-bottom: 10px; border-radius: 20px; background: var(--bg2); border: 1px solid var(--line); }
+.todo-go { display: flex; align-items: center; gap: 13px; flex: 1; min-width: 0; min-height: 70px; padding: 13px 15px; text-align: left; } .todo-go i { flex: none; display: grid; place-items: center; width: 42px; height: 42px; border-radius: 13px; background: var(--bg3); font-size: 22px; font-style: normal; }
+.todo-go > span { flex: 1; min-width: 0; } .todo-go b { display: block; font-size: 15px; line-height: 1.3; } .todo-go small { display: block; margin-top: 1px; color: var(--muted); font-size: 13px; line-height: 1.4; } .todo-go u { flex: none; text-decoration: none; color: var(--accent); font-weight: 700; font-size: 14px; }
+.todo .rem-x { flex: none; width: 44px; height: 44px; margin: 0 4px 0 -10px; }
+.todo-lbl { margin: 20px 2px 9px; color: var(--muted); font-weight: 700; font-size: 13px; }
+.todo-ok { margin: 4px 0 14px; padding: 26px 16px; text-align: center; font-size: 34px; border-radius: 20px; background: var(--bg2); border: 1px solid var(--line); } .todo-ok b { display: block; margin-top: 6px; font-size: 17px; } .todo-ok small { display: block; color: var(--muted); font-size: 14px; }
+.sort-row { padding: 13px 0; border-top: 1px solid var(--line); } .sort-row > div:first-child { display: flex; justify-content: space-between; gap: 12px; margin-bottom: 9px; } .sort-row span { min-width: 0; } .sort-row small { display: block; color: var(--muted); font-size: 13px; } .sort-row b.exp { color: var(--exp); } .sort-row b.inc { color: var(--inc); } .sort-row .chip, .pick-hist .chip { min-height: 42px; }
+.pick-hist { margin-bottom: 14px; }
+#to-home { min-height: 40px; margin: -4px 0 2px; padding: 0 10px 0 2px; font-size: 14px; font-weight: 600; color: var(--accent); }

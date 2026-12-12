@@ -1,10 +1,11 @@
 // Main app: screens (Home / Stats / Accounts / More) and the transaction editor.
 (() => {
   const { esc, $, $$, money, short, MONTHS, pad, isoDate, today, parseDate, dayLabel, splitEmoji, colorFor, toast, sheet } = UI;
-  const APP_VERSION = 51;   // bump together with CACHE in sw.js
+  const APP_VERSION = 52;   // bump together with CACHE in sw.js
   const now = new Date();
   const S = {
     tab: 'trans', y: now.getFullYear(), m: now.getMonth(),
+    page: 'home',   // Home tab: 'home' | 'list' (all entries) | 'todo' (the bell)
     homeMode: 'list', search: '', searching: false,
     statsMode: 'month', statsType: 'expense', statsParent: null,
   };
@@ -145,13 +146,11 @@
     for (const t of [...D().txs].sort(sortTx)) { const s = shopFor(t); if (!s || t.type !== 'expense') continue; const x = by.get(s.k) || by.set(s.k, [s.k, s.name, 0]).get(s.k); x[2]++; }
     return [...by.values()].filter(x => x[2] >= min).sort((a, b) => b[2] - a[2]);
   }
-  function shopBanner() {
-    if (D().settings.shopPics != null || smsNew.length) return '';
+  function shopAsk() {   // shops you use that have a logo, when the question was not answered yet
+    if (D().settings.shopPics != null) return '';
     const from = isoDate(new Date(Date.now() - 60 * 864e5)), names = new Set();
     for (const t of D().txs) if (t.date >= from) { const s = shopFor(t); if (s && LOGOS['s_' + s.k]) names.add(s.name); }
-    if (!names.size) return '';
-    return `<div class="rem-banner"><span class="rem-e">🛍️</span><span class="rem-t"><b>Show shop logos?</b><small>${esc([...names].slice(0, 3).join(', '))}${names.size > 3 ? '…' : ''} · loaded from their own websites</small></span>
-      <button class="btn primary rem-add" id="shop-yes">Show</button><button class="rem-x" id="shop-no" aria-label="No thanks">✕</button></div>`;
+    return [...names].slice(0, 3).join(', ') + (names.size > 3 ? '…' : '');
   }
 
   function txRow(t, extra = '') {
@@ -474,9 +473,9 @@
     const st = smsSt(); ids.forEach(id => { if (!st.done.includes(id)) st.done.push(id); }); smsSave(st);
     smsNew = smsNew.filter(x => !ids.includes(x.id));
   }
+  const smsFresh = () => smsNew.filter(x => !x.old);   // waiting, without the ones already added
   function smsBanner() {
-    if (!smsNew.length) return '';
-    const n = smsNew.length;
+    const n = smsFresh().length; if (!n) return '';
     return `<div class="rem-banner" id="sms-open"><span class="rem-e">📩</span><span class="rem-t"><b>${n} new bank SMS</b>
       <small>Tap to add ${n > 1 ? 'them' : 'it'} in a few seconds</small></span><button class="btn primary rem-add">Review</button></div>`;
   }
@@ -524,9 +523,10 @@
       $$('[data-pick]', el).forEach(b => b.onclick = () => { close(); onPick(b.dataset.pick); });
     } });
   }
-  function pickCategory(type, onPick, turn) {
+  function pickCategory(type, onPick, turn, note) {
     const cats = D().categories.filter(c => c.type === type && !c.deleted), tops = cats.filter(c => !c.parentId).sort((a, b) => a.order - b.order);
-    pickList('Pick a category', tops.map(t => `<div class="pick-cat"><button class="chip pick-top" data-pick="${esc(t.id)}">${esc(catLabel(t.id))}</button>${
+    const hist = note ? shopHistory(note, type).slice(0, 2) : [];   // the 2 categories this shop had most
+    pickList('Pick a category', (hist.length ? `<label class="lbl">${esc(shopOf(note))} <span class="lbl-hint">you used before</span></label><div class="chip-row wrap pick-hist">${hist.map(([id, n]) => `<button class="chip pick-top" data-pick="${esc(id)}">${esc(catLabel(id))} (${n})</button>`).join('')}</div>` : '') + tops.map(t => `<div class="pick-cat"><button class="chip pick-top" data-pick="${esc(t.id)}">${esc(catLabel(t.id))}</button>${
       cats.filter(c => c.parentId === t.id).sort((a, b) => a.order - b.order).map(c => `<button class="chip ghost" data-pick="${esc(c.id)}">${esc(splitEmoji(c.name).label)}</button>`).join('')}</div>`).join('')
       + (turn ? `<button class="link-btn" data-pick="turn">${turn}</button>` : ''), onPick);
   }
@@ -707,7 +707,7 @@
             if (id === 'turn') { if (d.type === 'income') { d.toAccountId = d.accountId; delete d.accountId; } d.type = 'transfer'; delete d.categoryId; }
             else { d.categoryId = id; d.catSet = true; const s = shopKey(shopOf(d.note)); if (s.length >= 3) others(y => y.type === d.type && !y.categoryId && shopKey(shopOf(y.note)) === s, y => { y.categoryId = id; }); }
             ready(x); paint();
-          }, d.cardNo ? '' : 'It was between my own accounts');
+          }, d.cardNo ? '' : 'It was between my own accounts', d.note);
         });
         $$('[data-edit]', box).forEach(b => b.onclick = async () => {
           const x = list[+b.dataset.edit];
@@ -754,7 +754,7 @@
       const paint = () => {
         const st = smsSt(), on = st.on && Native.info.smsAllowed;
         box.innerHTML = `<p class="muted">When a bank SMS arrives (People's Bank, BOC, Commercial…), Pocket Ledger reads the amount, account and date
-          and shows it on Home, ready to add. Nothing is saved until you tap <b>Save</b>, and the SMS never leave your phone.</p>
+          and shows it under the 🔔 on Home, ready to add. Nothing is saved until you tap <b>Save</b>, and the SMS never leave your phone.</p>
           <p class="small">${on ? '✅ On' : 'Off'}</p>
           ${on ? `<button class="btn block" id="smss-back">🔍 Scan older messages</button>
                  <button class="btn block" id="smss-off">Turn off</button>`
@@ -765,7 +765,7 @@
           if (!ok) return toast('Allow SMS in phone Settings → Apps → Pocket Ledger → Permissions');
           const s2 = smsSt(); s2.on = true; if (!s2.since) s2.since = Date.now() - 7 * 864e5; smsSave(s2);
           await Native.notifState(true).catch(() => {});
-          await checkSms(); paint(); render(); toast(smsNew.length ? `Found ${smsNew.length} bank SMS from the last week` : 'On ✓ New bank SMS will show up on Home');
+          await checkSms(); paint(); render(); toast(smsNew.length ? `Found ${smsNew.length} bank SMS from the last week` : 'On ✓ New bank SMS will show up under the 🔔 on Home');
         };
         const bBack = box.querySelector('#smss-back');
         if (bBack) bBack.onclick = () => { close(); setTimeout(startScan, 260); };
@@ -870,7 +870,7 @@
   const subOf = (t) => { const s = subAny(txSubKey(t)) || (D().subs || []).find(x => x.txId === t.id); return s && !s.off ? s : null; };
   function showShop(k) {   // Home with only this shop, all time
     Object.assign(F, { types: [], cats: [], accs: [], nw: [], tags: [], shops: [k], min: '', max: '', period: 'all' });
-    Object.assign(S, { tab: 'trans', searching: false, search: '', homeMode: 'list' });
+    Object.assign(S, { tab: 'trans', searching: false, search: '', homeMode: 'list', page: 'list' });
     document.querySelectorAll('.sheet-wrap').forEach(w => w._close && w._close()); window.scrollTo(0, 0); render();
   }
   // everything in your history that looks like a subscription, old ones too: [{ t: newest entry, n, every }]
@@ -931,15 +931,8 @@
     return Native.setSubs(items.sort((a, b) => a.at - b.at).slice(0, 60));
   }
   const subHidden = () => { try { return JSON.parse(localStorage.getItem('subHide') || '[]'); } catch (e) { return []; } };
-  function subBanner() {
-    const hid = subHidden(), l = subList().map(s => ({ s, d: subDue(s) })).map(x => ({ ...x, n: dayGap(today(), x.d) }))
-      .filter(x => x.n <= 1 && !hid.includes(x.s.id + x.d)).sort((a, b) => a.n - b.n);
-    if (!l.length) return '';
-    const { s, d, n } = l[0], a = Store.account(s.accountId), bal = a ? Store.balances()[a.id] || 0 : 0;
-    return `<div class="rem-banner" data-sub="${esc(s.id)}"><span class="rem-e">🔁</span><span class="rem-t"><b>${esc(s.name)} ${n < 0 ? 'was' : 'is'} due ${subWhen(n)}${l.length > 1 ? ` <small>+${l.length - 1} more</small>` : ''}</b>
-      <small>${esc(s.fx ? s.fx + ' · ' : '')}about ${money(s.amount, false)}${a ? ' from ' + esc(a.name) : ''}${a && n >= 0 && bal < s.amount ? ` · ⚠️ the app shows only ${money(bal, false)} there` : ''}</small></span>
-      <button class="btn primary rem-add" id="${n > 0 ? 'sub-view' : 'sub-add'}">${n > 0 ? 'View' : '＋ Add'}</button><button class="rem-x" id="sub-x" data-k="${esc(s.id + d)}" aria-label="Dismiss">✕</button></div>`;
-  }
+  const subNext = () => subList().map(s => ({ s, d: subDue(s) })).map(x => ({ ...x, n: dayGap(today(), x.d) })).sort((a, b) => a.n - b.n);
+  const subSoon = () => { const hid = subHidden(); return subNext().filter(x => x.n <= 1 && !hid.includes(x.s.id + x.d)); };   // today, tomorrow or just missed
   function subAdd(s) {
     openEditor(null, null, null, { type: 'expense', amount: s.fx ? 0 : s.amount, fx: s.fx, accountId: s.accountId, categoryId: s.categoryId, note: s.name + (s.fx ? ' · ' + s.fx : ''),
       tags: autoTags(s.name, s.categoryId), banner: `🔁 ${s.name}${s.fx ? ' (' + s.fx + '). Type the rupee amount from your bank app' : '. Check the amount'}, then Save.` });
@@ -958,7 +951,7 @@
           <button class="btn block" id="sub-find">🔍 Find in my old entries</button>
           <button class="btn block" id="sub-new">＋ Add a subscription</button>
           ${Native.on ? perm === 'granted' ? '<p class="muted small">🔔 You get a notification at 9 AM the day before.</p>' : '<button class="btn primary block" id="sub-perm">🔔 Allow notifications</button><p class="muted small">Needed to remind you the day before.</p>'
-            : '<p class="muted small">🔔 The day before, a reminder shows on Home when you open this page. The Android app also sends a notification.</p>'}`;
+            : '<p class="muted small">🔔 The day before, a reminder shows under the 🔔 on Home. The Android app also sends a notification.</p>'}`;
         $$('[data-s]', box).forEach(b => b.onclick = () => { close(); setTimeout(() => editSub(subList().find(s => s.id === b.dataset.s)), 230); });
         const tx = (id) => D().txs.find(t => t.id === id), add = async (id, off) => { (D().subs = D().subs || []).push({ id: Store.uid(), ...subFrom(tx(id)), ...(off ? { off: true } : {}) }); await Store.save(); subNotify(); paint(); };
         $$('[data-yes]', box).forEach(b => b.onclick = () => add(b.dataset.yes));
@@ -1037,12 +1030,9 @@
     return { a, b, day, app, diff: +(b.bal - app).toFixed(2) };
   }
   const balKey = (x) => x.a.id + '|' + x.b.at + '|' + Math.round(x.diff);
-  function balBanner() {
-    if (smsNew.length) return '';   // first add the SMS that are waiting
-    const x = Object.keys(D().settings.bankBal || {}).map(balDiff).find(x => x && Math.abs(x.diff) >= 1 && dayGap(x.day, today()) <= 30 && localStorage.getItem('balHide') !== balKey(x));
-    if (!x) return '';
-    return `<div class="rem-banner" id="bal-open" data-id="${esc(x.a.id)}"><span class="rem-e">⚖️</span><span class="rem-t"><b>${esc(x.a.name)} doesn't match the bank</b>
-      <small>Bank SMS ${money(x.b.bal, false)} · app ${money(x.app, false)}</small></span><button class="btn primary rem-add">Check</button></div>`;
+  function balOff() {
+    if (smsFresh().length) return null;   // first add the SMS that are waiting
+    return Object.keys(D().settings.bankBal || {}).map(balDiff).find(x => x && Math.abs(x.diff) >= 1 && dayGap(x.day, today()) <= 30 && localStorage.getItem('balHide') !== balKey(x)) || null;
   }
   function openBal(id) {
     const x = balDiff(id); if (!x) return;
@@ -1089,12 +1079,6 @@
     if (!passed) return null;
     if (localStorage.getItem('remDismissed') === today() + ' ' + passed) return null;
     return passed;
-  }
-  function reminderBanner() {
-    const t = dueReminder(); if (!t) return '';
-    return `<div class="rem-banner"><span class="rem-e">⏰</span><span class="rem-t"><b>${addedToday() ? 'Anything else today?' : "Time to add today's spending"}</b>
-      <small>Your ${time12(t)} reminder</small></span>
-      <button class="btn primary rem-add" id="rem-add">＋ Add</button><button class="rem-x" id="rem-x" data-t="${t}" aria-label="Dismiss">✕</button></div>`;
   }
   let remTimer = null;
   function scheduleReminder() {
@@ -1172,7 +1156,7 @@
             <button class="btn block" id="rem-test">Send a test notification</button>
             <p class="muted small" id="rem-bg">Checking background reminders…</p>
           </div>
-          <p class="muted small">After your reminder time the app also shows a reminder card on Home (tap ✕ to hide it for the day)${Native.on ? '' : window.Notification ? ', and pops a notification if the app is open' : ''}.</p>
+          <p class="muted small">After your reminder time the reminder also shows under the 🔔 on Home (tap ✕ to hide it for the day)${Native.on ? '' : window.Notification ? ', and pops a notification if the app is open' : ''}.</p>
           </div>`;
         body.querySelector('#rem-on').onchange = async (e) => {
           r.on = e.target.checked; remSet(r); paint();
@@ -1228,37 +1212,29 @@
     const over = rows.filter(r => r.p >= 100).length;
     return `<div class="card budgets"><div class="card-h">Budgets ${over ? `<small class="bud-warn">${over} over</small>` : ''}<button class="link-btn" id="bud-open">Edit</button></div>${rows.map(r => r.html).join('')}</div>`;
   }
-  // what's left to spend per day this month, after bills still to come and your savings goal
-  function safeToSpend() {
-    if (!isThisMonth()) return null;
-    const list = D().txs.filter(t => inPeriod(t, S.y, S.m));
-    const tt = totals(list);
-    if (!tt.inc) return null;
-    const saved = Math.max(0, savedIn(list)), goal = saveTarget() / 100 * tt.inc;
-    const spent = spentByTop(S.y, S.m);
-    let reserve = 0;   // needs with a budget that you haven't paid yet (rent, bills…)
-    for (const c of budgetCats()) if (catNw(c.id) === 'need') reserve += Math.max(0, +c.budget - (spent.get(c.id) || 0));
-    const left = tt.inc - tt.exp - Math.max(goal, saved) - reserve;
-    const n = new Date(), daysLeft = new Date(n.getFullYear(), n.getMonth() + 1, 0).getDate() - n.getDate() + 1;
-    return { inc: tt.inc, exp: tt.exp, saved, goal, reserve, left, daysLeft, perDay: left / daysLeft };
+  // what's left this month: income − spent − still to pay − savings goal. Always the real month, whatever month is on screen
+  function monthLeft() {
+    const n = new Date(), y = n.getFullYear(), m = n.getMonth(), list = D().txs.filter(t => inPeriod(t, y, m)), tt = totals(list), spent = spentByTop(y, m);
+    const end = isoDate(new Date(y, m + 1, 0)), bills = subNext().filter(x => x.d <= end);   // subscriptions not paid yet
+    const inCat = (id) => bills.filter(x => (x.s.categoryId && Store.topCategory(x.s.categoryId) || {}).id === id).reduce((a, x) => a + x.s.amount, 0);
+    let reserve = 0;   // Need budgets not used yet (rent, bills…), without the subscriptions already counted
+    for (const c of budgetCats()) if (catNw(c.id) === 'need') reserve += Math.max(0, +c.budget - (spent.get(c.id) || 0) - inCat(c.id));
+    const toPay = bills.reduce((a, x) => a + x.s.amount, 0), saved = Math.max(0, savedIn(list)), goal = saveTarget() / 100 * tt.inc;
+    // last month up to the same day
+    const pm = new Date(y, m - 1, 1), was = totals(D().txs.filter(t => inPeriod(t, pm.getFullYear(), pm.getMonth()) && +t.date.slice(8) <= n.getDate())).exp;
+    const sofar = totals(list.filter(t => t.date <= today())).exp;
+    return { inc: tt.inc, exp: tt.exp, bills, toPay, reserve, saved, goal, left: tt.inc - tt.exp - toPay - reserve - Math.max(goal, saved), was, sofar };
   }
-  function safeLine() {
-    const s = safeToSpend(); if (!s) return '';
-    return s.left >= 0
-      ? `<button class="safe-line ok" id="safe-open">🟢 Safe to spend <b>${money(Math.floor(s.perDay), false)}</b>/day · ${s.daysLeft} day${s.daysLeft > 1 ? 's' : ''} left ›</button>`
-      : `<button class="safe-line bad" id="safe-open">🔴 Over plan by <b>${money(-s.left, false)}</b> this month ›</button>`;
-  }
-  function openSafe() {
-    const s = safeToSpend(); if (!s) return;
-    const r = (l, v, cls = '') => `<div class="safe-r ${cls}"><span>${l}</span><b>${v}</b></div>`;
-    sheet(`<div class="sheet-body"><h3>Safe to spend</h3>
+  function openLeft() {
+    const s = monthLeft(), r = (l, v, cls = '') => `<div class="safe-r ${cls}"><span>${l}</span><b>${v}</b></div>`;
+    sheet(`<div class="sheet-body"><h3>${s.inc ? 'Left this month' : 'This month'}</h3>
       ${r('Income this month', money(s.inc, false))}
       ${r('− Spent so far', money(s.exp, false))}
-      ${r(`− Savings (${saveTarget()}% goal${s.saved > s.goal ? ', already moved' : ''})`, money(Math.max(s.goal, s.saved), false))}
-      ${s.reserve ? r('− Bills still to come (Need budgets not used yet)', money(s.reserve, false)) : ''}
-      ${r('= Left for the month', money(s.left, false), 'tot ' + (s.left >= 0 ? 'inc' : 'exp'))}
-      ${s.left >= 0 ? r(`÷ ${s.daysLeft} days left`, money(Math.floor(s.perDay), false) + ' / day', 'tot') : ''}
-      <p class="muted small">Stay under this each day and you'll still hit your savings goal. Set budgets on Need categories (rent, bills…) so money for them is kept aside.</p>
+      ${s.toPay ? r('− Still to pay this month', money(s.toPay, false)) + `<p class="safe-list">${s.bills.map(x => `🔁 ${esc(x.s.name)} ${money(x.s.amount, false)} · ${esc(dayLabel(x.d))}`).join('<br>')}</p>` : ''}
+      ${s.reserve ? r('− Need budgets not used yet', money(s.reserve, false)) : ''}
+      ${s.inc ? r(s.saved > s.goal ? '− Moved to savings' : `− Savings goal (${saveTarget()}%)`, money(Math.max(s.goal, s.saved), false)) : ''}
+      ${s.inc ? r('= Left this month', money(s.left, false), 'tot ' + (s.left >= 0 ? 'inc' : 'exp')) : ''}
+      <p class="muted small">${s.inc ? 'No daily limit. Some days you spend more, some days less.' : 'Add your income to see how much is left this month.'}</p>
       <div class="row-btns"><button class="btn ghost" id="safe-bud">🎯 Budgets</button><button class="btn primary" data-a="ok">OK</button></div></div>`, { onMount: (el, close) => {
         el.querySelector('[data-a=ok]').onclick = close;
         el.querySelector('#safe-bud').onclick = () => { close(); setTimeout(openBudgets, 240); };
@@ -1488,7 +1464,7 @@
       <div class="sg-leg"><span><i class="zero"></i>No wants ${cnt('zero')}</span><span><i class="ok"></i>Under ${cnt('ok')}</span><span><i class="over"></i>Over ${cnt('over')}</span></div>
       ${monthSkips ? `<p class="muted small">🫙 You skipped ${money(monthSkips, false)} of wants this month. Nice!</p>` : ''}
       <div class="row-btns">${ls.today ? '' : '<button class="btn ghost" data-a="none">✓ Nothing to add today</button>'}<button class="btn primary" data-a="ok">OK</button></div>
-      <button class="link-btn" data-a="hide">Hide this card on Home</button></div>`,
+      <button class="link-btn" data-a="hide">Hide this card</button></div>`,
       { onMount: (el, close) => {
         el.querySelector('[data-a=ok]').onclick = close;
         el.querySelector('[data-a=hide]').onclick = async () => { D().settings.hideSave = true; await Store.save(); close(); render(); toast('Hidden. Turn it on again in More → Savings card'); };
@@ -1497,21 +1473,6 @@
       } });
   }
 
-  // one big number on Home: what you can spend today (this month), or what's left over (other months)
-  function heroCard(list, tt) {
-    const s = safeToSpend(), sv = savedIn(list);
-    let big, lbl, cls = '', sub = '';
-    if (s) {
-      if (s.left >= 0) { big = money(Math.floor(s.perDay), false); lbl = 'safe to spend today'; sub = `${s.daysLeft} day${s.daysLeft > 1 ? 's' : ''} left in ${MONTHS[S.m]} ›`; cls = 'ok'; }
-      else { big = money(-s.left, false); lbl = 'over your plan this month'; sub = 'see why ›'; cls = 'bad'; }
-    } else if (isThisMonth() && !tt.inc) { big = money(tt.exp, false); lbl = 'spent this month'; sub = 'add your income to see what\'s safe to spend'; }
-    else { big = money(tt.net, false); lbl = `${tt.net >= 0 ? 'left over' : 'overspent'} in ${MONTHS[S.m]}`; cls = tt.net >= 0 ? 'ok' : 'bad'; }
-    const mini = (l, v, c) => `<div><label>${l}</label><b class="${c}">${money(v, false)}</b></div>`;
-    return `<${s ? 'button id="safe-open"' : 'div'} class="summary hero ${cls}">
-        <div class="hero-main"><b class="hero-big">${big}</b><span class="hero-lbl">${lbl}</span>${sub ? `<small class="hero-sub">${sub}</small>` : ''}</div>
-        <div class="hero-mini">${mini('Income', tt.inc, 'inc')}${mini('Spent', tt.exp, 'exp')}${mini('Saved 🐷', sv, sv >= 0 ? 'inc' : 'exp')}</div>
-      </${s ? 'button' : 'div'}>`;
-  }
   function budgetsLine() {
     const cats = budgetCats();
     if (!cats.length) return localStorage.getItem('budgetHint') === 'off' ? '' :
@@ -1542,10 +1503,120 @@
       } });
   }
 
-  // ---------- HOME ----------
+  // ---------- HOME: only the important things ----------
+  const MONTH_FULL = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+  function goPage(p) {
+    if (p !== 'list') Object.assign(F, { types: [], cats: [], accs: [], nw: [], tags: [], shops: [], min: '', max: '', period: 'month' });
+    Object.assign(S, { tab: 'trans', page: p, searching: false, search: '', homeMode: 'list' }); window.scrollTo(0, 0); render();
+  }
+  function homeAccs() {   // the accounts you use most come first
+    const from = isoDate(new Date(Date.now() - 60 * 864e5)), n = {};
+    for (const t of D().txs) if (t.date >= from) for (const id of [t.accountId, t.toAccountId]) if (id) n[id] = (n[id] || 0) + 1;
+    return D().accounts.filter(a => !a.hidden && !isPerson(a)).sort((a, b) => (n[b.id] || 0) - (n[a.id] || 0) || (a.order || 0) - (b.order || 0)).slice(0, 8);
+  }
+  const newest = () => D().txs.filter(t => t.date <= today()).sort(sortTx);
+  // the picture of a subscription: its shop logo when shop logos are on, else the category picture
+  function subIcon(s) { const t = { type: 'expense', note: s.name, categoryId: s.categoryId }; return txIcon(t, Store.category(s.categoryId) ? catInfo(t) : { emoji: '🔁', icon: 'ticket' }); }
+  function viewHome() {
+    const s = monthLeft(), todo = todoList().filter(x => !x.soft).length, bal = Store.balances(), accs = homeAccs(), nx = subNext()[0], latest = newest().slice(0, 4), d = s.was - s.sofar;
+    const cmp = !s.was ? '' : Math.abs(d) < 1 ? ' · same as last month by today' : ` · <b class="${d > 0 ? 'inc' : 'exp'}">${money(Math.abs(d), false)} ${d > 0 ? 'less' : 'more'}</b> than last month by today`;
+    const big = !s.inc ? [money(s.exp, false), 'spent this month', ''] : s.left >= 0 ? [money(s.left, false), 'left this month', 'ok'] : [money(-s.left, false), 'over your plan this month', 'bad'];
+    const no = (a) => lastNo(a) && !a.name.includes(lastNo(a)) ? '•• ' + lastNo(a) : ((D().groups.find(g => g.id === a.groupId) || {}).name || '').replace(/^accounts?$/i, '');
+    return `<header class="top"><h1>${MONTH_FULL[new Date().getMonth()]}</h1>
+        <button class="icon-btn bell" id="bell" aria-label="To do${todo ? ', ' + todo : ''}">🔔${todo ? `<i>${todo}</i>` : ''}</button></header>
+      <div class="home-hero ${big[2]}"><button class="hh-main" id="left-open"><b class="hh-big">${big[0]}</b><span>${big[1]}</span><small>${s.inc ? `Spent ${money(s.exp, false)} this month${cmp}` : `Add your income to see what is left${cmp}`}</small></button>
+        ${nx && nx.n <= 31 ? `<button class="hh-next" id="next-sub">${subIcon(nx.s)}<span><b>${esc(nx.s.name)}</b> ${money(nx.s.amount, false)}</span><small>${nx.n < 0 ? 'was due ' : ''}${subWhen(nx.n)}</small></button>` : ''}</div>
+      ${accs.length ? `<div class="home-lbl">Accounts <button id="accs-all">See all</button></div>
+      <div class="home-accs">${accs.map(a => `<button class="home-acc" data-hacc="${esc(a.id)}"><span>${accBadge(a)}<span>${esc(splitEmoji(a.name).emoji ? splitEmoji(a.name).label : a.name)}<small>${esc(no(a))}</small></span></span><b class="${(bal[a.id] || 0) < 0 ? 'exp' : ''}">${money(bal[a.id] || 0, false)}</b></button>`).join('')}</div>` : ''}
+      <div class="home-lbl">Latest <button id="list-all">See all</button></div>
+      ${latest.length ? `<section class="day home-latest">${latest.map(t => txRow(t)).join('')}</section>` : '<p class="empty-msg">No entries yet.</p>'}`;
+  }
+  function bindHome(root) {
+    bindTxRows(root);
+    const on = (id, fn) => { const b = $(id, root); if (b) b.onclick = fn; };
+    on('#bell', () => goPage('todo')); on('#left-open', openLeft); on('#next-sub', openSubs);
+    on('#accs-all', () => { S.tab = 'accounts'; window.scrollTo(0, 0); render(); });
+    on('#list-all', () => {   // opens on the month of the newest entry
+      const l = newest()[0]; if (l) { S.y = +l.date.slice(0, 4); S.m = +l.date.slice(5, 7) - 1; }
+      goPage('list');
+    });
+    $$('[data-hacc]', root).forEach(b => b.onclick = () => openAccount(b.dataset.hacc));
+  }
+
+  // ---------- THE BELL: everything that needs you, in one place ----------
+  // entries of the last 90 days without a category
+  const noCat = () => { const from = isoDate(new Date(Date.now() - 90 * 864e5)); return D().txs.filter(t => (t.type === 'expense' || t.type === 'income') && t.date >= from && t.note !== 'Difference' && !Store.category(t.categoryId)).sort(sortTx); };
+  const newCards = () => [...new Set(smsFresh().filter(x => x.draft.cardNo && !x.draft.accountId).map(x => x.draft.cardNo))];
+  // { e, t, s, u, go, hide, part, soft }: soft = only to know, not counted on the bell
+  function todoList() {
+    const out = [], n = smsFresh().length, nc = noCat().length, rem = dueReminder(), off = balOff(), names = shopAsk(), bals = Store.balances();
+    const about = (s, low) => { const a = Store.account(s.accountId), b = a ? bals[a.id] || 0 : 0; return `${esc(s.fx ? s.fx + ' · ' : '')}About ${money(s.amount, false)}${a ? ' from ' + esc(accLabel(a)) : ''}${low && a && b < s.amount ? ` · ⚠️ the app shows only ${money(b, false)} there` : ''}`; };
+    if (n) out.push({ e: '📩', t: `${n} new bank SMS`, s: n > 1 ? 'Tick them and add together' : 'Check it and add it', u: 'Add', go: openSmsInbox });
+    for (const c of newCards()) out.push({ e: '💳', t: '1 card to link', s: `Card ••${esc(c)}: which account?`, u: 'Link', go: () => linkCard(c) });
+    if (nc) out.push({ e: '🏷️', t: `${nc} need${nc > 1 ? '' : 's'} a category`, s: 'One tap each', u: 'Sort', go: openSort });
+    for (const { s, d, n } of subSoon()) out.push({ e: '🔁', t: `${esc(s.name)} ${n < 0 ? 'was' : 'is'} due ${subWhen(n)}`, s: about(s, n >= 0), u: n > 0 ? 'View' : 'Add', go: () => n > 0 ? openSubs() : subAdd(s),
+      hide: () => localStorage.setItem('subHide', JSON.stringify([...subHidden(), s.id + d].slice(-40))) });
+    if (rem) out.push({ e: '⏰', t: addedToday() ? 'Anything else today?' : "Add today's spending", s: `Your ${time12(rem)} reminder`, u: 'Open', go: () => openReminderNow(rem), hide: () => localStorage.setItem('remDismissed', today() + ' ' + rem) });
+    for (const { s, n } of subNext().filter(x => x.n > 1 && x.n <= 14).slice(0, 4)) out.push({ part: 'Coming up', soft: true, e: '🔁', t: `${esc(s.name)} ${subWhen(n)}`, s: about(s), u: 'View', go: openSubs });
+    if (off) out.push({ part: 'Checks', e: '⚖️', t: `${esc(accLabel(off.a))} doesn't match the bank`, s: `Bank SMS ${money(off.b.bal, false)} · app ${money(off.app, false)}`, u: 'Check', go: () => openBal(off.a.id) });
+    const shops = async (v) => { D().settings.shopPics = v; await Store.save(); render(); toast(v ? 'Shop logos are on' : 'You can turn them on in More → Shop logos'); };
+    if (names) out.push({ part: 'Idea', soft: true, e: '🛍️', t: 'Show shop logos?', s: `${esc(names)} · loaded from their own websites`, u: 'Show', go: () => shops(true), hide: () => shops(false) });
+    return out;
+  }
+  let todos = [];
+  function viewTodo() {
+    todos = todoList(); let part = '';
+    return `<header class="top"><h1>🔔 To do</h1><button class="icon-btn" id="todo-x" aria-label="Close">✕</button></header>
+      ${todos.some(x => !x.soft) ? '' : '<div class="todo-ok">🎉<b>All done</b><small>Nothing needs you now.</small></div>'}
+      ${todos.map((x, i) => {
+        const h = x.part && x.part !== part ? `<div class="todo-lbl">${x.part}</div>` : ''; part = x.part;
+        return `${h}<div class="todo"><button class="todo-go" data-todo="${i}"><i>${x.e}</i><span><b>${x.t}</b><small>${x.s}</small></span><u>${x.u} ›</u></button>${x.hide ? `<button class="rem-x" data-todo-x="${i}" aria-label="Hide">✕</button>` : ''}</div>`;
+      }).join('')}`;
+  }
+  function bindTodo(root) {
+    $('#todo-x', root).onclick = () => goPage('home');
+    $$('[data-todo]', root).forEach(b => b.onclick = () => todos[+b.dataset.todo].go());
+    $$('[data-todo-x]', root).forEach(b => b.onclick = async () => { await todos[+b.dataset.todoX].hide(); render(); });
+  }
+  // a card the app does not know yet: pick its account once
+  function linkCard(no) {
+    pickAccount(`Card ••${no}: which account?`, null, async (id) => {
+      if (id === 'turn') { setTimeout(newAccount, 260); return; }
+      const a = Store.account(id); await Store.upsertAccount({ ...a, cardNo: [...cardsOf(a), no].join(', ') });
+      smsBuild(); render(); toast(`Card ••${no} = ${accLabel(a)} from now on`);
+    }, 'This account is not in the app yet');
+  }
+  // entries without a category: the likely ones as buttons, one tap each
+  function openSort() {
+    const often = (type) => { const n = new Map(); for (const t of D().txs) if (t.type === type) { const c = Store.category(t.categoryId); if (c && !c.deleted) n.set(c.id, (n.get(c.id) || 0) + 1); } return [...n].sort((a, b) => b[1] - a[1]).map(x => x[0]); };
+    const top = { expense: often('expense'), income: often('income') };
+    sheet('<div class="sheet-body tag-sheet"><h3>Pick a category</h3><div id="sort-list"></div></div>', { full: true, onMount: (el, close) => {
+      const box = el.querySelector('#sort-list');
+      const paint = () => {
+        const list = noCat();
+        if (!list.length) { close(); toast('🎉 All sorted'); return; }
+        box.innerHTML = list.slice(0, 60).map(t => {
+          const a = Store.account(t.accountId), ids = [...new Set([...shopHistory(t.note, t.type).slice(0, 2).map(x => x[0]), t.type === 'expense' && guessCategory(shopOf(t.note)), ...top[t.type]].filter(Boolean))].slice(0, 3);
+          return `<div class="sort-row"><div><span><b>${esc(t.note || (t.type === 'income' ? 'Income' : 'Spending'))}</b><small>${esc(dayLabel(t.date))}${a ? ' · ' + esc(accLabel(a)) : ''}</small></span><b class="${amtClass(t)}">${t.type === 'income' ? '+' : '−'}${money(t.amount, false)}</b></div>
+            <div class="chip-row wrap">${ids.map(id => `<button class="chip" data-id="${esc(t.id)}" data-cat="${esc(id)}">${esc(catLabel(id))}</button>`).join('')}<button class="chip ghost" data-id="${esc(t.id)}" data-cat="">All ›</button></div></div>`;
+        }).join('');
+        $$('[data-cat]', box).forEach(b => b.onclick = () => {
+          const t = D().txs.find(x => x.id === b.dataset.id), set = async (id) => { await Store.upsertTx({ ...t, categoryId: id }); render(); paint(); };
+          if (b.dataset.cat) set(b.dataset.cat); else pickCategory(t.type, set, '', t.note);
+        });
+      };
+      paint();
+    } });
+  }
+
+  // ---------- ALL ENTRIES: months, calendar, filter, search ----------
   function viewTrans() {
+    if (!D().txs.length) return emptyState();
+    if (filterOn() || S.searching) S.page = 'list';
+    return S.page === 'todo' ? viewTodo() : S.page === 'list' ? viewList() : viewHome();
+  }
+  function viewList() {
     const all = D().txs;
-    if (!all.length) return emptyState();
     const list = all.filter(t => filterOn() ? inFilterPeriod(t) && matchFilter(t) : inPeriod(t, S.y, S.m)).sort(sortTx);
     const tt = totals(list);
     let body;
@@ -1567,28 +1638,25 @@
     }
     const fc = filterCount();
     const periodLbl = F.period === 'all' ? 'All time' : F.period === 'year' ? `${S.y}` : `${MONTHS[S.m]} ${S.y}`;
-    const budgetPct = tt.inc ? Math.min(100, (tt.exp / tt.inc) * 100) : (tt.exp ? 100 : 0);
-    const due = !fc && !S.searching ? dueReminder() : null;
     return `<header class="top">
         ${S.searching ? `<input class="search-in" id="search" placeholder="Search notes, categories, accounts…" value="${esc(S.search)}">`
                       : monthNav(`${MONTHS[S.m]} ${S.y}`)}
         <span class="top-btns">
-          ${due ? `<button class="icon-btn rem-btn" id="rem-btn" data-t="${due}" aria-label="Reminder">⏰</button>` : ''}
           ${S.searching ? '' : `<button class="icon-btn" id="cal-btn" aria-label="${S.homeMode === 'calendar' ? 'List' : 'Calendar'}">${S.homeMode === 'calendar' ? '📋' : '📅'}</button>`}
           <button class="icon-btn filter-btn ${fc ? 'on' : ''}" id="filter-btn" aria-label="Filter"><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h16l-6 7.5V19l-4 1.5v-8z"/></svg>${fc ? `<i class="badge">${fc}</i>` : ''}</button>
           <button class="icon-btn" id="search-btn" aria-label="Search">${S.searching ? '✕' : '🔍'}</button></span>
       </header>
+      <button class="crumb" id="to-home">‹ Home</button>
       ${fc ? filterChips() : ''}
-      ${S.searching ? '' : fc ? `<div class="summary"><small class="filter-note">Filtered · ${list.length} transactions · ${esc(periodLbl)}</small>
+      ${S.searching ? '' : `<div class="summary">${fc ? `<small class="filter-note">Filtered · ${list.length} transactions · ${esc(periodLbl)}</small>` : ''}
         <div><label>Income</label><b class="inc">${money(tt.inc, false)}</b></div>
         <div><label>Expenses</label><b class="exp">${money(tt.exp, false)}</b></div>
-        <div><label>Balance</label><b>${money(tt.net, false)}</b></div></div>` : heroCard(list, tt)}
-      ${fc || S.searching ? '' : (smsBanner() + subBanner() + balBanner() || shopBanner())}
-      ${fc || S.searching ? '' : savingCard()}
-      ${fc || S.searching ? '' : budgetsLine()}
+        <div><label>Balance</label><b>${money(tt.net, false)}</b></div></div>`}
       <div class="list">${body}</div>`;
   }
   function bindTrans(root) {
+    if (D().txs.length && S.page !== 'list') return S.page === 'todo' ? bindTodo(root) : bindHome(root);
+    const th = $('#to-home', root); if (th) th.onclick = () => goPage('home');
     bindMonthNav(root);
     bindTxRows(root);
     const sb = $('#search-btn', root);
@@ -1598,22 +1666,7 @@
     $$('[data-hm]', root).forEach(b => b.onclick = () => { S.homeMode = b.dataset.hm; render(); });
     const fb = $('#filter-btn', root); if (fb) fb.onclick = openFilter;
     const cb = $('#cal-btn', root); if (cb) cb.onclick = () => { S.homeMode = S.homeMode === 'calendar' ? 'list' : 'calendar'; render(); };
-    const rb = $('#rem-btn', root); if (rb) rb.onclick = () => openReminderNow(rb.dataset.t);
-    const bv = $('#bud-view', root); if (bv) bv.onclick = openBudgetView;
-    [['yes', true], ['no', false]].forEach(([k, v]) => { const b = $('#shop-' + k, root); if (b) b.onclick = async () => { D().settings.shopPics = v; await Store.save(); render(); toast(v ? 'Shop logos are on' : 'You can turn them on in More → Shop logos'); }; });
-    const sco = $('#sc-open', root); if (sco) sco.onclick = openSaving;
-    const scd = $('#sc-days', root); if (scd) scd.onclick = openSaving;
-    const sks = $('#sc-skip', root); if (sks) sks.onclick = openSkip;
-    const scj = $('#sc-jar', root); if (scj) scj.onclick = openJar;
-    $$('#bud-open', root).forEach(b => b.onclick = (e) => { if (e.target.id === 'bud-hint-x') { localStorage.setItem('budgetHint', 'off'); render(); return; } openBudgets(); });
-    const so = $('#safe-open', root); if (so) so.onclick = openSafe;
-    const suv = $('#sub-view', root); if (suv) suv.onclick = openSubs;
-    const sua = $('#sub-add', root); if (sua) sua.onclick = () => subAdd(subList().find(s => s.id === sua.closest('[data-sub]').dataset.sub));
-    const sux = $('#sub-x', root); if (sux) sux.onclick = () => { localStorage.setItem('subHide', JSON.stringify([...subHidden(), sux.dataset.k].slice(-40))); render(); };
-    const bo = $('#bal-open', root); if (bo) bo.onclick = () => openBal(bo.dataset.id);
     const smo = $('#sms-open', root); if (smo) smo.onclick = openSmsInbox;
-    const ra = $('#rem-add', root); if (ra) ra.onclick = () => openEditor(null);
-    const rx = $('#rem-x', root); if (rx) rx.onclick = () => { localStorage.setItem('remDismissed', today() + ' ' + rx.dataset.t); render(); };
     $$('.fchip', root).forEach(b => b.onclick = () => {
       const k = b.dataset.fk;
       if (k === 'min' || k === 'max') F[k] = ''; else if (k === 'period') F.period = 'month'; else F[k] = F[k].filter(v => v !== b.dataset.fv);
@@ -1657,6 +1710,11 @@
   }
 
   // ---------- STATS ----------
+  function bindSaving(root) {
+    const on = (id, fn) => { const b = $(id, root); if (b) b.onclick = fn; };
+    on('#sc-open', openSaving); on('#sc-days', openSaving); on('#sc-skip', openSkip); on('#sc-jar', openJar); on('#bud-view', openBudgetView);
+    on('#bud-open', (e) => { if (e.target.closest('#bud-hint-x')) { localStorage.setItem('budgetHint', 'off'); render(); return; } openBudgets(); });
+  }
   function viewStats() {
     const yearOnly = S.statsMode === 'year';
     const list = D().txs.filter(t => inPeriod(t, S.y, yearOnly ? null : S.m));
@@ -1732,6 +1790,7 @@
     S._donut = { items, sum };
     return `<header class="top">${monthNav(yearOnly ? `${S.y}` : `${MONTHS[S.m]} ${S.y}`)}
         <div class="seg tiny"><button data-sm="month" class="${!yearOnly ? 'on' : ''}">Month</button><button data-sm="year" class="${yearOnly ? 'on' : ''}">Year</button></div></header>
+      ${yearOnly || parent ? '' : savingCard() + budgetsLine()}
       <div class="seg big">
         <button data-st="income" class="${type === 'income' ? 'on inc-on' : ''}">Income<b>${money(tt.inc, false)}</b></button>
         <button data-st="expense" class="${type === 'expense' ? 'on exp-on' : ''}">Expenses<b>${money(tt.exp, false)}</b></button></div>
@@ -1753,6 +1812,7 @@
       <div class="card"><div class="card-h">Last 6 months <span class="leg"><i style="background:var(--inc)"></i>Income <i style="background:var(--exp)"></i>Expense</span></div>${UI.bars(series)}</div>`;
   }
   function bindStats(root) {
+    bindSaving(root);
     $$('[data-tag]', root).forEach(b => b.onclick = () => openTag(b.dataset.tag));
     const tgo = $('#tag-old', root); if (tgo) tgo.onclick = tagOld;
     const mtag = $('#mp-tag', root); if (mtag) mtag.onclick = () => openTagger(S.y, S.statsMode === 'year' ? null : S.m);
@@ -2019,7 +2079,7 @@
       ${d.settings.lastSync ? syncCard : ''}
       <div class="menu">
         <button id="m-drive">${Icons.tile('cloud', 'menu-ic')}<span>Google Drive backup<small>${esc(driveStatus())}</small></span></button>
-        ${Native.info.sms ? `<button id="m-sms">${Icons.tile('chat', 'menu-ic', 22, '📩')}<span>Read bank SMS<small>${smsSt().on && Native.info.smsAllowed ? 'On · new bank SMS show up on Home' : 'Off · tap to turn on'}</small></span></button>` : ''}
+        ${Native.info.sms ? `<button id="m-sms">${Icons.tile('chat', 'menu-ic', 22, '📩')}<span>Read bank SMS<small>${smsSt().on && Native.info.smsAllowed ? 'On · new bank SMS show up under the 🔔' : 'Off · tap to turn on'}</small></span></button>` : ''}
         ${Native.info.sms ? `<button id="m-scan">${Icons.tile('search', 'menu-ic', 22, '🔍')}<span>Scan messages<small>Find older bank SMS, tick them and add them together</small></span></button>` : ''}
         <button id="m-export">${Icons.tile('download', 'menu-ic')}<span>Save backup file<small>${Native.on ? 'Keep a .json file on this phone, or send it' : 'Download all your data as a .json file'}</small></span></button>
         <button id="m-restore">${Icons.tile('restore', 'menu-ic')}<span>Restore backup file<small>Load a .json backup made by this app</small></span></button>
@@ -2126,7 +2186,7 @@
             const data = await Drive.download(b.dataset.f);
             if (!data || !Array.isArray(data.txs)) throw new Error('Not a Pocket Ledger backup');
             if (!await UI.confirm('Restore this backup?', `It has ${data.txs.length} transactions. The ${D().txs.length} transactions on this phone will be replaced.`, 'Restore', true)) return;
-            await Store.replace(data); close(); S.tab = 'trans'; render(); toast('Restored from Google Drive ✓');
+            await Store.replace(data); close(); goPage('home'); toast('Restored from Google Drive ✓');
           } catch (err) { toast('Restore failed: ' + err.message); }
         });
       } });
@@ -2509,7 +2569,7 @@
         paintSubs();
       }
       // from a bank SMS: the categories this shop had before, one tap to switch
-      const hist = draft && st.type !== 'transfer' ? shopHistory(st.note, st.type).slice(0, 3) : [], histType = st.type;
+      const hist = draft && st.type !== 'transfer' ? shopHistory(st.note, st.type).slice(0, 2) : [], histType = st.type;
       function paintHist() {
         const box = q('#ed-hist'); if (hist.length < 2 || st.type !== histType) { box.innerHTML = ''; return; }
         box.innerHTML = `<label class="lbl">${esc(shopOf(draft.note))} <span class="lbl-hint">you used before</span></label><div class="chip-row wrap">${hist.map(([id, n]) =>
@@ -2753,7 +2813,7 @@
         await Store.setBlob('mmTemplate', bytes);
         const latest = inc.txs.reduce((m, t) => t.date > m ? t.date : m, '');
         if (latest) { S.y = +latest.slice(0, 4); S.m = +latest.slice(5, 7) - 1; }
-        S.tab = 'trans'; render();
+        goPage('home');
         toast(`Imported ${inc.txs.length} transactions ✓`);
         return;
       }
@@ -2830,9 +2890,9 @@
     view.innerHTML = v();
     b(view);
     $$('.tabbar button').forEach(x => x.classList.toggle('active', x.dataset.tab === S.tab));
-    $('#fab').style.display = S.tab === 'more' ? 'none' : '';
+    $('#fab').style.display = S.tab === 'more' || (S.tab === 'trans' && S.page === 'todo') ? 'none' : '';
   }
-  $$('.tabbar button').forEach(b => b.onclick = () => { S.tab = b.dataset.tab; S.searching = false; window.scrollTo(0, 0); render(); });
+  $$('.tabbar button').forEach(b => b.onclick = () => { if (b.dataset.tab === 'trans') return goPage('home'); S.tab = b.dataset.tab; S.searching = false; window.scrollTo(0, 0); render(); });
   $('#fab').onclick = () => openEditor(null);
   scheduleReminder(); remToWorker();
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { scheduleReminder(); remToWorker(); if (S.tab === 'trans' && !document.querySelector('.sheet-wrap.open')) render(); } });
@@ -2858,7 +2918,7 @@
   // phone Back button with nothing open: close search, then go to Home, then "press again to exit"
   UI.onRootBack(() => {
     if (S.searching) { S.searching = false; S.search = ''; render(); return true; }
-    if (S.tab !== 'trans') { S.tab = 'trans'; window.scrollTo(0, 0); render(); return true; }
+    if (S.tab !== 'trans' || S.page !== 'home') { goPage('home'); return true; }
     toast('Press back again to exit'); return 'exit-next';
   });
 
