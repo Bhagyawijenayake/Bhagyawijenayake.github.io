@@ -1,8 +1,8 @@
 {
   "test": {
-    "versionCode": 45,
-    "versionName": "45",
-    "url": "https://github.com/Bhagyawijenayake/Bhagyawijenayake.github.io/releases/download/android-v45/Pocket-Ledger-TEST.apk",
-    "notes": "Google Drive backup is in the app now. Save backup file keeps the file on your phone."
+    "versionCode": 46,
+    "versionName": "46",
+    "url": "https://github.com/Bhagyawijenayake/Bhagyawijenayake.github.io/releases/download/android-v46/Pocket-Ledger-TEST.apk",
+    "notes": "Scan messages: tick several bank SMS and add them together."
   }
 }

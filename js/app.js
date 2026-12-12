@@ -1,7 +1,7 @@
 // Main app: screens (Home / Stats / Accounts / More) and the transaction editor.
 (() => {
   const { esc, $, $$, money, short, MONTHS, pad, isoDate, today, parseDate, dayLabel, splitEmoji, colorFor, toast, sheet } = UI;
-  const APP_VERSION = 45;   // bump together with CACHE in sw.js
+  const APP_VERSION = 46;   // bump together with CACHE in sw.js
   const now = new Date();
   const S = {
     tab: 'trans', y: now.getFullYear(), m: now.getMonth(),
@@ -227,7 +227,9 @@
     if (from) draft.accountId = from.id;
     else draft.newBank = Sms.bankName(r.sourceBank);   // we know the bank, but it is not one of your accounts yet
     if (r.type === 'expense' && r.note) { const c = guessCategory(r.note); if (c) draft.categoryId = c; draft.tags = autoTags(r.note, c); }
+    if (r.type === 'income' && /^(ceft|slips|tfr|transfer|lpay)$/i.test(draft.note)) draft.note = '';   // the bank's word for a transfer, not a name
     if (r.card) draft.cardNo = r.card;
+    if (r.debitOnly) draft.debitOnly = true;
     if (r.fx) {   // paid in dollars: you type the rupees
       draft.fx = r.fx; draft.note = `${r.note} · ${r.fx}`;
       draft.banner = `💵 ${r.note} took ${r.fx}. Check the rupee amount in your bank app, type it here, then Save.`;
@@ -306,14 +308,12 @@
     try { return Object.assign({ on: false, since: 0, done: [] }, JSON.parse(localStorage.getItem('smsInbox') || '{}')); }
     catch (e) { return { on: false, since: 0, done: [] }; }
   }
-  const smsSave = (st) => { st.done = st.done.slice(-800); localStorage.setItem('smsInbox', JSON.stringify(st)); };
+  const smsSave = (st) => { st.done = st.done.slice(-5000); localStorage.setItem('smsInbox', JSON.stringify(st)); };
   let smsNew = [], smsRaw = [];
   // turn the bank SMS into entries. Done again each time the list opens, because accounts change after a restore or sync
   function smsBuild() {
     const done = smsSt().done;
-    smsNew = smsPairs(smsRaw.filter(m => !done.includes(m.id))
-      .map(m => ({ id: m.id, from: m.from, body: m.body, at: m.date, draft: smsToDraft(m.body, isoDate(new Date(m.date)), m.from) }))
-      .filter(x => x.draft && (x.draft.amount > 0 || x.draft.fx)));
+    smsNew = smsList(smsRaw.filter(m => !done.includes(m.id)));
     let b = false; for (const m of [...smsRaw].reverse()) b = noteBal(m.body, m.date, m.from) || b;   // oldest first
     if (b) Store.save();
   }
@@ -355,38 +355,227 @@
     return `<div class="rem-banner" id="sms-open"><span class="rem-e">📩</span><span class="rem-t"><b>${n} new bank SMS</b>
       <small>Tap to add ${n > 1 ? 'them' : 'it'} in a few seconds</small></span><button class="btn primary rem-add">Review</button></div>`;
   }
-  function openSmsInbox() {
-    smsBuild();
-    if (!smsNew.length) return toast('No new bank SMS');
-    sheet(`<div class="sheet-body"><h3>📩 New bank SMS</h3><div id="smsi"></div></div>`, { full: true, onMount: (el, close) => {
-      const box = el.querySelector('#smsi');
-      const paint = () => {
-        if (!smsNew.length) { close(); render(); return; }
-        box.innerHTML = smsNew.map((x, i) => {
-          const d = x.draft, a = Store.account(d.accountId), b = Store.account(d.toAccountId);
-          const sign = d.type === 'income' ? '+' : d.type === 'expense' ? '−' : '';
-          return `<div class="card sms-item">
-            <div class="sms-top"><b class="${d.type === 'income' ? 'inc' : d.type === 'expense' ? 'exp' : ''}">${d.fx ? '−' + esc(d.fx) + ' <small class="chk-amt">check amount</small>' : sign + money(d.amount, false)}</b>
-              <span class="muted small">${esc(dayLabel(d.date))} · ${esc(d.type === 'transfer' ? `${a ? a.name : '?'} → ${b ? b.name : d.toNo === 'ATM' ? 'Cash' : d.toNo ? 'acct ' + d.toNo : '?'}` : a ? a.name : (x.from || ''))}${d.fee ? ' · fee ' + esc(money(d.fee, false)) : ''}</span></div>
-            <p class="muted small sms-body">${esc(x.body.slice(0, 160))}${x.body.length > 160 ? '…' : ''}</p>
-            ${d.dupe ? '<p class="small"><b class="exp">Looks already added</b></p>' : ''}
-            <div class="row-btns"><button class="btn" data-skip="${i}">Skip</button><button class="btn primary" data-add="${i}">＋ Add</button></div></div>`;
-        }).join('') + (smsNew.length > 1 ? '<button class="link-btn" id="smsi-skipall">Skip all of these</button>' : '');
-        $$('[data-skip]', box).forEach(btn => btn.onclick = () => { const x = smsNew[+btn.dataset.skip]; smsDone(x.ids || [x.id]); paint(); });
-        $$('[data-add]', box).forEach(btn => btn.onclick = () => {
-          const x = smsNew[+btn.dataset.add];
-          close();
-          setTimeout(async () => {
-            let dr = x.draft;
-            if (dr.newBank) { await askBank(x.body, dr, isoDate(new Date(x.at)), x.from); smsBuild(); dr = (smsNew.find(y => y.id === x.id) || x).draft; }
-            setTimeout(() => openEditor(null, null, null, Object.assign({}, dr, { onSaved: () => { smsDone(x.ids || [x.id]); render(); } })), x.draft.newBank ? 260 : 0);
-          }, 260);
-        });
-        const sa = box.querySelector('#smsi-skipall'); if (sa) sa.onclick = () => { smsDone(smsNew.flatMap(x => x.ids || [x.id])); paint(); };
-      };
-      paint();
+  // ---------- SCAN MESSAGES: many bank SMS → tick the ones you want → add them together ----------
+  // a real money message, not an advert or a bill reminder
+  function smsIsMoney(m) {
+    const hard = /\b(debited|credited|authori[sz]ed|withdraw\w*|deposited)\b/i.test(m.body);
+    if (!hard && (!/\b(transfer\w*|purchase)\b/i.test(m.body) || /% ?off|\boffers?\b|discount|cash\s?back|\bwin\b|apply now|t&c/i.test(m.body))) return false;
+    const r = Sms.parse(m.body, m.from); if (!r) return false;
+    return !!(r.card || Sms.bankName(r.sourceBank) || (hard && /\ba\/c\b|\bacc(?:oun)?t\b|\bac\b|\bcard\b/i.test(m.body)));
+  }
+  const smsEntry = (m) => ({ id: m.id, from: m.from, body: m.body, at: m.date, draft: smsToDraft(m.body, isoDate(new Date(m.date)), m.from) });
+  function smsList(raw) {
+    let list = smsPairs(raw.filter(smsIsMoney).map(smsEntry).filter(x => x.draft && (x.draft.amount > 0 || x.draft.fx)));
+    // money sent from one of your banks to another = two SMS (out of one, into the other). Keep the transfer only.
+    const gone = new Set();
+    for (const t of list.filter(x => x.draft.type === 'transfer' && x.draft.toNo !== 'ATM')) {
+      const c = list.find(y => !gone.has(y) && y.draft.type === 'income' && y.draft.amount === t.draft.amount && y.draft.accountId && y.draft.accountId !== t.draft.accountId
+        && (!t.draft.toAccountId || t.draft.toAccountId === y.draft.accountId) && Math.abs(y.at - t.at) < 24 * 3600e3);
+      if (!c) continue;
+      gone.add(c); t.ids = [...(t.ids || [t.id]), c.id]; t.body += '\n' + c.body; t.draft.toAccountId = c.draft.accountId;
+    }
+    list = list.filter(x => !gone.has(x));
+    // already in the app? One entry can only answer for one SMS, so two bus rides of Rs 100 stay two.
+    const used = new Set(), done = smsSt().done, txs = D().txs.filter(t => t.type !== 'adjust');
+    const claim = (x, ok) => { const t = !x.old && txs.find(t => !used.has(t.id) && ok(t, x.draft)); if (t) { used.add(t.id); x.old = 'Already added'; } };
+    const same = (t, d) => t.type === d.type && (!d.accountId || t.accountId === d.accountId), near = (t, d, n) => Math.abs(dayGap(t.date, d.date)) <= n;
+    list.forEach(x => claim(x, (t, d) => same(t, d) && t.date === d.date && (d.fx ? t.note === d.note : Math.abs(t.amount - d.amount) < 0.01)));
+    list.forEach(x => claim(x, (t, d) => !d.fx && same(t, d) && near(t, d, d.cardNo ? 5 : 2) && Math.abs(t.amount - d.amount) < 1));
+    list.forEach(x => claim(x, (t, d) => d.debitOnly && same(t, d) && t.date === d.date && d.amount - t.amount >= 0 && d.amount - t.amount <= 500));
+    list.forEach(x => claim(x, (t, d) => d.type === 'income' && t.type === 'transfer' && t.toAccountId === d.accountId && near(t, d, 1) && Math.abs(t.amount - d.amount) < 0.01));
+    for (const x of list) {
+      if (!x.old && (x.ids || [x.id]).some(id => done.includes(id))) x.old = 'Added or skipped before';
+      if (!x.old && !x.draft.fx && txs.some(t => !used.has(t.id) && t.date === x.draft.date && Math.abs(t.amount - x.draft.amount) < 0.01)) x.maybe = true;   // same day and amount, another account or type
+      if ((localStorage.getItem('noBank') || '').includes('|' + x.draft.newBank)) delete x.draft.newBank;
+    }
+    return list;
+  }
+  const smsMissing = (d) => !(d.amount > 0) ? 'amount' : !d.accountId && !d.newBank ? 'account'
+    : d.type === 'transfer' ? (!d.toAccountId || d.toAccountId === d.accountId ? 'to' : '') : !d.categoryId ? 'category' : '';
+  const catLabel = (id) => { const c = Store.category(id); if (!c) return ''; const top = Store.topCategory(id), s = splitEmoji(top.name); return `${s.emoji || ''} ${top.id === id ? s.label : splitEmoji(c.name).label}`.trim(); };
+
+  function pickList(title, html, onPick) {
+    sheet(`<div class="sheet-body"><h3>${esc(title)}</h3>${html}</div>`, { onMount: (el, close) => {
+      $$('[data-pick]', el).forEach(b => b.onclick = () => { close(); onPick(b.dataset.pick); });
     } });
   }
+  function pickCategory(type, onPick, turn) {
+    const cats = D().categories.filter(c => c.type === type && !c.deleted), tops = cats.filter(c => !c.parentId).sort((a, b) => a.order - b.order);
+    pickList('Pick a category', tops.map(t => `<div class="pick-cat"><button class="chip pick-top" data-pick="${esc(t.id)}">${esc(catLabel(t.id))}</button>${
+      cats.filter(c => c.parentId === t.id).sort((a, b) => a.order - b.order).map(c => `<button class="chip ghost" data-pick="${esc(c.id)}">${esc(splitEmoji(c.name).label)}</button>`).join('')}</div>`).join('')
+      + (turn ? `<button class="link-btn" data-pick="turn">${turn}</button>` : ''), onPick);
+  }
+  function pickAccount(title, skip, onPick, turn) {
+    const d = D(), ord = (a) => ((d.groups.find(g => g.id === a.groupId) || {}).order || 0) * 1000 + (a.order || 0);
+    pickList(title, `<div class="chip-row wrap">${d.accounts.filter(a => !a.hidden && a.id !== skip).sort((a, b) => ord(a) - ord(b)).map(a => `<button class="chip" data-pick="${esc(a.id)}">${esc(a.name)}</button>`).join('')}</div>`
+      + (turn ? `<button class="link-btn" data-pick="turn">${turn}</button>` : ''), onPick);
+  }
+
+  // add the ticked ones in one go. Returns what is needed to undo it.
+  async function smsAddAll(items) {
+    const d = D(), out = [], made = [], before = JSON.stringify([d.subs || [], d.settings.smsMap || {}]);
+    for (const x of [...items].sort((a, b) => a.draft.date.localeCompare(b.draft.date) || a.at - b.at)) {
+      const r = x.draft;
+      if (!r.accountId) {   // a bank that is not in the app yet: one new account for it
+        let a = d.accounts.find(y => !y.hidden && y.name === r.newBank);
+        if (!a) {
+          const g = d.groups.find(y => /bank/i.test(y.name)) || d.groups.find(y => /account/i.test(y.name)) || d.groups[0], card = Sms.cardNumber(x.body);
+          await Store.upsertAccount({ name: r.newBank, groupId: g && g.id, hidden: false, acctNo: card ? '' : Sms.ownTail(x.body), cardNo: card });
+          a = d.accounts[d.accounts.length - 1];
+        }
+        r.accountId = a.id;
+      }
+      const t = { id: Store.uid(), type: r.type, amount: r.amount, date: r.date, time: x.at, note: r.note || '', accountId: r.accountId };
+      if (r.type === 'transfer') {
+        t.toAccountId = r.toAccountId;
+        if (r.toNo) d.settings.smsMap = Object.assign({}, d.settings.smsMap, { [r.toNo]: r.toAccountId });   // remember where this number goes
+      } else {
+        t.categoryId = r.categoryId; const g = autoTags(t.note, t.categoryId); if (g.length) t.tags = g;
+        if (r.type === 'expense') { const v = catNw(r.categoryId); if (v) t.nw = v; }
+      }
+      if (r.cardNo && r.type === 'expense' && !d.accounts.some(a => cardsOf(a).includes(r.cardNo))) { const a = Store.account(t.accountId); a.cardNo = [...cardsOf(a), r.cardNo].join(', '); }
+      out.push(t); made.push(t);
+      if (r.fee > 0) {
+        const c = await feeCategory();
+        out.push({ id: Store.uid(), type: 'expense', amount: r.fee, date: t.date, time: t.time + 1, accountId: t.accountId, categoryId: c.id, nw: 'need',
+          note: 'Transfer fee' + (t.note ? ' · ' + t.note : ''), ...(t.type === 'transfer' ? { feeOf: t.id } : {}) });
+      }
+    }
+    await Store.addTxs(out);
+    for (const t of made) await subLearn(t, true);
+    const ids = items.flatMap(x => x.ids || [x.id]); smsDone(ids);
+    return { txIds: out.map(t => t.id), smsIds: ids, made, before };
+  }
+  async function smsUndo(u) {
+    [D().subs, D().settings.smsMap] = JSON.parse(u.before);
+    await Store.removeTxs(new Set(u.txIds)); subNotify();
+    const st = smsSt(); st.done = st.done.filter(i => !u.smsIds.includes(i)); smsSave(st); smsBuild();
+  }
+
+  const SCAN_DAYS = [['7', 'Last 7 days'], ['30', 'Last 30 days'], ['90', 'Last 3 months'], ['pick', '📅 Pick dates']];
+  // mode 'new' = the SMS waiting on Home; mode 'scan' = look through older messages
+  function openScan(mode) {
+    let list = [], span = '30', busy = false, showOld = false;
+    let from = isoDate(new Date(Date.now() - 30 * 864e5)), to = today();
+    sheet(`<div class="sheet-body scan"><h3>${mode === 'new' ? '📩 New bank SMS' : '🔍 Scan messages'}</h3>
+      <p class="muted small">${mode === 'new' ? 'Tick the ones you want and add them together.' : 'Find bank SMS on this phone, tick the ones you want and add them together.'}</p>
+      ${mode === 'new' ? '' : '<div id="sc-span"></div>'}<div id="sc-list"></div></div>
+      <div class="ed-foot"><button class="save-big" id="sc-add"></button></div>`, { full: true, onMount: (el, close) => {
+      const box = el.querySelector('#sc-list'), add = el.querySelector('#sc-add'), foot = el.querySelector('.ed-foot');
+      const prep = (raw) => { const old = new Map(list.map(x => [x.id, x])); list = smsList(raw).map(x => old.get(x.id) && !x.old ? old.get(x.id) : Object.assign(x, { on: !x.old && !x.maybe && !smsMissing(x.draft) })); };
+      const load = async () => {
+        if (mode === 'new') { const ids = new Set(smsRaw.map(m => m.id)), done = smsSt().done; prep(smsRaw.filter(m => ids.has(m.id) && !done.includes(m.id))); return paint(); }
+        busy = true; paint();
+        const a = new Date(from + 'T00:00'), b = new Date(to + 'T23:59:59');
+        try { const raw = (await Native.readSms(+a, 10000)).filter(m => m.date <= +b); list = []; prep(raw); }
+        catch (e) { list = []; toast('Could not read the messages: ' + e.message); }
+        busy = false; paint();
+      };
+      const paintSpan = () => {
+        const s = el.querySelector('#sc-span'); if (!s) return;
+        s.innerHTML = `<div class="chip-row wrap">${SCAN_DAYS.map(([v, l]) => `<button class="chip ${span === v ? 'sel' : ''}" data-span="${v}">${l}</button>`).join('')}</div>
+          ${span === 'pick' ? `<div class="scan-dates"><input class="input" type="date" id="sc-from" value="${from}" max="${today()}"><span>to</span><input class="input" type="date" id="sc-to" value="${to}" max="${today()}"></div>` : ''}`;
+        $$('[data-span]', s).forEach(b => b.onclick = () => {
+          span = b.dataset.span; paintSpan(); if (span === 'pick') return;
+          from = isoDate(new Date(Date.now() - span * 864e5)); to = today(); load();
+        });
+        const f = s.querySelector('#sc-from'), t = s.querySelector('#sc-to');
+        if (f) f.onchange = t.onchange = () => { if (!f.value || !t.value) return; [from, to] = [f.value, t.value].sort(); load(); };
+      };
+      const row = (x) => {
+        const d = x.draft, i = list.indexOf(x), miss = smsMissing(d), a = Store.account(d.accountId), b = Store.account(d.toAccountId);
+        const title = d.toNo === 'ATM' ? '🏧 Cash withdrawal' : d.type === 'transfer' ? '🔁 Transfer' : d.note ? esc(shopOf(d.note)) : d.type === 'income' ? 'Money in' : 'Payment';
+        const chip = (k, txt, need) => `<button class="chip sc-chip ${need ? 'need' : ''}" data-set="${k}" data-i="${i}">${txt}</button>`;
+        const acc = chip('acc', a ? esc(a.name) : d.newBank ? `${esc(d.newBank)} <small>new</small>` : 'Pick account', !a && !d.newBank);
+        return `<div class="card scan-item ${x.on ? 'on' : ''}">
+          <button class="scan-tick" data-tick="${i}" role="checkbox" aria-checked="${!!x.on}" aria-label="Add this one"><i>${x.on ? '✓' : ''}</i></button>
+          <div class="scan-main"><div class="sms-top"><b class="scan-t">${title}</b><b class="scan-a ${d.type === 'income' ? 'inc' : d.type === 'expense' ? 'exp' : ''}">${d.fx ? esc(d.fx) : (d.type === 'income' ? '+' : d.type === 'expense' ? '−' : '') + money(d.amount, false)}</b></div>
+            ${x.old ? `<p class="small muted">${x.old}</p>` : x.maybe ? '<p class="small"><b class="exp">Maybe already added</b> · same day and amount</p>' : ''}
+            ${d.fx ? `<label class="scan-fx">Paid in rupees <input class="input" inputmode="decimal" data-fx="${i}" placeholder="from your bank app" value="${d.amount || ''}"></label>` : ''}
+            <div class="chip-row wrap">${acc}${d.type === 'transfer' ? `<span class="scan-arrow">→</span>${chip('to', b ? esc(b.name) : d.toNo && d.toNo !== 'ATM' ? `acct ${esc(d.toNo)}: pick` : 'Pick where to', miss === 'to')}`
+              : chip('cat', d.categoryId ? esc(catLabel(d.categoryId)) : 'Pick category', !d.categoryId)}${d.fee ? `<span class="small muted">fee ${money(d.fee, false)}</span>` : ''}</div>
+            <div class="scan-foot"><p class="muted small scan-sms" data-sms>${esc(x.body)}</p><button class="scan-edit" data-edit="${i}" aria-label="Edit">✏️</button></div></div></div>`;
+      };
+      const days = (l) => { let last = ''; return l.map(x => { const h = x.draft.date !== last ? `<div class="scan-day">${esc(dayLabel(x.draft.date))}</div>` : ''; last = x.draft.date; return h + row(x); }).join(''); };
+      const paint = () => {
+        const byDay = (l) => l.sort((a, b) => b.draft.date.localeCompare(a.draft.date) || b.at - a.at);
+        const fresh = byDay(list.filter(x => !x.old)), old = byDay(list.filter(x => x.old)), on = list.filter(x => x.on), can = fresh.filter(x => !smsMissing(x.draft) && !x.maybe);
+        const need = fresh.filter(x => smsMissing(x.draft)).length;
+        if (mode === 'new' && !list.length) { close(); render(); return; }
+        box.innerHTML = busy ? '<p class="muted center scan-empty">Looking through your messages…</p>' : `
+          ${fresh.length ? `<div class="scan-head"><b>${fresh.length} to add</b><button class="link-btn" id="sc-all">${can.length && can.every(x => x.on) ? 'Untick all' : 'Tick all'}</button></div>
+            ${need ? `<p class="small muted">${need} need${need > 1 ? '' : 's'} one more detail. Tap the orange button on ${need > 1 ? 'them' : 'it'}.</p>` : ''}${days(fresh)}`
+            : `<p class="muted center scan-empty">${list.length ? '✅ Everything here is already added' : 'No bank SMS in these dates'}</p>`}
+          ${old.length ? `<button class="link-btn" id="sc-old">${showOld ? 'Hide' : 'Show'} ${old.length} already added or skipped</button>${showOld ? days(old) : ''}` : ''}
+          ${mode === 'new' && fresh.length ? '<button class="link-btn" id="sc-skip">Skip the ones without a tick</button>' : ''}`;
+        foot.style.display = list.length && !busy ? '' : 'none';
+        add.disabled = !on.length; add.textContent = on.length ? `＋ Add ${on.length} ${on.length > 1 ? 'entries' : 'entry'}` : 'Tick what you want to add';
+        bind();
+      };
+      const ask = { amount: 'Type the rupee amount first', account: 'Pick the account first', to: 'Pick where the money went first', category: 'Pick a category first' };
+      const ready = (x) => { x.on = !smsMissing(x.draft); };
+      const bind = () => {
+        $$('[data-tick]', box).forEach(b => b.onclick = () => { const x = list[+b.dataset.tick], m = smsMissing(x.draft); if (!x.on && m) return toast(ask[m]); x.on = !x.on; paint(); });
+        $$('[data-sms]', box).forEach(p => p.onclick = () => p.classList.toggle('open'));
+        $$('[data-fx]', box).forEach(n => n.onchange = () => { const x = list[+n.dataset.fx], v = parseFloat(n.value.replace(/,/g, '')); x.draft.amount = v > 0 ? Math.round(v * 100) / 100 : 0; ready(x); paint(); });
+        $$('[data-set]', box).forEach(b => b.onclick = () => {
+          const x = list[+b.dataset.i], d = x.draft, k = b.dataset.set;
+          const others = (ok, fn) => list.forEach(y => { if (y !== x && !y.old && ok(y.draft)) { const had = smsMissing(y.draft); fn(y.draft); if (had && !y.maybe) ready(y); } });
+          if (k === 'acc') pickAccount(d.type === 'transfer' ? 'Where did it come from?' : 'Which account?', null, (id) => {
+            const nb = d.newBank; d.accountId = id; delete d.newBank;
+            if (nb || d.cardNo) others(y => !y.accountId && (nb ? y.newBank === nb : y.cardNo === d.cardNo), y => { y.accountId = id; delete y.newBank; });
+            ready(x); paint();
+          });
+          else if (k === 'to') pickAccount('Where did the money go?', d.accountId, (id) => {
+            if (id === 'turn') { d.type = 'expense'; delete d.toAccountId; delete d.categoryId; d.note = d.toNo && d.toNo !== 'ATM' ? 'Account ' + d.toNo : d.note; delete d.toNo; }
+            else { d.toAccountId = id; if (d.toNo) others(y => y.toNo === d.toNo && !y.toAccountId, y => { y.toAccountId = id; }); }
+            ready(x); paint();
+          }, d.toNo === 'ATM' ? '' : 'It was a payment, not my own account');
+          else pickCategory(d.type, (id) => {
+            if (id === 'turn') { if (d.type === 'income') { d.toAccountId = d.accountId; delete d.accountId; } d.type = 'transfer'; delete d.categoryId; }
+            else { d.categoryId = id; const s = shopKey(shopOf(d.note)); if (s.length >= 3) others(y => y.type === d.type && !y.categoryId && shopKey(shopOf(y.note)) === s, y => { y.categoryId = id; }); }
+            ready(x); paint();
+          }, d.cardNo ? '' : 'It was between my own accounts');
+        });
+        $$('[data-edit]', box).forEach(b => b.onclick = async () => {
+          const x = list[+b.dataset.edit];
+          if (x.draft.newBank) { await askBank(x.body, x.draft, x.draft.date, x.from); const n = smsEntry({ id: x.id, from: x.from, body: x.body.split('\n')[0], date: x.at }).draft; if (n && n.accountId) { x.draft.accountId = n.accountId; delete x.draft.newBank; } }
+          setTimeout(() => openEditor(null, null, null, Object.assign({}, x.draft, { onSaved: () => { smsDone(x.ids || [x.id]); list = list.filter(y => y !== x); paint(); render(); } })), 60);
+        });
+        const on = (id, fn) => { const b = box.querySelector(id); if (b) b.onclick = fn; };
+        on('#sc-all', () => { const can = list.filter(x => !x.old && !x.maybe && !smsMissing(x.draft)), v = !can.every(x => x.on) || !can.length; (v ? can : list).forEach(x => { x.on = v; }); if (v && !can.length) toast('Pick the missing details first'); paint(); });
+        on('#sc-old', () => { showOld = !showOld; paint(); });
+        on('#sc-skip', () => { const l = list.filter(x => !x.on); smsDone(l.flatMap(x => x.ids || [x.id])); list = list.filter(x => x.on); paint(); });
+      };
+      add.onclick = async () => {
+        const go = list.filter(x => x.on && !smsMissing(x.draft)); if (!go.length || add.disabled) return;
+        add.disabled = true; add.textContent = 'Adding…';
+        let u; try { u = await smsAddAll(go); } catch (e) { console.error(e); toast('Could not add them: ' + e.message); return paint(); }
+        list = list.filter(x => !go.includes(x));
+        for (const x of list) { const a = !x.draft.accountId && x.draft.newBank && D().accounts.find(y => !y.hidden && y.name === x.draft.newBank); if (a) { x.draft.accountId = a.id; delete x.draft.newBank; } }   // that bank is in the app now
+        render(); subNotify(); if (Native.on && Drive.due(D())) driveBackup(true);
+        const sum = (t) => u.made.filter(x => x.type === t).reduce((s, x) => s + x.amount, 0), part = [['expense', 'spent'], ['income', 'came in'], ['transfer', 'moved']].filter(([t]) => sum(t)).map(([t, w]) => `${money(sum(t))} ${w}`).join(' · ');
+        sheet(`<div class="sheet-body"><h3>✅ ${go.length} ${go.length > 1 ? 'entries' : 'entry'} added</h3><p class="muted">${part}</p>
+          <div class="row-btns"><button class="btn" data-a="undo">Undo</button><button class="btn primary" data-a="ok">Done</button></div></div>`, { onMount: (e2, c2) => {
+            e2.querySelector('[data-a=ok]').onclick = () => { c2(); if (!list.some(x => !x.old)) setTimeout(() => { close(); render(); }, 240); else paint(); };
+            e2.querySelector('[data-a=undo]').onclick = async () => { await smsUndo(u); list = [...list, ...go]; c2(); render(); paint(); toast('Undone'); };
+          } });
+        paint0();
+      };
+      const paint0 = () => { if (list.length || mode !== 'new') paint(); };
+      paintSpan(); load();
+    } });
+  }
+  // from the More screen: needs the SMS permission, but not the "new SMS" notifications
+  async function startScan() {
+    if (!Native.info.smsAllowed) {
+      let ok = false; try { ok = await Native.askSms(); } catch (e) {}
+      if (!ok) return toast('Allow SMS in phone Settings → Apps → Pocket Ledger → Permissions');
+      if (S.tab === 'more') render();
+    }
+    openScan('scan');
+  }
+  function openSmsInbox() { smsBuild(); if (!smsNew.length) return toast('No new bank SMS'); openScan('new'); }
   function openSmsSettings() {
     sheet(`<div class="sheet-body"><h3>📩 Read bank SMS</h3><div id="smss"></div></div>`, { onMount: (el, close) => {
       const box = el.querySelector('#smss');
@@ -395,7 +584,7 @@
         box.innerHTML = `<p class="muted">When a bank SMS arrives (People's Bank, BOC, Commercial…), Pocket Ledger reads the amount, account and date
           and shows it on Home, ready to add. Nothing is saved until you tap <b>Save</b>, and the SMS never leave your phone.</p>
           <p class="small">${on ? '✅ On' : 'Off'}</p>
-          ${on ? `<button class="btn block" id="smss-back">Look again at the last 30 days</button>
+          ${on ? `<button class="btn block" id="smss-back">🔍 Scan older messages</button>
                  <button class="btn block" id="smss-off">Turn off</button>`
                : '<button class="btn primary block" id="smss-on">Turn on</button>'}`;
         const bOn = box.querySelector('#smss-on');
@@ -407,7 +596,7 @@
           await checkSms(); paint(); render(); toast(smsNew.length ? `Found ${smsNew.length} bank SMS from the last week` : 'On ✓ New bank SMS will show up on Home');
         };
         const bBack = box.querySelector('#smss-back');
-        if (bBack) bBack.onclick = async () => { const s2 = smsSt(); s2.since = Date.now() - 30 * 864e5; smsSave(s2); await checkSms(); toast(`${smsNew.length} not added yet`); close(); render(); };
+        if (bBack) bBack.onclick = () => { close(); setTimeout(startScan, 260); };
         const bOff = box.querySelector('#smss-off');
         if (bOff) bOff.onclick = () => { const s2 = smsSt(); s2.on = false; smsSave(s2); smsNew = []; smsRaw = []; paint(); render(); };
       };
@@ -502,7 +691,7 @@
       accountId: t.accountId, categoryId: t.categoryId, txId: t.id };
   }
   // after saving an expense: move the due date on, or start tracking a known subscription
-  async function subLearn(t) {
+  async function subLearn(t, quiet) {
     const key = shopKey(shopOf(t.note)); if (t.type !== 'expense' || key.length < 3) return;
     const all = D().subs = D().subs || [], s = all.find(x => x.key === key);
     if (s) {
@@ -514,7 +703,7 @@
     const c = Store.category(t.categoryId);
     if (!(SUB_SHOP.test(shopOf(t.note)) || (c && /subscri/i.test(c.name))) || dayGap(t.date, today()) > 45) return;
     const n = { id: Store.uid(), ...subFrom(t) }; all.push(n); await Store.save(); subNotify();
-    setTimeout(() => toast(`🔁 ${n.name} added to Subscriptions · next ${dayLabel(subDue(n))}`), 1600);
+    if (!quiet) setTimeout(() => toast(`🔁 ${n.name} added to Subscriptions · next ${dayLabel(subDue(n))}`), 1600);
   }
   // looks like a monthly bill: same shop, about a month apart, about the same amount
   function subGuesses() {
@@ -1525,6 +1714,7 @@
       <div class="menu">
         <button id="m-drive">${Icons.tile('cloud', 'menu-ic')}<span>Google Drive backup<small>${esc(driveStatus())}</small></span></button>
         ${Native.info.sms ? `<button id="m-sms">${Icons.tile('chat', 'menu-ic', 22, '📩')}<span>Read bank SMS<small>${smsSt().on && Native.info.smsAllowed ? 'On · new bank SMS show up on Home' : 'Off · tap to turn on'}</small></span></button>` : ''}
+        ${Native.info.sms ? `<button id="m-scan">${Icons.tile('search', 'menu-ic', 22, '🔍')}<span>Scan messages<small>Find older bank SMS, tick them and add them together</small></span></button>` : ''}
         <button id="m-export">${Icons.tile('download', 'menu-ic')}<span>Save backup file<small>${Native.on ? 'Keep a .json file on this phone, or send it' : 'Download all your data as a .json file'}</small></span></button>
         <button id="m-restore">${Icons.tile('restore', 'menu-ic')}<span>Restore backup file<small>Load a .json backup made by this app</small></span></button>
         ${Tidy.needed(d) ? `<button id="m-tidy">${Icons.tile('wand', 'menu-ic')}<span>Tidy up categories<small>Simpler, cleaner categories — see every change first</small></span></button>` : ''}
@@ -1693,6 +1883,7 @@
   }
 
   function bindMore(root) {
+    const msc = $("#m-scan", root); if (msc) msc.onclick = startScan;
     const mdr = $("#m-drive", root); if (mdr) mdr.onclick = openDrivePage;
     const mup = $("#m-update", root); if (mup) mup.onclick = checkForUpdate;
     const msm = $('#m-sms', root); if (msm) msm.onclick = openSmsSettings;
@@ -1871,6 +2062,14 @@
   }
 
   // ---------- TRANSACTION EDITOR ----------
+  // where bank charges go; made once if there is none
+  async function feeCategory() {
+    const ex = D().categories.filter(c => c.type === 'expense' && !c.deleted);
+    const c = ex.find(c => /bank\s*fee|transfer\s*fee/i.test(c.name)) || ex.find(c => /\bfees?\b|fines/i.test(c.name));
+    if (c) return c;
+    await Store.upsertCategory({ name: '💸 Transfer fee', type: 'expense', parentId: null });
+    return D().categories[D().categories.length - 1];
+  }
   function openEditor(tx, presetDate, presetAccount, draft) {
     const editing = !!tx;
     const d = D();
@@ -2065,10 +2264,6 @@
         q('#ed-feein').oninput = (e) => { feeTouched = true; const v = parseFloat(e.target.value.replace(/,/g, '')); feeAmt = v > 0 ? Math.round(v * 100) / 100 : 0; const h = q('.fee-hint'); if (h) h.remove(); };
         const clr = q('#ed-feeclr'); if (clr) clr.onclick = () => { feeTouched = true; feeAmt = 0; paintFee(); };
       }
-      function feeCategory() {
-        const ex = d.categories.filter(c => c.type === 'expense' && !c.deleted);
-        return ex.find(c => /bank\s*fee|transfer\s*fee/i.test(c.name)) || ex.find(c => /\bfees?\b|fines/i.test(c.name));
-      }
       function paintTags(note) {
         if (st.type === 'transfer') { q('#ed-tags').innerHTML = ''; return; }
         if (!tagsTouched) tags = autoTags(note == null ? q('#ed-note').value : note, subId || topId);
@@ -2118,8 +2313,7 @@
         // transfer fee = its own expense from the "From" account, linked to the transfer
         const prevFee = dup ? null : oldFee;
         if (st.type === 'transfer' && feeAmt > 0) {
-          let cat = feeCategory();
-          if (!cat) { await Store.upsertCategory({ name: '💸 Transfer fee', type: 'expense', parentId: null }); cat = D().categories[D().categories.length - 1]; }
+          const cat = await feeCategory();
           await Store.upsertTx({ ...(prevFee || {}), id: prevFee ? prevFee.id : undefined, type: 'expense', amount: feeAmt, date: out.date,
             accountId: out.accountId, categoryId: prevFee && Store.category(prevFee.categoryId) ? prevFee.categoryId : cat.id,
             note: 'Transfer fee' + (out.note ? ' · ' + out.note : ''), time: out.time + 1, feeOf: out.id, nw: (prevFee && prevFee.nw) || 'need' });

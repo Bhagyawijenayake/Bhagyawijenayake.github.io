@@ -150,6 +150,9 @@ const Store = (() => {
     }
     await save();
   }
+  // many at once: one save
+  async function addTxs(list) { const now = Date.now(); for (const t of list) data.txs.push(Object.assign(t, { created: now, utime: now })); await save(); }
+  async function removeTxs(ids) { data.txs = data.txs.filter(t => !ids.has(t.id)); await save(); }
   // the fee expense that belongs to a transfer (made here, or by Money Manager)
   const feeTx = (tr) => tr && data.txs.find(t => t.type === 'expense' && (t.feeOf === tr.id || (t.feeOfMm && t.feeOfMm === tr.mmUid)));
   async function deleteTx(id) {
@@ -186,5 +189,5 @@ const Store = (() => {
   }
 
   return { ready, set onSave(f) { onSave = f; }, load, save, get, replace, uid, account, category, topCategory, effect, balances,
-           upsertTx, deleteTx, feeTx, upsertAccount, upsertCategory, emptyData, setBlob, getBlob, pendingChanges };
+           upsertTx, addTxs, removeTxs, deleteTx, feeTx, upsertAccount, upsertCategory, emptyData, setBlob, getBlob, pendingChanges };
 })();

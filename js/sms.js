@@ -160,7 +160,7 @@ const Sms = (() => {
   function numberFits(saved, mask) {
     const d = String(saved || '').replace(/\D/g, '');
     if (d.length < 2 || !mask) return false;
-    const full = new RegExp('^' + mask.replace(/\*+/g, (s) => '\d{' + s.length + '}') + '$');
+    const full = new RegExp('^' + mask.replace(/\*+/g, (s) => '\\d{' + s.length + '}') + '$');
     if (full.test(d)) return true;
     const tail = (mask.match(/(\d+)$/) || [])[1] || '';   // the visible end digits
     return tail.length >= 2 && (d.endsWith(tail) || tail.endsWith(d));

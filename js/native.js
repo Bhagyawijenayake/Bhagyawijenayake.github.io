@@ -145,9 +145,9 @@ const Native = (() => {
     info.smsAllowed = !!r.granted;
     return info.smsAllowed;
   }
-  async function readSms(since) {
+  async function readSms(since, limit) {
     if (!info.sms || !info.smsAllowed) return [];
-    const r = await P('PocketNative').readSms({ since: Math.floor(since || 0), limit: 300 });
+    const r = await P('PocketNative').readSms({ since: Math.floor(since || 0), limit: limit || 300 });
     return r.messages || [];
   }
 
