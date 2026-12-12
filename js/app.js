@@ -1,7 +1,7 @@
 // Main app: screens (Home / Stats / Accounts / More) and the transaction editor.
 (() => {
   const { esc, $, $$, money, short, MONTHS, pad, isoDate, today, parseDate, dayLabel, splitEmoji, colorFor, toast, sheet } = UI;
-  const APP_VERSION = 56;   // bump together with CACHE in sw.js
+  const APP_VERSION = 57;   // bump together with CACHE in sw.js
   const now = new Date();
   const S = {
     tab: 'trans', y: now.getFullYear(), m: now.getMonth(),
@@ -302,11 +302,13 @@
     const r = shop && tplRule(shop); if (!r) return [];
     const v = r.on ? r[slotOf(r.on, date, hm)] : r; return Array.isArray(v) ? v.map(catByKey).filter(Boolean) : [];
   }
-  function guessCategory(shop, date, hm) {
+  // ref = the phone number a reload was for: what you chose for that number wins, and a choice for another number does not count
+  function guessCategory(shop, date, hm, ref) {
     if (!shop) return null;
+    const last = ref && D().txs.filter(t => t.type === 'expense' && t.ref === ref && t.categoryId).sort(sortTx)[0], lc = last && Store.category(last.categoryId); if (lc && !lc.deleted) return lc.id;
     const k = shopKey(shop), d = D(), r = tplRule(shop), slot = r && r.on ? slotOf(r.on, date, hm) : '';
     if (k.length >= 3) {
-      const past = d.txs.filter(t => t.type === 'expense' && t.categoryId && shopKey(shopText(t)) === k && (!slot || slotOf(r.on, t.date, hmOf(t)) === slot)).sort(sortTx)[0];
+      const past = d.txs.filter(t => t.type === 'expense' && t.categoryId && !t.ref && shopKey(shopText(t)) === k && (!slot || slotOf(r.on, t.date, hmOf(t)) === slot)).sort(sortTx)[0];
       if (past && Store.category(past.categoryId) && !Store.category(past.categoryId).deleted) return past.categoryId;
     }
     if (r) { const v = slot ? r[slot] : r; if (Array.isArray(v)) { if (askCats(shop, date, hm).length > 1) return null; } else { const c = catByKey(v); if (c) return c; } }
@@ -358,10 +360,11 @@
     if (from) draft.accountId = from.id;
     else if (own.ask) { draft.accAsk = own.ask; draft.banner = `📩 You have more than one ${Sms.bankName(r.sourceBank) || 'account'} account. Pick which one this was. I'll remember it.`; }
     else draft.newBank = own.name;   // we know the bank, but it is not one of your accounts yet
-    if (r.type === 'expense' && r.note) { draft.tm = r.time; const c = guessCategory(r.note, draft.date, r.time); if (c) draft.categoryId = c; }
+    if (r.type === 'expense' && r.note) { draft.tm = r.time; if (r.ref) draft.ref = r.ref; const c = guessCategory(r.note, draft.date, r.time, r.ref); if (c) draft.categoryId = c; }
     if (r.type === 'income' && /^(ceft|slips|tfr|transfer|lpay)$/i.test(draft.note)) draft.note = '';   // the bank's word for a transfer, not a name
     if (r.card) draft.cardNo = r.card;
     if (r.debitOnly) draft.debitOnly = true;
+    if (r.paid) draft.paid = true;
     if (r.maybeCash && !draft.banner) draft.banner = '📩 Card payment from your bank SMS. Pick a category, then Save. If it was cash from an ATM, tap Transfer and pick your cash account in "To".';
     if (r.fx) {   // paid in dollars: you type the rupees
       draft.fx = r.fx; draft.note = `${r.note} · ${r.fx}`;
@@ -406,6 +409,7 @@
     if ((r.maybeCash || draft.cashIn) && draft.dupe) draft.banner = '📩 This looks already added! You can close this.';
     if (r.atm && draft.dupe) draft.banner = '🏧 Cash withdrawal · looks already added! You can close this.';
     if (r.debitOnly && draft.dupe) draft.banner = '📩 This is the bank\'s "debited" SMS for a transfer you already added (amount + fee). You can close this.';
+    if (draft.ref && !draft.dupe && !draft.banner) draft.banner = `📱 For number ••${draft.ref.slice(-4)}. Pick a category. I'll use it for this number next time.`;
     return draft;
   }
   // first SMS from this bank: offer to make the account, then fill the entry again
@@ -484,6 +488,14 @@
         x.body = x.body + '\n' + deb.body;
       }
     });
+    // a payment in the bank's app can also send 2 SMS ("Payment Successful" + the debit): keep the one that names the shop, with what left the account
+    list.forEach((x) => {
+      if (used.has(x.id) || !x.draft.paid) return;
+      const deb = list.find(y => !used.has(y.id) && y !== x && !y.draft.paid && /debited/i.test(y.body) && Math.abs(y.at - x.at) < 15 * 60000 && (!x.draft.accountId || !y.draft.accountId || x.draft.accountId === y.draft.accountId)
+        && (y.draft.type === 'expense' ? y.draft.amount >= x.draft.amount && y.draft.amount - x.draft.amount <= 50 : y.draft.debitOnly && y.draft.amount === x.draft.amount));
+      if (!deb) return;
+      used.add(deb.id); x.ids = [x.id, deb.id]; x.body += '\n' + deb.body; x.draft = { ...x.draft, amount: deb.draft.amount, accountId: x.draft.accountId || deb.draft.accountId };
+    });
     list.forEach(x => { if (!used.has(x.id)) out.push(x); });
     return out;
   }
@@ -501,6 +513,7 @@
   // ---------- SCAN MESSAGES: many bank SMS → tick the ones you want → add them together ----------
   // a real money message, not an advert or a bill reminder
   function smsIsMoney(m) {
+    if (Sms.isPaid(m.body) && (Sms.bankName(m.from) || /\bcall 1961\b/i.test(m.body))) return !!Sms.parse(m.body, m.from);   // "Payment Successful": only from a bank, shops write it too
     const hard = Sms.isMove(m.body) || /\b(debited|credited|authori[sz]ed|withdraw\w*|deposited)\b/i.test(m.body);
     if (!hard && (!/\b(transfer\w*|purchase)\b/i.test(m.body) || /% ?off|\boffers?\b|discount|cash\s?back|\bwin\b|apply now|t&c/i.test(m.body))) return false;
     const r = Sms.parse(m.body, m.from); if (!r) return false;
@@ -624,7 +637,7 @@
         t.toAccountId = r.toAccountId;
         if (r.toNo) d.settings.smsMap = Object.assign({}, d.settings.smsMap, { [r.toNo]: r.toAccountId });   // remember where this number goes
       } else {
-        t.categoryId = r.categoryId; if (r.tagsSet) t.tags = r.tags;
+        t.categoryId = r.categoryId; if (r.tagsSet) t.tags = r.tags; if (r.ref && r.type === 'expense') t.ref = r.ref;
         if (r.type === 'expense') { const v = catNw(r.categoryId); if (v) t.nw = v; }
       }
       if (r.cardNo && (r.type === 'expense' || r.toNo === 'ATM') && !d.accounts.some(a => cardsOf(a).includes(r.cardNo))) { const a = Store.account(t.accountId); a.cardNo = [...cardsOf(a), r.cardNo].join(', '); }
@@ -664,7 +677,7 @@
     const t = { ...x.same }, d = x.draft, l = samePay(x, t), get = (k) => l.find(a => a.k === k), shop = niceShop(d.note);
     if (!t.note && get('shop')) t.note = [shop, get('fx') && d.fx].filter(Boolean).join(' · ');
     else { if (get('shop')) t.shop = shop; if (get('fx')) t.fx = d.fx; }
-    if (get('acc')) t.accountId = d.accountId; if (get('time')) t.time = get('time').at;
+    if (get('acc')) t.accountId = d.accountId; if (get('time')) t.time = get('time').at; if (d.ref && t.type === 'expense') t.ref = d.ref;
     return t;
   }
   const smsIds = (l) => l.flatMap(x => x.ids || [x.id]).filter(id => !/^paste/.test(id));
@@ -744,6 +757,7 @@
           <div class="scan-main"><div class="sms-top"><b class="scan-t">${title}</b><b class="scan-a ${d.type === 'income' ? 'inc' : d.type === 'expense' ? 'exp' : ''}">${d.fx ? esc(d.fx) : (d.type === 'income' ? '+' : d.type === 'expense' ? '−' : '') + money(d.amount, false)}</b></div>
             ${x.old ? `<p class="small muted">${x.old}</p>` : x.maybe ? '<p class="small"><b class="exp">Maybe already added</b> · same day and amount</p>' : ''}
             ${!x.old && d.type === 'expense' && !d.categoryId && askCats(shopOf(d.note), d.date, d.tm).length > 1 ? `<div class="scan-ask"><p>Which one? It is suggested next time.</p>${askCats(shopOf(d.note), d.date, d.tm).map(c => `<button data-quick="${esc(c)}" data-i="${i}">${esc(catLabel(c))}</button>`).join('')}</div>` : ''}
+            ${d.ref && !x.old ? `<p class="small muted">📱 For number ••${esc(d.ref.slice(-4))}. Your category is used for this number next time.</p>` : ''}
             ${d.fx ? `<label class="scan-fx">Paid in rupees <input class="input" inputmode="decimal" data-fx="${i}" placeholder="from your bank app" value="${d.amount || ''}"></label>` : ''}
             <div class="chip-row wrap">${acc}${d.type === 'transfer' ? `<span class="scan-arrow">→</span>${chip('to', b ? accName(b) : d.toNo && d.toNo !== 'ATM' ? `acct ${esc(d.toNo)}: pick` : 'Pick where to', miss === 'to')}`
               : chip('cat', d.categoryId ? esc(catLabel(d.categoryId)) : 'Pick category', !d.categoryId) + (d.type === 'expense' ? chip('shop', d.note ? (shopChip((brand(shopOf(d.note)) || [])[1]) || '🛍️ ') + esc(shopOf(d.note)) : '＋ Shop') : '') + chip('tag', tagsOf(d).length ? tagsOf(d).map(g => '#' + esc(g)).join(' ') : '＋ Tag')}${d.fee ? `<span class="small muted">fee ${money(d.fee, false)}</span>` : ''}</div>
@@ -794,7 +808,7 @@
           }, d.toNo === 'ATM' ? '' : 'It was a payment, not my own account');
           else if (k === 'shop') pickShop(shopOf(d.note), (name) => {
             const was = shopKey(shopOf(d.note));
-            const set = (y) => { y.note = [name, y.fx].filter(Boolean).join(' · '); if (!y.catSet) { const c = guessCategory(name, y.date, y.tm); if (c) y.categoryId = c; } };
+            const set = (y) => { y.note = [name, y.fx].filter(Boolean).join(' · '); if (!y.catSet) { const c = guessCategory(name, y.date, y.tm, y.ref); if (c) y.categoryId = c; } };
             if (was.length >= 3) others(y => y.type === 'expense' && shopKey(shopOf(y.note)) === was, set);   // the same shop in other messages
             set(d); ready(x); paint();
           });
@@ -805,7 +819,7 @@
           });
           else pickCategory(d.type, (id) => {
             if (id === 'turn') { if (d.type === 'income') { d.toAccountId = d.accountId; delete d.accountId; } d.type = 'transfer'; delete d.categoryId; }
-            else { d.categoryId = id; d.catSet = true; const s = shopKey(shopOf(d.note)); if (s.length >= 3) others(y => y.type === d.type && !y.categoryId && shopKey(shopOf(y.note)) === s, y => { y.categoryId = id; }); }
+            else { d.categoryId = id; d.catSet = true; const s = shopKey(shopOf(d.note)); if (s.length >= 3) others(y => y.type === d.type && (d.ref || y.ref ? y.ref === d.ref && !y.catSet : !y.categoryId) && shopKey(shopOf(y.note)) === s, y => { y.categoryId = id; }); }
             ready(x); paint();
           }, d.cardNo ? '' : 'It was between my own accounts', d.note);
         });
@@ -2360,12 +2374,15 @@
                               : `<p class="muted small">Do step 1 once first.</p>`}
         <button class="link-btn" id="m-replace">Replace everything with a backup instead of merging</button>
       </div>`;
+    // bank SMS first. An Android phone without it (the website, also as an app) is told where it is
+    const sms = Native.info.sms ? `<button id="m-scan">${Icons.tile('search', 'menu-ic', 22, '🔍')}<span>Scan messages<small>Find bank SMS, tick them and add them together</small></span></button>
+        <button id="m-sms">${Icons.tile('chat', 'menu-ic', 22, '📩')}<span>Read new bank SMS<small>${smsSt().on && Native.info.smsAllowed ? 'On · new bank SMS show up under the 🔔' : 'Off · tap to turn on'}</small></span></button>`
+      : !Native.on && /android/i.test(navigator.userAgent) ? `<button id="m-nosms">${Icons.tile('search', 'menu-ic', 22, '🔍')}<span>Scan messages<small>Not in this app · tap to see why</small></span></button>` : '';
     return `<header class="top"><h1>More</h1></header>
+      ${sms ? `<div class="menu" style="margin-bottom:12px">${sms}</div>` : ''}
       ${d.settings.lastSync ? syncCard : ''}
       <div class="menu">
         <button id="m-drive">${Icons.tile('cloud', 'menu-ic')}<span>Google Drive backup<small>${esc(driveStatus())}</small></span></button>
-        ${Native.info.sms ? `<button id="m-sms">${Icons.tile('chat', 'menu-ic', 22, '📩')}<span>Read bank SMS<small>${smsSt().on && Native.info.smsAllowed ? 'On · new bank SMS show up under the 🔔' : 'Off · tap to turn on'}</small></span></button>` : ''}
-        ${Native.info.sms ? `<button id="m-scan">${Icons.tile('search', 'menu-ic', 22, '🔍')}<span>Scan messages<small>Find older bank SMS, tick them and add them together</small></span></button>` : ''}
         <button id="m-export">${Icons.tile('download', 'menu-ic')}<span>Save backup file<small>${Native.on ? 'Keep a .json file on this phone, or send it' : 'Download all your data as a .json file'}</small></span></button>
         <button id="m-restore">${Icons.tile('restore', 'menu-ic')}<span>Restore backup file<small>Load a .json backup made by this app</small></span></button>
         ${Tidy.needed(d) ? `<button id="m-tidy">${Icons.tile('wand', 'menu-ic')}<span>Tidy up categories<small>Simpler, cleaner categories — see every change first</small></span></button>` : ''}
@@ -2381,7 +2398,7 @@
       </div>
       ${d.settings.lastSync ? '' : syncCard}
       <p class="muted small center">${d.txs.length} transactions · ${d.accounts.length} accounts · ${d.categories.filter(c => !c.deleted).length} categories<br>Data is stored only on this phone. Save a backup file regularly.${Native.on ? '<br>Daily safety copies: Files → Documents → Pocket Ledger' : ''}</p>
-      <div class="update-row"><span>App version <b>${APP_VERSION}</b>${Native.on ? ' · Android' + (Native.info.sms ? ' (SMS)' : '') : ''}</span>${Native.on && !Native.info.sms ? '' : '<button class="btn" id="m-update">🔄 Check for update</button>'}</div>`;
+      <div class="update-row"><span>App version <b>${APP_VERSION}</b>${Native.on ? ' · Android' + (Native.info.sms ? ' (SMS)' : '') : ' · website'}</span>${Native.on && !Native.info.sms ? '' : '<button class="btn" id="m-update">🔄 Check for update</button>'}</div>`;
   }
   // ---------- Google Drive backup (like Money Manager's "Google Drive automated backup") ----------
   const fmtWhen = (t) => t ? new Date(t).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : 'Never';
@@ -2537,6 +2554,9 @@
 
   function bindMore(root) {
     const msc = $("#m-scan", root); if (msc) msc.onclick = startScan;
+    const mno = $('#m-nosms', root); if (mno) mno.onclick = () => sheet(`<div class="sheet-body"><h3>🔍 Scan messages</h3><p>This is the website version of Pocket Ledger, and a website can't read SMS, also when it is installed as an app.</p>
+      <p>The Android version can. The two apps don't share entries: make a backup here, then restore it there.</p><p class="muted">Here you can still copy one SMS: tap <b>＋</b>, then <b>More</b>, then <b>Fill from a bank SMS</b>.</p>
+      <div class="row-btns"><button class="btn primary" data-a="ok">OK</button></div></div>`, { onMount: (el, close) => { el.querySelector('[data-a=ok]').onclick = close; } });
     const mdr = $("#m-drive", root); if (mdr) mdr.onclick = openDrivePage;
     const mup = $("#m-update", root); if (mup) mup.onclick = checkForUpdate;
     const msm = $('#m-sms', root); if (msm) msm.onclick = openSmsSettings;
@@ -2934,7 +2954,8 @@
         if (st.type === 'transfer') out.toAccountId = st.toAccountId; else out.categoryId = cur();
         if (st.type === 'expense') { const v = nwTouched ? nwChoice : catNw(cur()); if (v) out.nw = v; }
         if (st.type !== 'transfer' && (tags.length || tx && tx.tags)) out.tags = tags;
-        if (editing && !dup) for (const k of ['shop', 'fx']) if (st[k]) out[k] = st[k];   // from a merged SMS
+        if (editing && !dup) for (const k of ['shop', 'fx', 'ref']) if (st[k]) out[k] = st[k];   // from a bank SMS
+        if (draft && draft.ref && !editing && out.type === 'expense') out.ref = draft.ref;
         if (dup) out.date = today();
         const savedBefore = savedIn(D().txs.filter(t => inPeriod(t, S.y, S.m)));
         await Store.upsertTx(out);

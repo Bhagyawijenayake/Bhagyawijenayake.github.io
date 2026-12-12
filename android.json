@@ -1,8 +1,8 @@
 {
   "test": {
-    "versionCode": 56,
-    "versionName": "56",
-    "url": "https://github.com/Bhagyawijenayake/Bhagyawijenayake.github.io/releases/download/android-v56/Pocket-Ledger-TEST.apk",
-    "notes": "Category page and monthly recap"
+    "versionCode": 57,
+    "versionName": "57",
+    "url": "https://github.com/Bhagyawijenayake/Bhagyawijenayake.github.io/releases/download/android-v57/Pocket-Ledger-TEST.apk",
+    "notes": "Reads People's Pay payments, remembers a category per reload number, Scan messages at the top of More"
   }
 }

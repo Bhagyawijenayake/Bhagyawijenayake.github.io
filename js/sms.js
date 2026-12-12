@@ -66,6 +66,12 @@ const Sms = (() => {
   const DEPOSIT = new RegExp('confirm\\s+an?\\s+([A-Za-z ]{0,20}?)\\s*deposit\\b.{0,30}?\\bfor\\s+' + AMT, 'i');
   // "Withdrawal at Some Bank TOWN LK for LKR 500.00 on … from card ending #1234"
   const CASHOUT = new RegExp('\\bwithdrawal\\s+at\\s+(.+?)\\s+for\\s+' + AMT, 'i');
+  // paid in the bank's own app (People's Pay): "Mobile Payment Successful, LKR 100.00 to Some Shop Ref No 0000 on …", "Payment of Rs 100 to Some Shop was successful"
+  const PAYEE = "\\s+(?:to|for|at)\\s+([A-Za-z0-9][A-Za-z0-9 &'./()-]*?)", OKAY = '(?:(?:is|was|has been)\\s+)?(?:successful(?:ly)?|completed)';
+  const PAID = [new RegExp('\\b(?:payment|reload|recharge|top-?up)\\s+' + OKAY + '\\b[^A-Za-z0-9]{0,4}(?:of\\s+|for\\s+)?' + AMT + PAYEE + '(?=\\s+(?:ref|on|from|via|a\\/c|acc?)\\b|[.,](?:\\s|$)|$)', 'i'),
+    new RegExp('\\b(?:payment|reload|recharge|top-?up)\\s+(?:of|for)\\s+' + AMT + PAYEE + '(?:\\s+(?:ref|on|from|via)\\b.*?)?\\s+' + OKAY + '\\b', 'i')];
+  const paidIn = (t) => { t = String(t || '').replace(/\s+/g, ' ').trim(); return PAID[0].exec(t) || PAID[1].exec(t); };
+  const isPaid = (t) => !declined(t) && !!paidIn(t);
   const isMove = (t) => { t = String(t || '').replace(/\s+/g, ' ').trim(); return MOVE.test(t) || DEPOSIT.test(t) || CASHOUT.test(t); };
   // the bank's own balance in the SMS, however it is written (Av_Bal, Avl Bal, Balance available…). Not a card limit or a debt.
   function balanceIn(t) {
@@ -101,6 +107,15 @@ const Sms = (() => {
       if (/dear cardholder/i.test(t)) r.sourceBank = 'Commercial Bank';
       // paid in dollars etc.: the rupees are only known from the bank app, so the amount stays empty
       if (cur !== 'LKR') { r.fx = cur + ' ' + n.toFixed(2); r.amount = 0; }
+      return r;
+    }
+
+    const paid = paidIn(t);
+    if (paid && num(paid[1]) > 0) {
+      r.type = 'expense'; r.paid = true; r.amount = num(paid[1]); r.note = shopName(paid[2].trim());
+      const ph = t.match(/\bref\s*(?:no|number)?\.?\s*:?\s*(?:\+?94|0)(7\d{8})\b/i); if (ph) r.ref = '0' + ph[1];   // the phone number that got the reload
+      if (/call 1961|people'?s pay/i.test(t)) r.sourceBank = "People's Bank";
+      const b = balanceIn(t); if (b != null) r.balanceAfter = b;
       return r;
     }
 
@@ -245,5 +260,5 @@ const Sms = (() => {
     if (l.length) return l;
     const a = accountFor(bankText, accounts); return a ? [a] : [];
   }
-  return { isMove, accountsFor, BANK_NAMES, bankBadge, bankName, ownTail, parse, declined, cardNumber, shopName, accountFor, accountByNumber, numbers, numberFits, toNumber };
+  return { isMove, isPaid, accountsFor, BANK_NAMES, bankBadge, bankName, ownTail, parse, declined, cardNumber, shopName, accountFor, accountByNumber, numbers, numberFits, toNumber };
 })();
