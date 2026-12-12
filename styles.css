@@ -812,4 +812,15 @@ html.sheet-open, html.sheet-open body { overflow: hidden; } .sheet-backdrop { to
 .day-sheet button:disabled { opacity: .3; }
 .todo.ask { display: block; } .todo.ask .todo-go { padding-bottom: 10px; } .todo-two { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding: 0 15px 14px; } .todo-two button { min-height: 46px; padding: 6px 8px; border-radius: 15px; font-weight: 700; font-size: 14px; background: var(--bg3); } .todo-two .yes { background: var(--accent); color: #fff; }
 .cal-d .mo { color: var(--accent); font-weight: 700; white-space: nowrap; }
-.mo-sheet .big-row .menu-ic { flex: none; width: 38px; }
+
+/* v60: change only one month */
+.month-label i, .top-mo h1 span { font-style: normal; color: var(--muted); } .month-label i { font-size: .62em; margin-left: 4px; vertical-align: 2px; }
+.my-months .big-row b { font-size: 15px; white-space: nowrap; } .my-months .day-m { margin: 8px 0 2px; }
+.mm-h { display: flex; justify-content: flex-end; gap: 30px; padding: 0 13px 6px; font-size: 12.5px; font-weight: 700; color: var(--muted); } .mm-h span { width: 72px; text-align: center; }
+.mm-l { border-radius: 20px; overflow: hidden; background: var(--bg2); border: 1px solid var(--line); }
+.mm-r { display: flex; align-items: center; gap: 8px; padding: 8px 12px 8px 6px; border-top: 1px solid var(--line); } .mm-r:first-child { border-top: 0; } .mm-r.now { background: color-mix(in srgb, var(--accent) 10%, transparent); } .mm-r i { flex: none; width: 14px; text-align: center; font-style: normal; color: var(--muted); }
+.mm-n { flex: 1; min-width: 0; min-height: 44px; padding: 0 8px; text-align: left; font-weight: 700; font-size: 15px; } .mm-n small { display: block; font-weight: 400; font-size: 12px; color: var(--muted); }
+.mm-d { flex: none; width: 72px; min-height: 44px; border-radius: 13px; background: var(--bg3); font-weight: 700; font-size: 14px; white-space: nowrap; } .mm-d.ch { background: var(--accent); color: #fff; }
+.mm-ok { display: flex; gap: 10px; margin: 12px 0 8px; padding: 11px 14px; border-radius: 15px; font-size: 13.5px; font-weight: 600; line-height: 1.4; color: var(--inc); background: color-mix(in srgb, var(--inc) 14%, transparent); }
+.mm-two { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; margin: 10px 0 8px; } .mm-two button { padding: 9px 14px; text-align: left; border-radius: 16px; border: 1.5px solid var(--line); background: var(--bg2); font-weight: 700; font-size: 17px; } .mm-two small { display: block; font-weight: 400; font-size: 12.5px; color: var(--muted); } .mm-two .on { border-color: var(--accent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 22%, transparent); }
+.my-months .big-row em { font-style: normal; font-weight: 700; font-size: 14px; color: var(--accent); white-space: nowrap; }

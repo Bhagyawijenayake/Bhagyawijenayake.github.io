@@ -1,7 +1,7 @@
 // Main app: screens (Home / Stats / Accounts / More) and the transaction editor.
 (() => {
   const { esc, $, $$, money, short, MONTHS, pad, isoDate, today, parseDate, dayLabel, splitEmoji, colorFor, toast, sheet } = UI;
-  const APP_VERSION = 59;   // bump together with CACHE in sw.js
+  const APP_VERSION = 60;   // bump together with CACHE in sw.js
   const now = new Date();
   const S = {
     tab: 'trans', y: now.getFullYear(), m: now.getMonth(),
@@ -100,10 +100,9 @@
     if (memo.s !== s || memo.d !== s.monthDay || memo.f !== s.monthFix || memo.o !== s.monthOpen || Math.abs(t - memo.t) > 1000) memo = { s, d: s.monthDay, f: s.monthFix, o: s.monthOpen, t, v: new Map(), e: new Map() };
     const k = y * 12 + m; let v = memo.v.get(k); if (v) return v;
     v = usualStart(y, m);
-    if (ownMonth()) {
-      const id = monthKey(y, m), f = (s.monthFix || {})[id], nx = addDays(today(), 1), cap = addDays(v, FAR);
-      if (f && Math.abs(daysFrom(v, f)) <= FAR) v = f; else if (s.monthOpen === id && today() >= v) v = nx < cap ? nx : cap;
-    }
+    const id = monthKey(y, m), f = (s.monthFix || {})[id];
+    if (f && Math.abs(daysFrom(v, f)) <= FAR) v = f;
+    else if (ownMonth() && s.monthOpen === id && today() >= v) { const nx = addDays(today(), 1), cap = addDays(v, FAR); v = nx < cap ? nx : cap; }
     memo.v.set(k, v); return v;
   }
   function mEnd(y, m) { const a = mStart(...monthOf(y, m, -1)), k = y * 12 + m; let v = memo.e.get(k); if (!v) memo.e.set(k, v = addDays(a, -1)); return v; }
@@ -112,6 +111,7 @@
   // the [year, month] a day belongs to
   function monthOfDate(iso) { const y = +iso.slice(0, 4), m = +iso.slice(5, 7) - 1; for (const b of [0, -1, 1]) { const x = monthOf(y, m, b); if (inPeriod({ date: iso }, ...x)) return x; } return [y, m]; }
   const curMonth = () => monthOfDate(today());
+  const oddMonth = (y, m) => mStart(y, m).slice(8) !== '01' || mStart(...monthOf(y, m, -1)).slice(8) !== '01';   // not a plain calendar month: show its dates
   const range = (y, m) => `${dm(mStart(y, m))} to ${dm(mEnd(y, m))}`;
   // a month up to the same day as today in the running month
   const sameDay = (y, m) => { const d = addDays(mStart(y, m), daysFrom(mStart(...curMonth()), today())), e = mEnd(y, m); return d < e ? d : e; };
@@ -169,13 +169,13 @@
 
   function monthNav(label, sub = '') {
     return `<div class="month-nav"><button class="icon-btn" data-nav="-1" aria-label="Previous">‹</button>
-      <button class="month-label" data-nav="pick">${esc(label)}${sub ? `<small>${esc(sub)}</small>` : ''}</button>
+      <button class="month-label" data-nav="pick">${esc(label)}${/ /.test(label) ? '<i>▼</i>' : ''}${sub ? `<small>${esc(sub)}</small>` : ''}</button>
       <button class="icon-btn" data-nav="1" aria-label="Next">›</button></div>`;
   }
   function bindMonthNav(root, yearOnly = false) {
     $$('[data-nav]', root).forEach(b => b.onclick = () => {
       const v = b.dataset.nav;
-      if (v === 'pick' && !yearOnly && ownMonth()) return openMonths();
+      if (v === 'pick' && !yearOnly) return openMyMonths(S.y);
       if (v === 'pick') [S.y, S.m] = curMonth();
       else if (yearOnly) S.y += +v;
       else { S.m += +v; if (S.m < 0) { S.m = 11; S.y--; } if (S.m > 11) { S.m = 0; S.y++; } }
@@ -1781,7 +1781,7 @@
     const no = (a) => lastNo(a) && !a.name.includes(lastNo(a)) ? '•• ' + lastNo(a) : ((D().groups.find(g => g.id === a.groupId) || {}).name || '').replace(/^accounts?$/i, '');
     const [cy, cm] = curMonth(), own = ownMonth(), open = D().settings.monthOpen === monthKey(...monthOf(cy, cm, -1)), gone = daysFrom(mStart(cy, cm), today()), to = daysFrom(today(), mEnd(cy, cm)) + 1;
     if (own && s.inc && s.left >= 0) big[1] = open ? 'left until your salary comes' : 'left until salary day';
-    return `<header class="top">${own ? `<button class="top-mo" id="home-mo"><h1>${MONTH_FULL[cm]} <span>▼</span></h1><small>${range(cy, cm)}</small></button>` : `<h1>${MONTH_FULL[cm]}</h1>`}
+    return `<header class="top"><button class="top-mo" id="home-mo"><h1>${MONTH_FULL[cm]} <span>▼</span></h1>${oddMonth(cy, cm) ? `<small>${range(cy, cm)}</small>` : ''}</button>
         <button class="icon-btn bell" id="bell" aria-label="To do${todo ? ', ' + todo : ''}">🔔${todo ? `<i>${todo}</i>` : ''}</button></header>
       <div class="home-hero ${big[2]}"><button class="hh-main" id="left-open"><b class="hh-big">${big[0]}</b><span>${big[1]}</span><small>${s.inc ? `Spent ${money(s.exp, false)} this month${cmp}` : `Add your income to see what is left${cmp}`}</small>${own ? `<em class="hh-bar"><i style="width:${Math.round(gone / (gone + to) * 100)}%"></i></em><small>${open ? 'Waiting for your salary' : `${to} day${to === 1 ? '' : 's'} left`}</small>` : ''}</button>
         ${nx && nx.n <= 31 ? `<button class="hh-next" id="next-sub">${subIcon(nx.s)}<span><b>${esc(nx.s.name)}</b> ${money(nx.s.amount, false)}</span><small>${nx.n < 0 ? 'was due ' : ''}${subWhen(nx.n)}</small></button>` : ''}</div>
@@ -1793,7 +1793,7 @@
   function bindHome(root) {
     bindTxRows(root);
     const on = (id, fn) => { const b = $(id, root); if (b) b.onclick = fn; };
-    on('#bell', () => goPage('todo')); on('#left-open', openLeft); on('#home-mo', () => openMonths(...curMonth())); on('#next-sub', openSubs);
+    on('#bell', () => goPage('todo')); on('#left-open', openLeft); on('#home-mo', () => openMyMonths()); on('#next-sub', openSubs);
     on('#accs-all', () => { S.tab = 'accounts'; window.scrollTo(0, 0); render(); });
     on('#list-all', () => {   // opens on the month of the newest entry
       const l = newest()[0]; if (l) [S.y, S.m] = monthOfDate(l.date);
@@ -1907,7 +1907,7 @@
     const periodLbl = F.period === 'all' ? 'All time' : F.period === 'year' ? `${S.y}` : `${MONTHS[S.m]} ${S.y}`;
     return `<header class="top">
         ${S.searching ? `<input class="search-in" id="search" placeholder="Search notes, categories, accounts…" value="${esc(S.search)}">`
-                      : monthNav(`${MONTHS[S.m]} ${S.y}`, ownMonth() ? range(S.y, S.m) : '')}
+                      : monthNav(`${MONTHS[S.m]} ${S.y}`, oddMonth(S.y, S.m) ? range(S.y, S.m) : '')}
         <span class="top-btns">
           ${S.searching ? '' : `<button class="icon-btn" id="cal-btn" aria-label="${S.homeMode === 'calendar' ? 'List' : 'Calendar'}">${S.homeMode === 'calendar' ? '📋' : '📅'}</button>`}
           <button class="icon-btn filter-btn ${fc ? 'on' : ''}" id="filter-btn" aria-label="Filter"><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h16l-6 7.5V19l-4 1.5v-8z"/></svg>${fc ? `<i class="badge">${fc}</i>` : ''}</button>
@@ -1953,14 +1953,14 @@
     const imp = $('#empty-import', root); if (imp) imp.onclick = () => $('#file-import').click();
   }
   function calendar(list) {
-    const from = mStart(S.y, S.m), days = daysIn(S.y, S.m);
+    const from = mStart(S.y, S.m), days = daysIn(S.y, S.m), odd = oddMonth(S.y, S.m);
     const by = {};
     list.forEach(t => { const d = by[t.date] || (by[t.date] = { inc: 0, exp: 0 }); if (t.type === 'income') d.inc += t.amount; if (t.type === 'expense') d.exp += t.amount; });
     let cells = UI.DAYS.map(d => `<div class="cal-h">${d[0]}</div>`).join('');
     for (let i = 0; i < parseDate(from).getDay(); i++) cells += '<div></div>';
     for (let i = 0; i < days; i++) {
       const key = addDays(from, i), d = +key.slice(8), v = by[key];
-      cells += `<button class="cal-d ${key === today() ? 'today' : ''}" data-day="${key}"><span${ownMonth() && (!i || d === 1) ? ` class="mo">${dm(key)}` : `>${d}`}</span>
+      cells += `<button class="cal-d ${key === today() ? 'today' : ''}" data-day="${key}"><span${odd && (!i || d === 1) ? ` class="mo">${dm(key)}` : `>${d}`}</span>
         ${v && v.inc ? `<small class="inc">${short(v.inc)}</small>` : ''}${v && v.exp ? `<small class="exp">${short(v.exp)}</small>` : ''}</button>`;
     }
     return `<div class="cal">${cells}</div>`;
@@ -2056,7 +2056,7 @@
     }
 
     S._donut = { items, sum };
-    return `<header class="top">${monthNav(yearOnly ? `${S.y}` : `${MONTHS[S.m]} ${S.y}`, !yearOnly && ownMonth() ? range(S.y, S.m) : '')}
+    return `<header class="top">${monthNav(yearOnly ? `${S.y}` : `${MONTHS[S.m]} ${S.y}`, !yearOnly && oddMonth(S.y, S.m) ? range(S.y, S.m) : '')}
         <div class="seg tiny"><button data-sm="month" class="${!yearOnly ? 'on' : ''}">Month</button><button data-sm="year" class="${yearOnly ? 'on' : ''}">Year</button></div></header>
       ${!yearOnly && !parent && list.some(t => t.type === 'expense') && mEnd(S.y, S.m) < today() ? `<button class="recap-link" id="recap-open">🎉 Your ${FULL[S.m]} in short ›</button>` : ''}
       ${yearOnly || parent ? '' : savingCard() + budgetsLine()}
@@ -2160,7 +2160,7 @@
     const mine = D().txs.filter(t => { if (t.type !== type) return false; if (isSub) return t.categoryId === id; const p = Store.topCategory(t.categoryId); return p && p.id === id; });
     const inM = (back) => { const [a, b] = monthOf(y, m, back); return mine.filter(t => inPeriod(t, a, b)); };
     const live = isNow(y, m), [py, pm] = monthOf(y, m, 1), end = today(), pend = sameDay(py, pm), upto = (l, e) => live ? l.filter(t => t.date <= e) : l;
-    const list = inM(0).sort(sortTx), now = sumOf(upto(list, end)), was = sumOf(upto(inM(1), pend)), diff = now - was, whole = (a, b) => ownMonth() ? range(a, b) : 'whole month';
+    const list = inM(0).sort(sortTx), now = sumOf(upto(list, end)), was = sumOf(upto(inM(1), pend)), diff = now - was, whole = (a, b) => oddMonth(a, b) ? range(a, b) : 'whole month';
     const pts = [5, 4, 3, 2, 1, 0].map(b => ({ l: MONTHS[monthOf(y, m, b)[1]], v: b ? sumOf(inM(b)) : now }));
     const bars = (rows) => { const max = Math.max(1, ...rows.map(r => r.v)); return rows.map(r => `<${r.go ? 'button' : 'div'} class="cp-bar" ${r.go || ''}>${r.icon}<span>${esc(r.n)}<u style="width:${Math.max(2, r.v / max * 100)}%"></u></span><b>${money(r.v, false)}</b></${r.go ? 'button' : 'div'}>`).join(''); };
     // where the money went inside this category
@@ -2190,58 +2190,70 @@
   }
 
   // ---------- MY MONTH: the usual day, and one month that is different ----------
-  function openMonthDay() {
+  function openMonthDay(done) {
     let d = mday(); const [y, m] = curMonth(), ny = monthOf(y, m, -1);
     sheet('<div class="sheet-body md-sheet"></div>', { onMount: (el, close) => {
       const box = el.querySelector('.md-sheet'), line = ([a, b]) => `<b>${FULL[b]}</b> will be ${dm(usualStart(a, b, d))} to ${dm(addDays(usualStart(...monthOf(a, b, -1), d), -1))}`;
       const paint = () => {
-        box.innerHTML = `<h3>📅 My month starts on</h3><p class="muted small">Pick your salary day. Your entries stay the same.</p>
+        box.innerHTML = `<h3>📅 Usual start day</h3><p class="muted small">Pick your salary day. It is used for every month you didn't change yourself.</p>
           <div class="md-days">${Array.from({ length: 28 }, (_, i) => `<button data-d="${i + 1}" class="${d === i + 1 ? 'on' : ''}">${i + 1}</button>`).join('')}</div>
           <button class="md-last ${d === 31 ? 'on' : ''}" data-d="31">Last day of the month</button>
           <p class="md-eg">${line([y, m])}<br>${line(ny)}</p><button class="save-big" data-a="save">Save</button>`;
         $$('[data-d]', box).forEach(b => b.onclick = () => { d = +b.dataset.d; paint(); });
         box.querySelector('[data-a=save]').onclick = async () => {
-          const s = D().settings; if (d !== mday()) delete s.monthOpen;
+          const s = D().settings; if (d !== mday()) { delete s.monthOpen; if (d === 1) delete s.monthFix; }   // back to the 1st = all months normal again
           if (d > 1) s.monthDay = d; else delete s.monthDay;
-          await Store.save(); [S.y, S.m] = curMonth(); close(); render(); toast(d > 1 ? `Your month starts on the ${ord(d)}` : 'Your month starts on the 1st');
+          await Store.save(); [S.y, S.m] = curMonth(); close(); render(); if (done) done(); toast(d > 1 ? `Your month starts on the ${ord(d)}` : 'Your month starts on the 1st');
         };
       };
       paint();
     } });
   }
-  function openMonths(y = S.y, m = S.m) {
-    const cur = curMonth(), key = ([a, b]) => monthKey(a, b), list = [-1, 0, 1, 2, 3, 4].map(b => monthOf(...cur, b));
-    if (!list.some(x => key(x) === monthKey(y, m))) list.push([y, m]);
-    list.sort((a, b) => key(b).localeCompare(key(a)));
-    sheet('<div class="sheet-body mo-sheet"></div>', { onMount: (el, close) => {
-      const box = el.querySelector('.mo-sheet'), s = D().settings, nk = key(list.find(x => isNow(...x)) || cur);
-      const paint = () => {
-        const k = monthKey(y, m), later = k > nk;
-        box.innerHTML = `<h3>Your months</h3>${list.map(x => { const q = key(x), w = q === nk ? ' · now' : q > nk ? ' · next' : '';
-          return `<button class="big-row ${q === k ? 'on' : ''}" data-mk="${q}">${Icons.tile('tag', 'menu-ic', 22, '📅')}<span>${FULL[x[1]]}${x[0] !== cur[0] ? ' ' + x[0] : ''}<small>${s.monthOpen === q ? 'Starts when your salary comes' : range(...x) + w + ((s.monthFix || {})[q] && mStart(...x) !== usualStart(...x) ? ' · changed' : '')}</small></span>${q === k ? '<u>✓</u>' : ''}</button>`; }).join('')}
-          <button class="save-big" data-a="ch">✏️ Change when ${FULL[m]} starts</button>${later ? '' : `<button class="btn block" data-a="see">See ${FULL[m]}</button>`}
-          <p class="muted small center">The other months keep the ${ord(mday())}.</p>`;
-        $$('[data-mk]', box).forEach(b => b.onclick = () => { y = +b.dataset.mk.slice(0, 4); m = +b.dataset.mk.slice(5) - 1; paint(); });
-        box.querySelector('[data-a=ch]').onclick = () => { close(); setTimeout(() => openMonthStart(y, m), 240); };
-        const see = box.querySelector('[data-a=see]'); if (see) see.onclick = () => { close(); Object.assign(S, { y, m }); if (S.tab === 'trans' && S.page !== 'list') Object.assign(S, { tab: 'stats', statsMode: 'month', statsParent: null }); window.scrollTo(0, 0); render(); };
+  // all months of a year, each with its start and end. A month ends the day before the next one starts, so there is never a gap
+  function openMyMonths(y = curMonth()[0]) {
+    sheet('<div class="same cp my-months"></div>', { full: true, onMount: (el, close) => {
+      const box = el.querySelector('.my-months');
+      const paint = (first) => {
+        const moved = (a, b) => mStart(a, b) !== usualStart(a, b), top = first ? 0 : box.querySelector('.same-mid').scrollTop, wait = D().settings.monthOpen;
+        box.innerHTML = `<div class="add-top"><button class="add-x" data-a="back" aria-label="Back">‹</button><h3>📅 My months</h3></div><div class="same-mid">
+          <button class="big-row" data-a="usual"><span>Usual start day<small>For months you don't change</small></span><b>The ${ord(mday())}</b><em>Change ›</em></button>
+          <div class="day-m"><button data-yr="-1" aria-label="Year before">‹</button><b>${y}</b><button data-yr="1" aria-label="Next year">›</button></div>
+          <div class="mm-h"><span>Starts</span><span>Ends</span></div>
+          <div class="mm-l">${[11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0].map(m => { const n = monthOf(y, m, -1), now = isNow(y, m);
+            return `<div class="mm-r ${now ? 'now' : ''}"><button class="mm-n" data-see="${m}">${FULL[m]}${now ? '<small>now</small>' : wait === monthKey(y, m) ? '<small>when salary comes</small>' : ''}</button><button class="mm-d ${moved(y, m) ? 'ch' : ''}" data-s="${m}" aria-label="${FULL[m]} starts ${dm(mStart(y, m))}">${dm(mStart(y, m))}</button><i>→</i><button class="mm-d ${moved(...n) ? 'ch' : ''}" data-e="${m}" aria-label="${FULL[m]} ends ${dm(mEnd(y, m))}">${dm(mEnd(y, m))}</button></div>`; }).join('')}</div>
+          <p class="mm-ok">✓ <span>No gaps. When one month ends, the next one starts the day after.</span></p><p class="muted small center">Tap a month's name to see it in Stats.</p></div>`;
+        const mid = box.querySelector('.same-mid'), now = box.querySelector('.mm-r.now'); mid.scrollTop = top;
+        if (first && now && now.offsetTop + 60 > mid.clientHeight) mid.scrollTop = now.offsetTop - mid.clientHeight / 2;
+        box.querySelector('[data-a=back]').onclick = close;
+        box.querySelector('[data-a=usual]').onclick = () => openMonthDay(() => paint());
+        $$('[data-yr]', box).forEach(b => b.onclick = () => { y += +b.dataset.yr; paint(); });
+        $$('[data-s]', box).forEach(b => b.onclick = () => openMonthDates(y, +b.dataset.s, 0, () => paint()));
+        $$('[data-e]', box).forEach(b => b.onclick = () => openMonthDates(y, +b.dataset.e, 1, () => paint()));
+        $$('[data-see]', box).forEach(b => b.onclick = () => { close(); Object.assign(S, { y, m: +b.dataset.see, tab: 'stats', statsMode: 'month', statsParent: null }); window.scrollTo(0, 0); render(); });
       };
-      paint();
+      paint(true);
     } });
   }
-  // one month starts earlier or later than usual; the month before it ends the day before
-  function openMonthStart(y, m) {
-    const u = usualStart(y, m), lo = addDays(u, -FAR), hi = addDays(u, FAR), pm = monthOf(y, m, 1); let v = mStart(y, m), cy = +v.slice(0, 4), cm = +v.slice(5, 7) - 1;
+  // the start (side 0) and end (side 1) of one month. The month next to it moves along
+  function openMonthDates(y, m, side, done) {
+    const nx = monthOf(y, m, -1), pm = monthOf(y, m, 1), us = [usualStart(y, m), addDays(usualStart(...nx), -1)], was = [mStart(y, m), mEnd(y, m)], v = [...was]; let cy, cm;
+    const go = () => { cy = +v[side].slice(0, 4); cm = +v[side].slice(5, 7) - 1; }; go();
     sheet('<div class="sheet-body day-sheet"></div>', { onMount: (el, close) => {
       const box = el.querySelector('.day-sheet'), key = (d) => `${cy}-${pad(cm + 1)}-${pad(d)}`;
       const paint = () => {
-        const first = new Date(cy, cm, 1).getDay(), days = new Date(cy, cm + 1, 0).getDate();
-        box.innerHTML = `<h3>When does ${FULL[m]} start?</h3><p class="muted small">Usually ${dm(u)}. Salary early or late? Pick the real day.</p>
+        const first = new Date(cy, cm, 1).getDay(), days = new Date(cy, cm + 1, 0).getDate(), lo = addDays(us[side], -FAR), hi = addDays(us[side], FAR);
+        box.innerHTML = `<h3>${FULL[m]} ${y}</h3><div class="mm-two">${['Starts', 'Ends'].map((l, i) => `<button data-side="${i}" class="${i === side ? 'on' : ''}"><small>${l}</small>${dm(v[i])}</button>`).join('')}</div>
           <div class="day-m"><button data-mv="-1" aria-label="Month before" ${key(1) <= lo ? 'disabled' : ''}>‹</button><b>${FULL[cm]} ${cy}</b><button data-mv="1" aria-label="Next month" ${key(days) >= hi ? 'disabled' : ''}>›</button></div>
-          <div class="day-cal">${UI.DAYS.map(x => `<i>${x[0]}</i>`).join('')}${'<span></span>'.repeat(first)}${Array.from({ length: days }, (_, i) => key(i + 1)).map((k, i) => `<button data-day="${k}" class="${k === v ? 'on' : ''} ${k === u ? 'now' : ''}" ${k < lo || k > hi ? 'disabled' : ''}>${i + 1}</button>`).join('')}</div>
-          <p class="md-eg"><b>${FULL[pm[1]]}</b> becomes ${dm(mStart(...pm))} to ${dm(addDays(v, -1))}<br><b>${FULL[m]}</b> becomes ${dm(v)} to ${dm(mEnd(y, m))}</p><button class="save-big" data-a="save">Save</button>`;
-        $$('[data-day]', box).forEach(b => b.onclick = () => { v = b.dataset.day; paint(); });
+          <div class="day-cal">${UI.DAYS.map(x => `<i>${x[0]}</i>`).join('')}${'<span></span>'.repeat(first)}${Array.from({ length: days }, (_, i) => key(i + 1)).map((k, i) => `<button data-day="${k}" class="${k === v[side] ? 'on' : ''} ${k === us[side] ? 'now' : ''}" ${k < lo || k > hi ? 'disabled' : ''}>${i + 1}</button>`).join('')}</div>
+          <p class="md-eg">${side ? `<b>${FULL[m]}</b> ends on ${dm(v[1])}<br><b>${FULL[nx[1]]}</b> then starts on ${dm(addDays(v[1], 1))}, by itself` : `<b>${FULL[m]}</b> starts on ${dm(v[0])}<br><b>${FULL[pm[1]]}</b> then ends on ${dm(addDays(v[0], -1))}, by itself`}</p><button class="save-big" data-a="save">Save</button>`;
+        $$('[data-side]', box).forEach(b => b.onclick = () => { side = +b.dataset.side; go(); paint(); });
+        $$('[data-day]', box).forEach(b => b.onclick = () => { v[side] = b.dataset.day; paint(); });
         $$('[data-mv]', box).forEach(b => b.onclick = () => { [cy, cm] = monthOf(cy, cm, -b.dataset.mv); paint(); });
-        box.querySelector('[data-a=save]').onclick = async () => { setFix(monthKey(y, m), v); await Store.save(); close(); render(); toast(`${FULL[m]} starts on ${dm(v)}`); };
+        box.querySelector('[data-a=save]').onclick = async () => {
+          if (v[0] !== was[0]) setFix(monthKey(y, m), v[0]);
+          if (v[1] !== was[1]) setFix(monthKey(...nx), addDays(v[1], 1));
+          await Store.save(); close(); render(); if (done) done(); toast(`${FULL[m]}: ${range(y, m)}`);
+        };
       };
       paint();
     } });
@@ -2512,7 +2524,7 @@
         <button id="m-restore">${Icons.tile('restore', 'menu-ic')}<span>Restore backup file<small>Load a .json backup made by this app</small></span></button>
         ${Tidy.needed(d) ? `<button id="m-tidy">${Icons.tile('wand', 'menu-ic')}<span>Tidy up categories<small>Simpler, cleaner categories — see every change first</small></span></button>` : ''}
         <button id="m-subs">${Icons.tile('ticket', 'menu-ic', 22, '🔁')}<span>Subscriptions<small>${subList().length ? `${subList().length} tracked · next: ${esc((() => { const n = subList().map(s => [subDue(s), s.name]).sort()[0]; return n[1] + ', ' + dayLabel(n[0]); })())}` : 'Monthly bills, with a reminder the day before'}</small></span></button>
-        <button id="m-month">${Icons.tile('tag', 'menu-ic', 22, '📅')}<span>My month starts on<small>${ownMonth() ? `The ${ord(mday())}${mday() === 31 ? ' of the month' : ''}` : 'The 1st · tap to use your salary day'}</small></span></button>
+        <button id="m-month">${Icons.tile('tag', 'menu-ic', 22, '📅')}<span>My months<small>Now: ${range(...curMonth())} · change the dates</small></span></button>
         <button id="m-cats">${Icons.tile('tag', 'menu-ic')}<span>Categories<small>Add, rename or remove categories</small></span></button>
         <div class="theme-row"><span class="theme-lbl">${Icons.tile('palette', 'menu-ic')}Look</span><div class="seg small theme-seg">${[['light', '☀️ Light'], ['dark', '🌙 Dark'], ['auto', '📱 Auto']].map(([v, l]) => `<button data-theme-pick="${v}" class="${(localStorage.getItem('theme') || 'light') === v ? 'on' : ''}">${l}</button>`).join('')}</div></div>
         <div class="theme-row"><span class="theme-lbl">${Icons.tile('text', 'menu-ic', 20, '🔠')}Size</span><div class="seg small theme-seg">${[['compact', 'Compact'], ['comfy', 'Bigger']].map(([v, l]) => `<button data-size-pick="${v}" class="${(localStorage.getItem('size') || 'compact') === v ? 'on' : ''}">${l}</button>`).join('')}</div></div>
@@ -2680,7 +2692,7 @@
 
   function bindMore(root) {
     const msc = $("#m-scan", root); if (msc) msc.onclick = startScan;
-    $('#m-month', root).onclick = openMonthDay;
+    $('#m-month', root).onclick = () => openMyMonths();
     const mno = $('#m-nosms', root); if (mno) mno.onclick = () => sheet(`<div class="sheet-body"><h3>🔍 Scan messages</h3><p>This is the website version of Pocket Ledger, and a website can't read SMS, also when it is installed as an app.</p>
       <p>The Android version can. The two apps don't share entries: make a backup here, then restore it there.</p><p class="muted">Here you can still copy one SMS: tap <b>＋</b>, then <b>More</b>, then <b>Fill from a bank SMS</b>.</p>
       <div class="row-btns"><button class="btn primary" data-a="ok">OK</button></div></div>`, { onMount: (el, close) => { el.querySelector('[data-a=ok]').onclick = close; } });
