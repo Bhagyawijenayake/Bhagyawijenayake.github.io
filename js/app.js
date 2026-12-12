@@ -1,7 +1,7 @@
 // Main app: screens (Home / Stats / Accounts / More) and the transaction editor.
 (() => {
   const { esc, $, $$, money, short, MONTHS, pad, isoDate, today, parseDate, dayLabel, splitEmoji, colorFor, toast, sheet } = UI;
-  const APP_VERSION = 49;   // bump together with CACHE in sw.js
+  const APP_VERSION = 50;   // bump together with CACHE in sw.js
   const now = new Date();
   const S = {
     tab: 'trans', y: now.getFullYear(), m: now.getMonth(),
@@ -125,13 +125,13 @@
   // ---------- SHOPS: the same shop is written in many ways ("chat gpt", "OPENAI *CHATGPT") ----------
   const SHOPS = [[/chat\s*-?gpt|open\s*-?ai\b/i, 'chatgpt', 'ChatGPT'], [/claude|anthropic/i, 'claude', 'Claude'], [/hig+s*f[ie]+ld/i, 'higgsfield', 'Higgsfield'], [/you\s*tube/i, 'youtube', 'YouTube'],
     [/netflix/i, 'netflix', 'Netflix'], [/spotify/i, 'spotify', 'Spotify'], [/\bsuno\b/i, 'suno', 'Suno'], [/\bcanva\b/i, 'canva', 'Canva'], [/\bicloud\b|apple\.com|itunes|app store/i, 'apple', 'Apple'], [/\bgoogle\b/i, 'google', 'Google'],
-    [/\bke+l+s\b/i, 'keells', 'Keells'], [/food\s*city/i, 'foodcity', 'Food City'], [/\bglomark\b/i, 'glomark', 'Glomark'], [/pick\s?me\b/i, 'pickme', 'PickMe'], [/\bslt\b/i, 'slt', 'SLT']];
+    [/\bke+l+s\b/i, 'keells', 'Keells'], [/food\s*city/i, 'foodcity', 'Food City'], [/\bglomark\b/i, 'glomark', 'Glomark'], [/pick\s?me\b/i, 'pickme', 'PickMe'], [/uber\s*eats/i, 'ubereats', 'Uber Eats'], [/\buber\b(?!\s*fee)/i, 'uber', 'Uber'], [/\bslt\b/i, 'slt', 'SLT']];
   const brandAt = new Map();
   const brand = (text) => { const s = String(text || ''); if (!s) return null; if (!brandAt.has(s)) brandAt.set(s, SHOPS.find(([re]) => re.test(s)) || null); return brandAt.get(s); };
   // the shop of an entry: from the note, else from a subcategory named like one
   function shopFor(t) {
     if ((t.type !== 'expense' && t.type !== 'income') || t.feeOf) return null;
-    const c = t.categoryId && Store.category(t.categoryId), b = brand(shopOf(t.note)) || (c && brand(c.name)); if (b) return { k: b[1], name: b[2] };
+    const c = t.categoryId && Store.category(t.categoryId), cb = c && brand(c.name), b = brand(shopOf(t.note)) || (cb && shopKey(splitEmoji(c.name).label) === cb[1] ? cb : null); if (b) return { k: b[1], name: b[2] };
     const n = shopOf(t.note), k = shopKey(n); return k.length >= 3 ? { k, name: n } : null;
   }
   function shopPic(t) {
@@ -526,6 +526,38 @@
       + (turn ? `<button class="link-btn" data-pick="turn">${turn}</button>` : ''), onPick);
   }
 
+  // which shop or app was it? One tap for the usual ones, or type it
+  const shopChip = (k) => D().settings.shopPics && LOGOS['s_' + k] ? `<i class="badge in-chip emoji" data-bank="s_${k}">${picImg(siteLogo('s_' + k) || LOGOS['s_' + k])}</i>` : '';
+  function pickShop(cur, onPick) {
+    const known = SHOPS.map(s => s[1]), used = shopList(1), n = (k) => (used.find(u => u[0] === k) || [0, 0, 0])[2];
+    const usual = [...SHOPS].sort((a, b) => n(b[1]) - n(a[1])), mine = used.filter(u => !known.includes(u[0])).slice(0, 12);
+    sheet(`<div class="sheet-body"><h3>What was it?</h3>
+      <div class="shop-in"><input class="input" id="ps-in" placeholder="Type a shop or app" value="${esc(cur)}" autocomplete="off"><button class="btn primary" id="ps-ok">OK</button></div>
+      <div class="chip-row wrap">${usual.map(s => `<button class="chip ${cur === s[2] ? 'sel' : ''}" data-pick="${esc(s[2])}">${shopChip(s[1])}${esc(s[2])}</button>`).join('')}</div>
+      ${mine.length ? `<label class="lbl">You used before</label><div class="chip-row wrap">${mine.map(u => `<button class="chip" data-pick="${esc(u[1])}">${esc(u[1])}</button>`).join('')}</div>` : ''}</div>`, { onMount: (el, close) => {
+      const done = (v) => { close(); onPick(v.trim()); }, box = el.querySelector('#ps-in');
+      $$('[data-pick]', el).forEach(b => b.onclick = () => done(b.dataset.pick));
+      el.querySelector('#ps-ok').onclick = () => done(box.value);
+      box.onkeydown = (e) => { if (e.key === 'Enter') done(box.value); };
+    } });
+  }
+  function pickTags(cur, onPick) {
+    let tags = [...cur]; const all = [...new Set([...cur, ...allTags(), ...TAG_RULES.map(r => r[1])])];
+    sheet(`<div class="sheet-body"><h3>Tags</h3><div class="chip-row wrap" id="pt"></div><div class="row-btns"><button class="btn primary" id="pt-ok">Done</button></div></div>`, { onMount: (el, close) => {
+      const box = el.querySelector('#pt');
+      const paint = () => {
+        box.innerHTML = all.map(g => `<button class="chip ${tags.includes(g) ? 'sel' : ''}" data-tg="${esc(g)}">#${esc(g)}</button>`).join('') + '<button class="chip ghost" data-tg="">＋ New tag</button>';
+        $$('[data-tg]', box).forEach(b => b.onclick = async () => {
+          let g = b.dataset.tg;
+          if (!g) { g = normTag(await UI.prompt('New tag', '', 'e.g. trip')); if (!g) return; if (!all.includes(g)) all.push(g); if (!tags.includes(g)) tags.push(g); }
+          else tags = tags.includes(g) ? tags.filter(x => x !== g) : [...tags, g];
+          paint();
+        });
+      };
+      paint(); el.querySelector('#pt-ok').onclick = () => { close(); onPick(tags); };
+    } });
+  }
+
   // add the ticked ones in one go. Returns what is needed to undo it.
   async function smsAddAll(items) {
     const d = D(), out = [], made = [], before = JSON.stringify([d.subs || [], d.settings.smsMap || {}, d.settings.smsAcc || {}]);
@@ -546,7 +578,7 @@
         t.toAccountId = r.toAccountId;
         if (r.toNo) d.settings.smsMap = Object.assign({}, d.settings.smsMap, { [r.toNo]: r.toAccountId });   // remember where this number goes
       } else {
-        t.categoryId = r.categoryId; const g = autoTags(t.note, t.categoryId); if (g.length) t.tags = g;
+        t.categoryId = r.categoryId; const g = r.tagsSet ? r.tags : autoTags(t.note, t.categoryId); if (g.length || r.tagsSet) t.tags = g;
         if (r.type === 'expense') { const v = catNw(r.categoryId); if (v) t.nw = v; }
       }
       if (r.cardNo && r.type === 'expense' && !d.accounts.some(a => cardsOf(a).includes(r.cardNo))) { const a = Store.account(t.accountId); a.cardNo = [...cardsOf(a), r.cardNo].join(', '); }
@@ -598,6 +630,8 @@
         const f = s.querySelector('#sc-from'), t = s.querySelector('#sc-to');
         if (f) f.onchange = t.onchange = () => { if (!f.value || !t.value) return; [from, to] = [f.value, t.value].sort(); load(); };
       };
+      const auto = new Map();   // tags the app would give, kept while this page is open
+      const tagsOf = (d) => { if (d.tagsSet) return d.tags; const k = d.note + '|' + d.categoryId; if (!auto.has(k)) auto.set(k, autoTags(d.note, d.categoryId)); return auto.get(k); };
       const row = (x) => {
         const d = x.draft, i = list.indexOf(x), miss = smsMissing(d), a = Store.account(d.accountId), b = Store.account(d.toAccountId);
         const title = d.toNo === 'ATM' ? '🏧 Cash withdrawal' : d.type === 'transfer' ? '🔁 Transfer' : d.note ? esc(shopOf(d.note)) : d.type === 'income' ? 'Money in' : 'Payment';
@@ -609,7 +643,7 @@
             ${x.old ? `<p class="small muted">${x.old}</p>` : x.maybe ? '<p class="small"><b class="exp">Maybe already added</b> · same day and amount</p>' : ''}
             ${d.fx ? `<label class="scan-fx">Paid in rupees <input class="input" inputmode="decimal" data-fx="${i}" placeholder="from your bank app" value="${d.amount || ''}"></label>` : ''}
             <div class="chip-row wrap">${acc}${d.type === 'transfer' ? `<span class="scan-arrow">→</span>${chip('to', b ? accName(b) : d.toNo && d.toNo !== 'ATM' ? `acct ${esc(d.toNo)}: pick` : 'Pick where to', miss === 'to')}`
-              : chip('cat', d.categoryId ? esc(catLabel(d.categoryId)) : 'Pick category', !d.categoryId)}${d.fee ? `<span class="small muted">fee ${money(d.fee, false)}</span>` : ''}</div>
+              : chip('cat', d.categoryId ? esc(catLabel(d.categoryId)) : 'Pick category', !d.categoryId) + (d.type === 'expense' ? chip('shop', d.note ? (shopChip((brand(shopOf(d.note)) || [])[1]) || '🛍️ ') + esc(shopOf(d.note)) : '＋ Shop') : '') + chip('tag', tagsOf(d).length ? tagsOf(d).map(g => '#' + esc(g)).join(' ') : '＋ Tag')}${d.fee ? `<span class="small muted">fee ${money(d.fee, false)}</span>` : ''}</div>
             <div class="scan-foot"><p class="muted small scan-sms" data-sms>${esc(x.body)}</p><button class="scan-edit" data-edit="${i}" aria-label="Edit">✏️</button></div></div></div>`;
       };
       const days = (l) => { let last = ''; return l.map(x => { const h = x.draft.date !== last ? `<div class="scan-day">${esc(dayLabel(x.draft.date))}</div>` : ''; last = x.draft.date; return h + row(x); }).join(''); };
@@ -648,9 +682,20 @@
             else { d.toAccountId = id; if (d.toNo) others(y => y.toNo === d.toNo && !y.toAccountId, y => { y.toAccountId = id; }); }
             ready(x); paint();
           }, d.toNo === 'ATM' ? '' : 'It was a payment, not my own account');
+          else if (k === 'shop') pickShop(shopOf(d.note), (name) => {
+            const was = shopKey(shopOf(d.note));
+            const set = (y) => { y.note = [name, y.fx].filter(Boolean).join(' · '); if (!y.catSet) { const c = guessCategory(name); if (c) y.categoryId = c; } };
+            if (was.length >= 3) others(y => y.type === 'expense' && shopKey(shopOf(y.note)) === was, set);   // the same shop in other messages
+            set(d); ready(x); paint();
+          });
+          else if (k === 'tag') pickTags(tagsOf(d), (tags) => {
+            const s = shopKey(shopOf(d.note)), set = (y) => { y.tags = [...tags]; y.tagsSet = true; };
+            if (s.length >= 3) list.forEach(y => { if (y !== x && !y.old && !y.draft.tagsSet && y.draft.type === d.type && shopKey(shopOf(y.draft.note)) === s) set(y.draft); });
+            set(d); paint();
+          });
           else pickCategory(d.type, (id) => {
             if (id === 'turn') { if (d.type === 'income') { d.toAccountId = d.accountId; delete d.accountId; } d.type = 'transfer'; delete d.categoryId; }
-            else { d.categoryId = id; const s = shopKey(shopOf(d.note)); if (s.length >= 3) others(y => y.type === d.type && !y.categoryId && shopKey(shopOf(y.note)) === s, y => { y.categoryId = id; }); }
+            else { d.categoryId = id; d.catSet = true; const s = shopKey(shopOf(d.note)); if (s.length >= 3) others(y => y.type === d.type && !y.categoryId && shopKey(shopOf(y.note)) === s, y => { y.categoryId = id; }); }
             ready(x); paint();
           }, d.cardNo ? '' : 'It was between my own accounts');
         });
@@ -668,7 +713,7 @@
         const go = list.filter(x => x.on && !smsMissing(x.draft)); if (!go.length || add.disabled) return;
         add.disabled = true; add.textContent = 'Adding…';
         let u; try { u = await smsAddAll(go); } catch (e) { console.error(e); toast('Could not add them: ' + e.message); return paint(); }
-        list = list.filter(x => !go.includes(x));
+        list = list.filter(x => !go.includes(x)); auto.clear();
         for (const x of list) { const a = !x.draft.accountId && x.draft.newBank && D().accounts.find(y => !y.hidden && y.name === x.draft.newBank); if (a) { x.draft.accountId = a.id; delete x.draft.newBank; } }   // that bank is in the app now
         render(); subNotify(); if (Native.on && Drive.due(D())) driveBackup(true);
         const sum = (t) => u.made.filter(x => x.type === t).reduce((s, x) => s + x.amount, 0), part = [['expense', 'spent'], ['income', 'came in'], ['transfer', 'moved']].filter(([t]) => sum(t)).map(([t, w]) => `${money(sum(t))} ${w}`).join(' · ');
@@ -2332,7 +2377,7 @@
     if (st.type === 'adjust') return editAdjust(tx);
     if (draft) for (const k of ['type', 'amount', 'date', 'accountId', 'toAccountId', 'note', 'categoryId']) if (draft[k] != null && draft[k] !== '') st[k] = draft[k];
     let expr = editing || draft ? (+st.amount ? String(+(+st.amount).toFixed(2)) : '') : '';
-    let tags = [...(tx && tx.tags || draft && draft.tags || [])], tagsTouched = !!tx;
+    let tags = [...(tx && tx.tags || draft && draft.tags || [])], tagsTouched = !!(tx || draft && draft.tagsSet);
     // resolve top/sub category
     let topId = null, subId = null;
     if (st.categoryId) { const top = Store.topCategory(st.categoryId); topId = top && top.id; subId = st.categoryId !== topId ? st.categoryId : null; }

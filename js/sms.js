@@ -48,7 +48,7 @@ const Sms = (() => {
 
   // shop names the way people say them ("ANTHROPIC* CLAUDE SUB SAN FRANCISCO US" → Claude)
   const NICE = [[/anthropic|claude/i, 'Claude'], [/openai|chatgpt/i, 'ChatGPT'], [/\bsuno\b/i, 'Suno'], [/midjourney/i, 'Midjourney'], [/elevenlabs/i, 'ElevenLabs'],
-    [/higgsfield/i, 'Higgsfield'], [/netflix/i, 'Netflix'], [/spotify/i, 'Spotify'], [/youtube/i, 'YouTube'], [/canva/i, 'Canva'], [/apple\.com|itunes|icloud/i, 'Apple'], [/google/i, 'Google']];
+    [/higgsfield/i, 'Higgsfield'], [/netflix/i, 'Netflix'], [/spotify/i, 'Spotify'], [/youtube/i, 'YouTube'], [/canva/i, 'Canva'], [/apple\.com|itunes|icloud/i, 'Apple'], [/google/i, 'Google'], [/pick\s*me\s*food/i, 'PickMe Food'], [/pick\s*me/i, 'PickMe'], [/uber\s*eats/i, 'Uber Eats'], [/\buber\b/i, 'Uber']];
   function shopName(s) {
     const n = NICE.find(([re]) => re.test(s)); if (n) return n[1];
     return s.replace(/\s+[A-Z]{2}$/, '').replace(/\s+(?:colombo(?:\s*\d+)?|kandy|galle|negombo|san francisco|london|singapore|dublin|amsterdam|new york)$/i, '').replace(/\s*\*\s*/g, ' ').trim() || s.trim();

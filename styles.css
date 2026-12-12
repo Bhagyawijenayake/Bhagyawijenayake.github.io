@@ -799,3 +799,4 @@ html[data-size=compact] .acc .badge { width: 32px; height: 32px; border-radius: 
 .ed-more { margin-top: 14px; }
 .sf-n { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; text-align: left; padding: 0; } .sf-n span:last-child { min-width: 0; } .sf-n b, .sf-n small { display: block; } .sf-a { display: flex; align-items: center; gap: 10px; } .sf-a .btn { padding: 6px 12px; min-height: 36px; }
 .menu .theme-seg { width: auto; min-width: 0; flex: 0 1 220px; } .menu .theme-lbl { flex: none; }
+.shop-in { display: flex; gap: 8px; margin: 4px 0 12px; } .shop-in .input { flex: 1; min-width: 0; }
