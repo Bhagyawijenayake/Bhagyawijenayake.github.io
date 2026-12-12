@@ -1,7 +1,7 @@
 // Main app: screens (Home / Stats / Accounts / More) and the transaction editor.
 (() => {
   const { esc, $, $$, money, short, MONTHS, pad, isoDate, today, parseDate, dayLabel, splitEmoji, colorFor, toast, sheet } = UI;
-  const APP_VERSION = 60;   // bump together with CACHE in sw.js
+  const APP_VERSION = 61;   // bump together with CACHE in sw.js
   const now = new Date();
   const S = {
     tab: 'trans', y: now.getFullYear(), m: now.getMonth(),
@@ -3273,8 +3273,8 @@
     const f = e.target.files[0]; e.target.value = '';
     if (!f) return;
     try {
-      const data = JSON.parse(await f.text());
-      if (!data || !Array.isArray(data.txs) || !Array.isArray(data.accounts)) throw new Error('Not a Pocket Ledger backup');
+      let data = null; const text = await f.text(); try { data = JSON.parse(text); } catch (_) { /* not a .json: said below */ }
+      if (!data || !Array.isArray(data.txs) || !Array.isArray(data.accounts)) throw new Error(text.startsWith('SQLite format 3') ? 'this is a Money Manager backup. Use “Pick Money Manager backup” for it.' : 'this is not a Pocket Ledger backup (.json).');
       if (!await UI.confirm('Restore this backup?', `It has ${data.txs.length} transactions. Current data will be replaced.`, 'Restore')) return;
       await Store.replace(data); render(); toast('Backup restored ✓');
     } catch (err) { toast('Restore failed: ' + err.message); }
