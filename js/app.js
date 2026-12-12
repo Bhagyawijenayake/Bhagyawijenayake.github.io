@@ -1,7 +1,7 @@
 // Main app: screens (Home / Stats / Accounts / More) and the transaction editor.
 (() => {
   const { esc, $, $$, money, short, MONTHS, pad, isoDate, today, parseDate, dayLabel, splitEmoji, colorFor, toast, sheet } = UI;
-  const APP_VERSION = 52;   // bump together with CACHE in sw.js
+  const APP_VERSION = 53;   // bump together with CACHE in sw.js
   const now = new Date();
   const S = {
     tab: 'trans', y: now.getFullYear(), m: now.getMonth(),
@@ -30,6 +30,7 @@
   function catNw(catId) {
     const top = Store.topCategory(catId); if (!top) return null;
     if (/(bank|transfer|atm)\s*(fee|charge)/i.test(Store.category(catId).name) && (top.id !== catId || !top.nw)) return 'need';   // bank fees can't be avoided
+    const own = Store.category(catId).nw; if (top.id !== catId && own) return own === 'ask' ? null : own;
     if (top.nw === 'need' || top.nw === 'want') return top.nw;
     if (top.nw === 'ask') return null;
     return /needs/i.test(top.name) ? 'need' : /wants/i.test(top.name) ? 'want' : null;
@@ -287,13 +288,28 @@
     return best && best[1] >= 5 && best[1] / all >= 0.6 ? best[0] : top.id;
   }
   const shopKey = (n) => String(n || '').toLowerCase().replace(/[^a-z0-9]/g, '');
-  function guessCategory(shop) {
+  // a template can send a shop to different places by day and time: 'work' = a weekday, going to or from work (or lunch), else 'free'
+  function slotOf(on, date, hm) {
+    const d = parseDate(date || today()).getDay(), week = d > 0 && d < 6, h = hm ? +String(hm).split(':')[0] : null;
+    return week && (on === 'lunch' ? h != null && h >= 11 && h < 15 : h == null || (h >= 5 && h < 20)) ? 'work' : 'free';
+  }
+  const tplRule = (shop) => { const l = D().settings.tpl || []; for (const t of TEMPLATES) if (t.id !== 'basic' && l.includes(t.id)) { const r = t.sms.find(([re]) => re.test(shop)); if (r) return r[1]; } return null; };
+  // a category by the name it had in the template (it may have another name now)
+  const catByKey = (key) => { const k = key.toLowerCase(), live = D().categories.filter(c => c.type === 'expense' && !c.deleted && (!c.parentId || !(Store.category(c.parentId) || { deleted: true }).deleted)), is = (f) => live.find(c => String(f(c) || '').toLowerCase() === k); const c = is(c => c.tk) || is(c => splitEmoji(c.name).label.trim()); return c ? c.id : null; };
+  const hmOf = (t) => { const w = new Date(t.time || 0); return isoDate(w) === t.date ? pad(w.getHours()) + ':' + pad(w.getMinutes()) : null; };
+  // the template is not sure (a weekend ride): the choices to show
+  function askCats(shop, date, hm) {
+    const r = shop && tplRule(shop); if (!r) return [];
+    const v = r.on ? r[slotOf(r.on, date, hm)] : r; return Array.isArray(v) ? v.map(catByKey).filter(Boolean) : [];
+  }
+  function guessCategory(shop, date, hm) {
     if (!shop) return null;
-    const k = shopKey(shop), d = D();
+    const k = shopKey(shop), d = D(), r = tplRule(shop), slot = r && r.on ? slotOf(r.on, date, hm) : '';
     if (k.length >= 3) {
-      const past = d.txs.filter(t => t.type === 'expense' && t.categoryId && shopKey(shopOf(t.note)) === k).sort((a, b) => (b.date + (b.time || 0)).localeCompare(a.date + (a.time || 0)))[0];
+      const past = d.txs.filter(t => t.type === 'expense' && t.categoryId && shopKey(shopOf(t.note)) === k && (!slot || slotOf(r.on, t.date, hmOf(t)) === slot)).sort(sortTx)[0];
       if (past && Store.category(past.categoryId) && !Store.category(past.categoryId).deleted) return past.categoryId;
     }
+    if (r) { const v = slot ? r[slot] : r; if (Array.isArray(v)) { if (askCats(shop, date, hm).length > 1) return null; } else { const c = catByKey(v); if (c) return c; } }
     const live = (c) => c && !c.deleted, cats = d.categories.filter(c => live(c) && c.type === 'expense' && (!c.parentId || live(Store.category(c.parentId))));
     const label = (c) => splitEmoji(c.name).label.toLowerCase().trim();
     const rule = SHOP_RULES.find(([re]) => re.test(shop)); if (!rule) return null;
@@ -342,7 +358,7 @@
     if (from) draft.accountId = from.id;
     else if (own.ask) { draft.accAsk = own.ask; draft.banner = `📩 You have more than one ${Sms.bankName(r.sourceBank) || 'account'} account. Pick which one this was. I'll remember it.`; }
     else draft.newBank = own.name;   // we know the bank, but it is not one of your accounts yet
-    if (r.type === 'expense' && r.note) { const c = guessCategory(r.note); if (c) draft.categoryId = c; draft.tags = autoTags(r.note, c); }
+    if (r.type === 'expense' && r.note) { draft.tm = r.time; const c = guessCategory(r.note, draft.date, r.time); if (c) draft.categoryId = c; draft.tags = autoTags(r.note, c); }
     if (r.type === 'income' && /^(ceft|slips|tfr|transfer|lpay)$/i.test(draft.note)) draft.note = '';   // the bank's word for a transfer, not a name
     if (r.card) draft.cardNo = r.card;
     if (r.debitOnly) draft.debitOnly = true;
@@ -651,6 +667,7 @@
           <button class="scan-tick" data-tick="${i}" role="checkbox" aria-checked="${!!x.on}" aria-label="Add this one"><i>${x.on ? '✓' : ''}</i></button>
           <div class="scan-main"><div class="sms-top"><b class="scan-t">${title}</b><b class="scan-a ${d.type === 'income' ? 'inc' : d.type === 'expense' ? 'exp' : ''}">${d.fx ? esc(d.fx) : (d.type === 'income' ? '+' : d.type === 'expense' ? '−' : '') + money(d.amount, false)}</b></div>
             ${x.old ? `<p class="small muted">${x.old}</p>` : x.maybe ? '<p class="small"><b class="exp">Maybe already added</b> · same day and amount</p>' : ''}
+            ${!x.old && d.type === 'expense' && !d.categoryId && askCats(shopOf(d.note), d.date, d.tm).length > 1 ? `<div class="scan-ask"><p>Which one? It is suggested next time.</p>${askCats(shopOf(d.note), d.date, d.tm).map(c => `<button data-quick="${esc(c)}" data-i="${i}">${esc(catLabel(c))}</button>`).join('')}</div>` : ''}
             ${d.fx ? `<label class="scan-fx">Paid in rupees <input class="input" inputmode="decimal" data-fx="${i}" placeholder="from your bank app" value="${d.amount || ''}"></label>` : ''}
             <div class="chip-row wrap">${acc}${d.type === 'transfer' ? `<span class="scan-arrow">→</span>${chip('to', b ? accName(b) : d.toNo && d.toNo !== 'ATM' ? `acct ${esc(d.toNo)}: pick` : 'Pick where to', miss === 'to')}`
               : chip('cat', d.categoryId ? esc(catLabel(d.categoryId)) : 'Pick category', !d.categoryId) + (d.type === 'expense' ? chip('shop', d.note ? (shopChip((brand(shopOf(d.note)) || [])[1]) || '🛍️ ') + esc(shopOf(d.note)) : '＋ Shop') : '') + chip('tag', tagsOf(d).length ? tagsOf(d).map(g => '#' + esc(g)).join(' ') : '＋ Tag')}${d.fee ? `<span class="small muted">fee ${money(d.fee, false)}</span>` : ''}</div>
@@ -678,6 +695,7 @@
         $$('[data-tick]', box).forEach(b => b.onclick = () => { const x = list[+b.dataset.tick], m = smsMissing(x.draft); if (!x.on && m) return toast(ask[m]); x.on = !x.on; paint(); });
         $$('[data-sms]', box).forEach(p => p.onclick = () => p.classList.toggle('open'));
         $$('[data-fx]', box).forEach(n => n.onchange = () => { const x = list[+n.dataset.fx], v = parseFloat(n.value.replace(/,/g, '')); x.draft.amount = v > 0 ? Math.round(v * 100) / 100 : 0; ready(x); paint(); });
+        $$('[data-quick]', box).forEach(b => b.onclick = () => { const x = list[+b.dataset.i]; x.draft.categoryId = b.dataset.quick; x.draft.catSet = true; ready(x); paint(); });
         $$('[data-set]', box).forEach(b => b.onclick = () => {
           const x = list[+b.dataset.i], d = x.draft, k = b.dataset.set;
           const others = (ok, fn) => list.forEach(y => { if (y !== x && !y.old && ok(y.draft)) { const had = smsMissing(y.draft); fn(y.draft); if (had && !y.maybe) ready(y); } });
@@ -694,7 +712,7 @@
           }, d.toNo === 'ATM' ? '' : 'It was a payment, not my own account');
           else if (k === 'shop') pickShop(shopOf(d.note), (name) => {
             const was = shopKey(shopOf(d.note));
-            const set = (y) => { y.note = [name, y.fx].filter(Boolean).join(' · '); if (!y.catSet) { const c = guessCategory(name); if (c) y.categoryId = c; } };
+            const set = (y) => { y.note = [name, y.fx].filter(Boolean).join(' · '); if (!y.catSet) { const c = guessCategory(name, y.date, y.tm); if (c) y.categoryId = c; } };
             if (was.length >= 3) others(y => y.type === 'expense' && shopKey(shopOf(y.note)) === was, set);   // the same shop in other messages
             set(d); ready(x); paint();
           });
@@ -1503,6 +1521,96 @@
       } });
   }
 
+  // ---------- TEMPLATES: categories that fit how you live (js/templates.js) ----------
+  const tplLabel = (n) => splitEmoji(n).label.trim().toLowerCase();
+  // everything the picked templates would add: [{ name, type, nw, subs: [{ name, nw }] }] and savings accounts. Nothing twice
+  function tplBuild(st) {
+    const live = st.fresh ? [] : D().categories.filter(c => !c.deleted && (!c.parentId || !(Store.category(c.parentId) || { deleted: true }).deleted));
+    const have = { expense: new Set(), income: new Set() }, tops = [], save = []; for (const c of live) have[c.type].add(tplLabel(c.name));
+    const exists = (n, type) => live.some(c => c.type === type && !c.parentId && tplLabel(c.name) === tplLabel(n));
+    const add = (name, type, nw, subs) => {
+      const key = tplLabel(name), had = have[type].has(key), list = [];
+      for (const s of subs) {
+        for (const x of s === '@people' ? (st.people.length ? st.people : exists(name, type) ? [] : ['Money to family']) : s === '@projects' ? st.projects : [s]) {
+          const m = /^(.*?)(?::([wa]))?$/.exec(x), n = s[0] === '@' ? x : m[1], l = n.toLowerCase(); if (have[type].has(l)) continue;
+          have[type].add(l); list.push({ name: n, nw: s[0] !== '@' && m[2] ? (m[2] === 'w' ? 'want' : 'ask') : nw, who: s === '@people' });
+        }
+      }
+      const t = tops.find(t => t.type === type && tplLabel(t.name) === key); if (t) { t.subs.push(...list); return; }
+      if (exists(name, type)) { if (list.length) tops.push({ name, type, nw, subs: list, old: true }); return; }
+      if (had || (subs.length && !list.length && subs[0] !== '@projects')) { if (!had || !list.length) return; }   // every part of it is in another category already
+      have[type].add(key); tops.push({ name, type, nw, subs: list });
+    };
+    const picked = TEMPLATES.filter(t => st.picks.includes(t.id));
+    for (const t of picked) for (const g of t.id === 'basic' ? Store.START.filter(x => x[0] === 'income').map(x => x[1]) : t.income) add(g, 'income', '', []);
+    for (const t of picked) for (const g of t.id === 'basic' ? Store.START.filter(x => x[0] === 'expense').map(([, n, nw, s]) => [n, nw, s || []]) : t.groups) add(g[0], 'expense', g[1], g[2]);
+    if (st.people.length && !tops.some(t => t.subs.some(s => s.who))) add('👪 Family', 'expense', 'need', ['@people']);
+    for (const t of picked) for (const s of t.save || []) if (!save.includes(s) && !D().accounts.some(a => a.name.toLowerCase() === s.toLowerCase())) save.push(s);
+    return { tops, save };
+  }
+  async function tplApply(st) {
+    const d = D(), { tops, save } = tplBuild(st), off = (k) => st.off.has(k), now = Date.now();
+    if (st.fresh) d.categories = [];
+    let order = Math.max(0, ...d.categories.map(c => c.order || 0)), n = 0;
+    for (const t of tops) {
+      const kt = t.type + t.name; let p = t.old && d.categories.find(c => c.type === t.type && !c.parentId && !c.deleted && tplLabel(c.name) === tplLabel(t.name));
+      if (!p) { if (off(kt)) continue; p = { id: Store.uid(), name: t.name, type: t.type, parentId: null, order: ++order, deleted: false, utime: now, tk: splitEmoji(t.name).label, ...(t.nw ? { nw: t.nw } : {}) }; d.categories.push(p); n++; }
+      let k = Math.max(0, ...d.categories.filter(c => c.parentId === p.id).map(c => c.order || 0));
+      for (const s of t.subs) if (!off(kt + '/' + s.name)) { d.categories.push({ id: Store.uid(), name: s.name, type: t.type, parentId: p.id, order: ++k, deleted: false, utime: now, tk: s.name, ...(s.nw !== p.nw ? { nw: s.nw } : {}) }); n++; }
+    }
+    d.settings.tpl = [...new Set([...(d.settings.tpl || []), ...st.picks])];
+    for (const s of save) if (!off('save/' + s)) { const g = d.groups.find(g => /sav|invest/i.test(g.name)) || d.groups[d.groups.length - 1]; await Store.upsertAccount({ name: s, groupId: g && g.id, hidden: false, savings: true }); }
+    await Store.save(); return n;
+  }
+  const tplNew = (fresh) => ({ fresh, step: 0, picks: fresh ? ['basic'] : [], people: [], projects: [], off: new Set() });
+  let setup = null;
+  const inSetup = () => S.tab === 'trans' && !D().txs.length && !D().settings.tpl && !S.noSetup;
+  function tplHtml(st) {
+    const bar = `<div class="tp-bar">${[0, 1, 2].map(i => `<i class="${i <= st.step ? 'on' : ''}"></i>`).join('')}</div>`;
+    if (st.step === 0) return `${bar}<h2>How do you live and work?</h2><p class="muted">Pick one or more. You get categories that fit you.</p>
+      ${TEMPLATES.filter(t => st.fresh || t.id !== 'basic').map(t => `<button class="tp-card ${st.picks.includes(t.id) ? 'on' : ''}" data-tp="${t.id}" role="checkbox" aria-checked="${st.picks.includes(t.id)}"><i>${t.e}</i><span><b>${t.name}</b><small>${t.about}</small></span><u>${st.picks.includes(t.id) ? '✓' : ''}</u></button>`).join('')}
+      <div class="tp-foot"><button class="save-big" data-a="next">Next</button>${st.fresh ? '<button class="btn block" data-a="skip">Skip, I will make my own</button><button class="link-btn" data-a="have">I already have data to bring in</button>' : ''}</div>`;
+    const names = (k, list) => `<div class="tp-in"><input class="input" id="tp-${k}" placeholder="Type a name" autocomplete="off" maxlength="30"><button class="btn primary" data-add="${k}">＋ Add</button></div>
+      ${list.map((n, i) => `<div class="tp-name"><i>${k === 'people' ? '💝' : '📁'}</i><span><b>${esc(n)}</b><small>${k === 'people' ? 'Family' : 'Projects'} › ${esc(n)}</small></span><button data-del="${k}" data-i="${i}" aria-label="Remove ${esc(n)}">✕</button></div>`).join('')}`;
+    if (st.step === 1) return `${bar}<h2>Who do you send money to?</h2><p class="muted">You will see how much went to each person.</p>${names('people', st.people)}
+      <p class="muted small">🔒 Names stay only on your phone and in your backups.</p>
+      ${st.picks.includes('home') ? `<h3 class="tp-h3">Your projects</h3><p class="muted">See what each one costs you.</p>${names('projects', st.projects)}` : ''}
+      <div class="tp-foot"><button class="save-big" data-a="next">Next</button></div>`;
+    const { tops, save } = tplBuild(st), chip = (k, n, c) => `<button class="tp-chip ${st.off.has(k) ? 'off' : c}" data-off="${esc(k)}" aria-pressed="${!st.off.has(k)}">${st.off.has(k) ? '' : '✓ '}${esc(n)}</button>`;
+    const inc = tops.filter(t => t.type === 'income'), exp = tops.filter(t => t.type === 'expense');
+    return `${bar}<h2>${st.fresh ? 'Your categories' : 'New categories'}</h2><p class="muted">Tap one to leave it out. You can change all later.</p><p class="tp-key"><span class="tp-chip need">Need</span><span class="tp-chip want">Want</span> already marked for you</p>
+      ${!tops.length && !save.length ? '<p class="empty-msg">You already have all of these.</p>' : ''}
+      ${inc.length ? `<div class="tp-group"><b>💰 Income</b><div>${inc.map(t => chip('income' + t.name, splitEmoji(t.name).label, '')).join('')}</div></div>` : ''}
+      ${exp.map(t => { const k = 'expense' + t.name, out = st.off.has(k); return `<div class="tp-group ${out ? 'out' : ''}"><b>${esc(t.name)}${t.old ? ' <small>you have this one</small>' : ` <button data-off="${esc(k)}">${out ? 'Put back' : 'Leave out'}</button>`}</b>${t.subs.length && !out ? `<div>${t.subs.map(s => chip(k + '/' + s.name, s.name, s.nw)).join('')}</div>` : ''}</div>`; }).join('')}
+      ${save.length ? `<div class="tp-group"><b>🐷 Savings accounts</b><div>${save.map(s => chip('save/' + s, s, '')).join('')}</div><small>Money you move here does not count as spending.</small></div>` : ''}
+      <div class="tp-foot"><button class="save-big" data-a="start">✓ ${st.fresh ? 'Start' : 'Add them'}</button></div>`;
+  }
+  function tplBind(el, st, paint, done) {
+    $$('[data-tp]', el).forEach(b => b.onclick = () => { const i = st.picks.indexOf(b.dataset.tp); if (i < 0) st.picks.push(b.dataset.tp); else st.picks.splice(i, 1); paint(); });
+    const addName = (k) => { const n = el.querySelector('#tp-' + k).value.trim().replace(/\s+/g, ' '); if (!n) return false; if (!st[k].some(x => x.toLowerCase() === n.toLowerCase())) st[k].push(n); return true; };
+    $$('[data-add]', el).forEach(b => { const k = b.dataset.add, go = () => { if (addName(k)) { paint(); el.querySelector('#tp-' + k).focus(); } }; b.onclick = go; el.querySelector('#tp-' + k).onkeydown = (e) => { if (e.key === 'Enter') go(); }; });
+    $$('[data-del]', el).forEach(b => b.onclick = () => { st[b.dataset.del].splice(+b.dataset.i, 1); paint(); });
+    $$('[data-off]', el).forEach(b => b.onclick = () => { const k = b.dataset.off; if (st.off.has(k)) st.off.delete(k); else st.off.add(k); const y = scrollY; paint(); window.scrollTo(0, y); });
+    const on = (a, fn) => { const b = el.querySelector(`[data-a=${a}]`); if (b) b.onclick = fn; };
+    on('next', () => { if (!st.step && !st.picks.length) return toast('Pick at least one'); if (st.step === 1) ['people', 'projects'].forEach(k => el.querySelector('#tp-' + k) && addName(k)); st.step++; paint(); window.scrollTo(0, 0); });
+    on('skip', () => done(false)); on('have', () => done('have')); on('start', async (e) => { e.target.disabled = true; done(await tplApply(st)); });
+  }
+  function viewSetup() { setup = setup || tplNew(true); return `<div class="tp">${tplHtml(setup)}</div>`; }
+  function bindSetup(root) {
+    tplBind(root, setup, render, async (r) => {
+      if (r === false) { D().settings.tpl = []; await Store.save(); toast('You have the Basic list. Change it in More → Categories'); }
+      if (r === 'have') S.noSetup = true;
+      setup = null; window.scrollTo(0, 0); render(); if (typeof r === 'number') toast('✓ Your categories are ready');
+    });
+  }
+  function openTemplates(after) {
+    const st = tplNew(false);
+    sheet('<div class="sheet-body tp"></div>', { full: true, onMount: (el, close) => {
+      const box = el.querySelector('.tp'), paint = () => { const y = box.scrollTop; box.innerHTML = tplHtml(st); tplBind(box, st, paint, (n) => { close(); toast(n ? `✓ ${n} categories added` : 'Nothing new to add'); render(); if (after) after(); }); box.scrollTop = y; };
+      paint();
+    } });
+  }
+
   // ---------- HOME: only the important things ----------
   const MONTH_FULL = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
   function goPage(p) {
@@ -1596,7 +1704,7 @@
         const list = noCat();
         if (!list.length) { close(); toast('🎉 All sorted'); return; }
         box.innerHTML = list.slice(0, 60).map(t => {
-          const a = Store.account(t.accountId), ids = [...new Set([...shopHistory(t.note, t.type).slice(0, 2).map(x => x[0]), t.type === 'expense' && guessCategory(shopOf(t.note)), ...top[t.type]].filter(Boolean))].slice(0, 3);
+          const a = Store.account(t.accountId), ids = [...new Set([...shopHistory(t.note, t.type).slice(0, 2).map(x => x[0]), t.type === 'expense' && guessCategory(shopOf(t.note), t.date, hmOf(t)), ...(t.type === 'expense' ? askCats(shopOf(t.note), t.date, hmOf(t)) : []), ...top[t.type]].filter(Boolean))].slice(0, 3);
           return `<div class="sort-row"><div><span><b>${esc(t.note || (t.type === 'income' ? 'Income' : 'Spending'))}</b><small>${esc(dayLabel(t.date))}${a ? ' · ' + esc(accLabel(a)) : ''}</small></span><b class="${amtClass(t)}">${t.type === 'income' ? '+' : '−'}${money(t.amount, false)}</b></div>
             <div class="chip-row wrap">${ids.map(id => `<button class="chip" data-id="${esc(t.id)}" data-cat="${esc(id)}">${esc(catLabel(id))}</button>`).join('')}<button class="chip ghost" data-id="${esc(t.id)}" data-cat="">All ›</button></div></div>`;
         }).join('');
@@ -1611,7 +1719,7 @@
 
   // ---------- ALL ENTRIES: months, calendar, filter, search ----------
   function viewTrans() {
-    if (!D().txs.length) return emptyState();
+    if (!D().txs.length) return inSetup() ? viewSetup() : emptyState();
     if (filterOn() || S.searching) S.page = 'list';
     return S.page === 'todo' ? viewTodo() : S.page === 'list' ? viewList() : viewHome();
   }
@@ -1655,6 +1763,7 @@
       <div class="list">${body}</div>`;
   }
   function bindTrans(root) {
+    if (inSetup()) return bindSetup(root);
     if (D().txs.length && S.page !== 'list') return S.page === 'todo' ? bindTodo(root) : bindHome(root);
     const th = $('#to-home', root); if (th) th.onclick = () => goPage('home');
     bindMonthNav(root);
@@ -2365,9 +2474,10 @@
     sheet(`<div class="sheet-body cm-sheet"><h3>Categories</h3><p class="muted small">Tap a category to change its emoji, name${type === 'expense' ? ', Need/Want' : ''} or order.</p>
       <div class="seg small"><button data-ct="expense" class="${type === 'expense' ? 'on' : ''}">Expense</button><button data-ct="income" class="${type === 'income' ? 'on' : ''}">Income</button></div>
       <div id="cat-list"></div></div>
-      <div class="ed-foot"><button class="save-big" id="cat-add">＋ New category</button></div>`, { full: true, onMount: (el, close) => {
+      <div class="ed-foot cm-foot"><button class="btn" id="cat-tpl">🧩 Add a template</button><button class="save-big" id="cat-add">＋ New category</button></div>`, { full: true, onMount: (el, close) => {
         render2(el);
         $$('[data-ct]', el).forEach(b => b.onclick = () => { close(); setTimeout(() => manageCategories(b.dataset.ct), 230); });
+        el.querySelector('#cat-tpl').onclick = () => openTemplates(() => render2(el));
         el.querySelector('#cat-add').onclick = () => editCategory(null, null, type, () => render2(el));
       } });
   }
@@ -2377,7 +2487,7 @@
     const isTop = !c.parentId;
     const parts = splitEmoji(c.name);
     let emoji = parts.emoji || '', label = parts.emoji ? parts.label : (c.name || '');
-    let nw = c.nw === 'need' || c.nw === 'want' || c.nw === 'ask' ? c.nw : (id && isTop ? (catNw(id) || 'ask') : 'ask');
+    let nw = c.nw === 'need' || c.nw === 'want' || c.nw === 'ask' ? c.nw : isTop ? (id && catNw(id) || 'ask') : '';
     const parent = c.parentId ? Store.category(c.parentId) : null;
     sheet(`<div class="sheet-body ce-sheet">
       <h3>${id ? 'Edit' : 'New'} ${isTop ? 'category' : 'subcategory'}${parent ? ` <small class="muted">in ${esc(splitEmoji(parent.name).label)}</small>` : ''}</h3>
@@ -2388,7 +2498,7 @@
         ${emoji ? '<button class="link-btn" id="ce-clear">No emoji</button>' : ''}</div>
       <div class="ce-grid">${EMOJI_SETS.map(([t, list]) => `<div class="ce-sec">${t}</div>${list.split(' ').map(e => `<button class="ce-e ${e === emoji ? 'sel' : ''}" data-e="${e}">${e}</button>`).join('')}`).join('')}</div>
       ${isTop && type === 'expense' ? `<label class="lbl">Monthly budget <span class="lbl-hint">optional</span></label><input class="input" id="ce-bud" inputmode="decimal" value="${+c.budget > 0 ? +c.budget : ''}" placeholder="No budget">` : ''}
-      ${isTop && type === 'expense' ? `<label class="lbl">New transactions are</label><div class="seg small ce-nw">${['need', 'want', 'ask'].map(v => `<button data-nw="${v}" class="${nw === v ? 'on' : ''}">${nwLabel(v)}</button>`).join('')}</div>` : ''}
+      ${type === 'expense' ? `<label class="lbl">New transactions are</label><div class="seg small ce-nw">${[...(isTop ? [] : ['']), 'need', 'want', 'ask'].map(v => `<button data-nw="${v}" class="${nw === v ? 'on' : ''}">${v ? nwLabel(v) : 'Same'}</button>`).join('')}</div>` : ''}
       ${id ? `<div class="row-btns ce-move"><button class="btn ghost" data-mv="-1">↑ Move up</button><button class="btn ghost" data-mv="1">↓ Move down</button></div>
         <button class="btn danger block" id="ce-del">Remove ${isTop ? 'category' : 'subcategory'}</button>` : ''}
       </div>
@@ -2423,8 +2533,9 @@
           const full = (emoji ? emoji + ' ' : '') + name;
           const bIn = el.querySelector('#ce-bud'), bud = bIn ? parseFloat(bIn.value.replace(/,/g, '')) : 0;
           const applyBud = (cat) => { if (!bIn) return; if (bud > 0) cat.budget = Math.round(bud * 100) / 100; else delete cat.budget; };
-          if (id) { await Store.upsertCategory({ id, name: full }); if (isTop && type === 'expense') { Store.category(id).nw = nw; applyBud(Store.category(id)); await Store.save(); } }
-          else { await Store.upsertCategory({ name: full, type, parentId: c.parentId || null }); if (isTop && type === 'expense') { const nc = D().categories[D().categories.length - 1]; nc.nw = nw; applyBud(nc); await Store.save(); } }
+          const subNw = async (cat) => { if (isTop || type !== 'expense') return; cat.nw = nw || undefined; await Store.save(); };   // empty = the same as its category
+          if (id) { await Store.upsertCategory({ id, name: full }); await subNw(Store.category(id)); if (isTop && type === 'expense') { Store.category(id).nw = nw; applyBud(Store.category(id)); await Store.save(); } }
+          else { await Store.upsertCategory({ name: full, type, parentId: c.parentId || null }); await subNw(D().categories[D().categories.length - 1]); if (isTop && type === 'expense') { const nc = D().categories[D().categories.length - 1]; nc.nw = nw; applyBud(nc); await Store.save(); } }
           close(); toast('Saved'); done && done();
         };
         if (!id) setTimeout(() => el.querySelector('#ce-name').focus(), 300);
@@ -2886,6 +2997,7 @@
   const views = { trans: [viewTrans, bindTrans], stats: [viewStats, bindStats], accounts: [viewAccounts, bindAccounts], more: [viewMore, bindMore] };
   function render() {
     const view = $('#view');
+    document.body.classList.toggle('setup', inSetup());
     const [v, b] = views[S.tab];
     view.innerHTML = v();
     b(view);
@@ -2917,6 +3029,7 @@
 
   // phone Back button with nothing open: close search, then go to Home, then "press again to exit"
   UI.onRootBack(() => {
+    if (inSetup() && setup && setup.step) { setup.step--; render(); return true; }
     if (S.searching) { S.searching = false; S.search = ''; render(); return true; }
     if (S.tab !== 'trans' || S.page !== 'home') { goPage('home'); return true; }
     toast('Press back again to exit'); return 'exit-next';

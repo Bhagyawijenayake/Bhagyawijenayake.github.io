@@ -188,6 +188,6 @@ const Store = (() => {
       + data.categories.filter(c => !c.mmUid || (c.utime || 0) > since).length;
   }
 
-  return { ready, set onSave(f) { onSave = f; }, load, save, get, replace, uid, account, category, topCategory, effect, balances,
+  return { START, ready, set onSave(f) { onSave = f; }, load, save, get, replace, uid, account, category, topCategory, effect, balances,
            upsertTx, addTxs, removeTxs, deleteTx, feeTx, upsertAccount, upsertCategory, emptyData, setBlob, getBlob, pendingChanges };
 })();

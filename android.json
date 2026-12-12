@@ -1,8 +1,8 @@
 {
   "test": {
-    "versionCode": 52,
-    "versionName": "52",
-    "url": "https://github.com/Bhagyawijenayake/Bhagyawijenayake.github.io/releases/download/android-v52/Pocket-Ledger-TEST.apk",
-    "notes": "New simple Home: money left this month, next subscription, accounts and latest entries. A bell shows everything to do. Savings and budgets are in Stats."
+    "versionCode": 53,
+    "versionName": "53",
+    "url": "https://github.com/Bhagyawijenayake/Bhagyawijenayake.github.io/releases/download/android-v53/Pocket-Ledger-TEST.apk",
+    "notes": "Category templates for new users, with bank messages going to the right place"
   }
 }
