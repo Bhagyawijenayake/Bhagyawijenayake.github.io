@@ -1,7 +1,7 @@
 // Main app: screens (Home / Stats / Accounts / More) and the transaction editor.
 (() => {
   const { esc, $, $$, money, short, MONTHS, pad, isoDate, today, parseDate, dayLabel, splitEmoji, colorFor, toast, sheet } = UI;
-  const APP_VERSION = 62;   // bump together with CACHE in sw.js
+  const APP_VERSION = 63;   // bump together with CACHE in sw.js
   const now = new Date();
   const S = {
     tab: 'trans', y: now.getFullYear(), m: now.getMonth(),
@@ -526,8 +526,48 @@
     let b = false; for (const m of [...smsRaw].reverse()) b = noteBal(m.body, m.date, m.from) || b;   // oldest first
     if (b) Store.save();
   }
+  // can the phone show our notifications, and does it tell the app when an SMS arrives? (Xiaomi and others stop apps in the background)
+  let smsPhone = null;
+  async function smsHealth() {
+    if (!Native.info.sms || !Native.info.smsAllowed) { smsPhone = null; return; }
+    try {
+      const h = await Native.smsHealth(); let since = +localStorage.getItem('smsWatch') || 0;
+      if (!since) { since = Date.now(); localStorage.setItem('smsWatch', since); }
+      h.missed = (await Native.readSms(Math.max(since, h.seen) + 6e4, 1)).length > 0;   // an SMS came, and the phone did not tell us
+      smsPhone = h;
+    } catch (e) { smsPhone = null; }
+  }
+  const smsBlocked = () => !!smsPhone && (!smsPhone.notif || smsPhone.missed) && Date.now() - (+localStorage.getItem('smsHelpHide') || 0) > 7 * 864e5;
+  const xiaomi = () => /xiaomi|redmi|poco/i.test((smsPhone || {}).maker || '');
+  function openSmsHelp() {
+    sheet('<div class="sheet-body"><h3>🔔 Bank SMS check</h3><div id="sh"><p class="muted">Checking…</p></div></div>', { onMount: (el) => {
+      const box = el.querySelector('#sh'), when = (t) => esc(dayLabel(isoDate(new Date(t)))) + ', ' + time12(`${String(new Date(t).getHours()).padStart(2, '0')}:${String(new Date(t).getMinutes()).padStart(2, '0')}`);
+      const paint = async () => {
+        await smsHealth(); const h = smsPhone, on = smsSt().on; if (!h) { box.innerHTML = '<p class="muted">First allow SMS: More → Scan messages.</p>'; return; }
+        let l = []; try { l = await Native.readSms(Date.now() - 30 * 864e5, 10000); } catch (e) {}
+        const by = new Map(); for (const m of l) if (Sms.bankName(m.from)) { const b = by.get(m.from) || { n: 0, at: 0 }; b.n++; b.at = Math.max(b.at, m.date); by.set(m.from, b); }
+        const row = (ok, t, s, btn) => `<div class="sh-row"><i>${ok ? '✅' : '⚠️'}</i><span><b>${t}</b><small>${s}</small></span>${btn || ''}</div>`;
+        box.innerHTML = row(h.notif, 'Notifications', h.notif ? 'Allowed' : 'Off, so no bank SMS can show', h.notif ? '' : '<button class="btn" data-sh="notif">Turn on</button>')
+          + row(on, 'New bank SMS under the 🔔', on ? 'On' : 'Off', on ? '' : '<button class="btn" data-sh="on">Turn on</button>')
+          + row(!h.missed, 'Your phone tells the app about a new SMS', h.missed ? 'No. An SMS came, but the phone did not tell the app' : h.seen ? 'Yes. Last one: ' + when(h.seen) : 'No new SMS since this update yet. Look here again after the next one')
+          + row(by.size > 0, 'Bank messages the app can see (30 days)', [...by].sort((a, b) => b[1].at - a[1].at).map(([f, b]) => `${esc(f)}: ${b.n}, last ${when(b.at)}`).join('<br>') || 'None')
+          + '<p class="muted small">Is a newer bank SMS in your Messages app than the last one here? Then your phone hides it from the app.</p>'
+          + (xiaomi() ? `<div class="sh-fix"><b>On Xiaomi, Redmi and POCO phones</b><p>An update can turn these off again.</p>
+              <p><b>1.</b> Turn on <b>Autostart</b> for this app. Then new SMS can show when the app is closed.</p><button class="btn block" data-sh="autostart">Open Autostart</button>
+              <p><b>2.</b> Open <b>Other permissions</b> and allow everything about <b>SMS</b>, also <b>Notification SMS</b> or <b>Service SMS</b> if you see it. Bank messages can be in that group.</p><button class="btn block" data-sh="perms">Open permissions</button></div>`
+            : '<button class="btn block" data-sh="app">Open the app settings of your phone</button><p class="muted small">There, allow SMS and Notifications, and set Battery to "Unrestricted".</p>');
+        $$('[data-sh]', box).forEach(b => b.onclick = async () => {
+          const k = b.dataset.sh;
+          if (k === 'on') { const s = smsSt(); s.on = true; if (!s.since) s.since = Date.now() - 7 * 864e5; smsSave(s); await checkSms(); return paint(); }
+          if (k === 'notif') { const p = await Native.notifState(true).catch(() => ''); await smsHealth(); if (p === 'granted' && smsPhone && smsPhone.notif) { render(); return paint(); } }
+          Native.openPhone(k).catch(() => toast('Open it in your phone Settings → Apps'));
+        });
+      };
+      paint(); const again = () => { if (document.body.contains(box)) { if (!document.hidden) paint(); } else document.removeEventListener('visibilitychange', again); }; document.addEventListener('visibilitychange', again);
+    } });
+  }
   async function checkSms() {
-    await Native.ready;
+    await Native.ready; await smsHealth();
     const st = smsSt();
     if (!Native.info.sms || !st.on || !Native.info.smsAllowed) { smsNew = []; smsRaw = []; smsCan = []; return; }
     try {
@@ -658,8 +698,11 @@
       if (best) { used.add(best.id); x.same = best; x.ask = true; }
     }
     for (const x of list) {
-      if (!x.old && (x.ids || [x.id]).some(id => done.includes(id))) x.old = 'Added or skipped before';
-      if (!x.old && !x.same && !isNew(x) && !x.draft.fx && txs.some(t => !used.has(t.id) && t.date === x.draft.date && Math.abs(t.amount - x.draft.amount) < 0.01)) x.maybe = true;   // same day and amount, another account or type
+      if (!x.old && seen(x)) {
+        const d = x.draft, t = d.fx && txs.find(t => !used.has(t.id) && near(t, d, 5) && (t.fx === d.fx || (t.note || '').includes(d.fx)));
+        if (t) { used.add(t.id); x.old = 'Already added'; } else x.again = true;
+      }
+      if (!x.old && !x.same && !x.again && !isNew(x) && !x.draft.fx && txs.some(t => !used.has(t.id) && t.date === x.draft.date && Math.abs(t.amount - x.draft.amount) < 0.01)) x.maybe = true;   // same day and amount, another account or type
       if (x.draft.newBank && noBank().includes(x.draft.newBank)) delete x.draft.newBank;
     }
     return [...list, ...dead];
@@ -827,7 +870,7 @@
       ${mode === 'new' ? '' : '<div id="sc-span"></div>'}<div id="sc-list"></div></div>
       <div class="ed-foot"><button class="save-big" id="sc-add"></button></div>`, { full: true, onMount: (el, close) => {
       const box = el.querySelector('#sc-list'), add = el.querySelector('#sc-add'), foot = el.querySelector('.ed-foot');
-      const prep = (raw, all) => { const old = new Map(list.map(x => [x.id, x])); list = smsList(raw, all).map(x => old.get(x.id) && !x.old && !x.same ? old.get(x.id) : Object.assign(x, { on: !x.old && !x.same && !x.maybe && !smsMissing(x.draft) })); };
+      const prep = (raw, all) => { const old = new Map(list.map(x => [x.id, x])); list = smsList(raw, all).map(x => old.get(x.id) && !x.old && !x.same ? old.get(x.id) : Object.assign(x, { on: !x.old && !x.same && !x.maybe && !x.again && !smsMissing(x.draft) })); };
       const load = async () => {
         if (mode === 'new') { const ids = new Set(smsRaw.map(m => m.id)), done = smsSt().done; prep(smsRaw.filter(m => ids.has(m.id) && !done.includes(m.id)), smsRaw); return paint(); }
         busy = true; paint();
@@ -856,7 +899,7 @@
         return `<div class="card scan-item ${x.on ? 'on' : ''}">
           <button class="scan-tick" data-tick="${i}" role="checkbox" aria-checked="${!!x.on}" aria-label="Add this one"><i>${x.on ? '✓' : ''}</i></button>
           <div class="scan-main"><div class="sms-top"><b class="scan-t">${title}</b><b class="scan-a ${d.type === 'income' ? 'inc' : d.type === 'expense' ? 'exp' : ''}">${d.fx ? esc(d.fx) : (d.type === 'income' ? '+' : d.type === 'expense' ? '−' : '') + money(d.amount, false)}</b></div>
-            ${x.old ? `<p class="small muted">${x.old}</p>` : x.maybe ? '<p class="small"><b class="exp">Maybe already added</b> · same day and amount</p>' : ''}
+            ${x.old ? `<p class="small muted">${x.old}</p>` : x.maybe ? '<p class="small"><b class="exp">Maybe already added</b> · same day and amount</p>' : x.again ? '<p class="small"><b class="exp">Not in the app now</b> · you added or skipped it before</p>' : ''}
             ${!x.old && d.type === 'expense' && !d.categoryId && askCats(shopOf(d.note), d.date, d.tm).length > 1 ? `<div class="scan-ask"><p>Which one? It is suggested next time.</p>${askCats(shopOf(d.note), d.date, d.tm).map(c => `<button data-quick="${esc(c)}" data-i="${i}">${esc(catLabel(c))}</button>`).join('')}</div>` : ''}
             ${d.ref && !x.old ? `<p class="small muted">📱 For number ••${esc(d.ref.slice(-4))}. Your category is used for this number next time.</p>` : ''}
             ${d.fx ? `<label class="scan-fx">Paid in rupees <input class="input" inputmode="decimal" data-fx="${i}" placeholder="from your bank app" value="${d.amount || ''}"></label>` : ''}
@@ -883,7 +926,7 @@
             ${need ? `<p class="small muted">${need} need${need > 1 ? '' : 's'} one more detail. Tap the orange button on ${need > 1 ? 'them' : 'it'}.</p>` : ''}${days(fresh)}`
             : same.length ? '' : `<p class="muted center scan-empty">${list.length ? '✅ Everything here is already added' : 'No bank SMS in these dates'}</p>`}
           ${old.length ? `<button class="link-btn" id="sc-old">${showOld ? 'Hide' : 'Show'} ${old.length} already added${off.length ? ', skipped or cancelled' : ' or skipped'}</button>${showOld ? days(old) : ''}` : ''}
-          ${mode === 'new' && fresh.length ? '<button class="link-btn" id="sc-skip">Skip the ones without a tick</button>' : ''}`;
+          ${mode === 'new' && fresh.length ? '<button class="link-btn" id="sc-skip">Skip the ones without a tick</button>' : ''}${mode !== 'new' && Native.info.sms ? '<button class="link-btn" id="sc-help">Is a bank SMS missing here?</button>' : ''}`;
         foot.style.display = list.length && !busy && (fresh.length || !same.length) ? '' : 'none';
         add.disabled = !on.length; add.textContent = on.length ? `＋ Add ${on.length} ${on.length > 1 ? 'entries' : 'entry'}` : 'Tick what you want to add';
         bind();
@@ -897,7 +940,7 @@
         $$('[data-quick]', box).forEach(b => b.onclick = () => { const x = list[+b.dataset.i]; x.draft.categoryId = b.dataset.quick; x.draft.catSet = true; ready(x); paint(); });
         $$('[data-set]', box).forEach(b => b.onclick = () => {
           const x = list[+b.dataset.i], d = x.draft, k = b.dataset.set;
-          const others = (ok, fn) => list.forEach(y => { if (y !== x && !y.old && ok(y.draft)) { const had = smsMissing(y.draft); fn(y.draft); if (had && !y.maybe) ready(y); } });
+          const others = (ok, fn) => list.forEach(y => { if (y !== x && !y.old && ok(y.draft)) { const had = smsMissing(y.draft); fn(y.draft); if (had && !y.maybe && !y.again) ready(y); } });
           if (k === 'acc') pickAccount(d.type === 'transfer' ? 'Where did it come from?' : 'Which account?', null, (id) => {
             const nb = d.newBank; d.accountId = id; delete d.newBank;
             const q = d.accAsk && d.accAsk.key;   // the same account in other messages
@@ -936,6 +979,7 @@
         const after = (l) => { list = list.filter(x => !l.includes(x)); render(); if (Native.on && Drive.due(D())) driveBackup(true); paint(); };
         $$('[data-same]', box).forEach(b => b.onclick = () => { const x = list[+b.dataset.same]; openSame(x, (r) => { if (r === 'merged') after([x]); else { x.on = !smsMissing(x.draft); paint(); } }); });
         on('#sc-cancel', () => openCancelled(mode === 'new' ? smsCan : list.filter(x => x.cancel && x.hit), () => paint()));
+        on('#sc-help', openSmsHelp);
         on('#sc-more', () => { allSame = true; paint(); });
         on('#sc-merge', async () => {
           const l = list.filter(x => x.same && !x.ask), u = await mergeAll(l);
@@ -986,7 +1030,7 @@
         box.innerHTML = `<p class="muted">When a bank SMS arrives (People's Bank, BOC, Commercial…), Pocket Ledger reads the amount, account and date
           and shows it under the 🔔 on Home, ready to add. Nothing is saved until you tap <b>Save</b>, and the SMS never leave your phone.</p>
           <p class="small">${on ? '✅ On' : 'Off'}</p>
-          ${on ? `<button class="btn block" id="smss-back">🔍 Scan older messages</button>
+          ${on ? `<button class="btn block" id="smss-help">🔔 No notification? Check it</button><button class="btn block" id="smss-back">🔍 Scan older messages</button>
                  <button class="btn block" id="smss-off">Turn off</button>`
                : '<button class="btn primary block" id="smss-on">Turn on</button>'}`;
         const bOn = box.querySelector('#smss-on');
@@ -997,6 +1041,7 @@
           await Native.notifState(true).catch(() => {});
           await checkSms(); paint(); render(); toast(smsNew.length ? `Found ${smsNew.length} bank SMS from the last week` : 'On ✓ New bank SMS will show up under the 🔔 on Home');
         };
+        const bHelp = box.querySelector('#smss-help'); if (bHelp) bHelp.onclick = openSmsHelp;
         const bBack = box.querySelector('#smss-back');
         if (bBack) bBack.onclick = () => { close(); setTimeout(startScan, 260); };
         const bOff = box.querySelector('#smss-off');
@@ -1864,6 +1909,7 @@
     if (n) out.push({ e: '📩', t: `${n} new bank SMS`, s: n > 1 ? 'Tick them and add together' : 'Check it and add it', u: 'Add', go: openSmsInbox });
     if (smsCan.length === 1) { const x = smsCan[0], c = cancelText(x); out.push({ e: '↩️', t: c.t, s: `${c.s}. Remove it from the app?`, yes: 'Yes, remove it', no: 'No, keep it', go: async () => { await cancelDrop(x); render(); }, hide: () => cancelKeep(x) }); }
     else if (smsCan.length) out.push({ e: '↩️', t: `${smsCan.length} cancelled payments are in the app`, s: 'Remove them, or keep them', u: 'Check', go: () => openCancelled(smsCan) });
+    if (smsBlocked()) out.push({ e: '🔕', t: 'Bank SMS notifications do not work', s: smsPhone.notif ? 'Your phone stops them' : 'They are off', u: 'Fix', go: openSmsHelp, hide: () => localStorage.setItem('smsHelpHide', Date.now()) });
     const same = smsSame().length; if (same) out.push({ e: '🔗', t: `${same} payment${same > 1 ? 's' : ''} you already added`, s: 'The bank SMS can add the shop', u: 'Merge', go: openSmsInbox });
     for (const c of newCards()) out.push({ e: '💳', t: '1 card to link', s: `Card ••${esc(c)}: which account?`, u: 'Link', go: () => linkCard(c) });
     if (nc) out.push({ e: '🏷️', t: `${nc} need${nc > 1 ? '' : 's'} a category`, s: 'One tap each', u: 'Sort', go: openSort });
@@ -3360,7 +3406,7 @@
   // Android app: Messages → Share → Pocket Ledger, and new bank SMS
   Native.onShared(t => { document.querySelectorAll('#sheet-root .sheet-wrap').forEach(w => w.remove()); setTimeout(() => fromSms(t), 400); });
   Native.onResume(() => checkSms());
-  Native.onSmsTap(() => checkSms().then(() => { if (smsCan.length && !smsFresh().length && !document.querySelector('.sheet-wrap.open')) { S.tab = 'trans'; return goPage('todo'); } if (smsNew.length && !document.querySelector('.sheet-wrap.open')) openSmsInbox(); }));
+  Native.onSmsTap(() => checkSms().then(() => { if (smsCan.length && !smsFresh().length && !document.querySelector('.sheet-wrap.open')) { S.tab = 'trans'; return goPage('todo'); } if (!smsSt().on && !document.querySelector('.sheet-wrap.open')) return startScan(); if (smsNew.length && !document.querySelector('.sheet-wrap.open')) openSmsInbox(); }));
 
   // phone Back button with nothing open: close search, then go to Home, then "press again to exit"
   UI.onRootBack(() => {

@@ -155,6 +155,9 @@ const Native = (() => {
     info.smsAllowed = !!r.granted;
     return info.smsAllowed;
   }
+  // { notif, seen, maker }: may we show notifications, when did the phone last tell us about an SMS
+  const smsHealth = () => P('PocketNative').smsHealth();
+  const openPhone = (what) => P('PocketNative').openPhone({ what });
   async function readSms(since, limit) {
     if (!info.sms || !info.smsAllowed) return [];
     const r = await P('PocketNative').readSms({ since: Math.floor(since || 0), limit: limit || 300 });
@@ -182,5 +185,5 @@ const Native = (() => {
   }
 
   return { getPic, onBack, on, ready, get info() { return info; }, saveFile, saveDoc, driveToken, driveClear, safetyCopy, lastCopy, onPause, notifState, setReminders, setSubs, testNotification,
-    onShared, onSmsTap, onResume, askSms, readSms, statusBar, checkUpdate, installUpdate };
+    onShared, onSmsTap, onResume, askSms, smsHealth, openPhone, readSms, statusBar, checkUpdate, installUpdate };
 })();

@@ -1,8 +1,8 @@
 {
   "test": {
-    "versionCode": 62,
-    "versionName": "62",
-    "url": "https://github.com/Bhagyawijenayake/Bhagyawijenayake.github.io/releases/download/android-v62/Pocket-Ledger-TEST.apk",
-    "notes": "Cancelled card payments (like a cancelled Uber trip) are not added"
+    "versionCode": 63,
+    "versionName": "63",
+    "url": "https://github.com/Bhagyawijenayake/Bhagyawijenayake.github.io/releases/download/android-v63/Pocket-Ledger-TEST.apk",
+    "notes": "A notification for every bank transaction, and a check for missing bank SMS"
   }
 }

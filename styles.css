@@ -828,3 +828,7 @@ html.sheet-open, html.sheet-open body { overflow: hidden; } .sheet-backdrop { to
 /* v62: payments the shop cancelled */
 .cancel-item { padding: 12px 14px 0; margin-bottom: 10px; } .cancel-item b, .cancel-item small { display: block; } .cancel-item small { color: var(--muted); margin: 2px 0 10px; } .cancel-item .todo-two { padding: 0 0 12px; }
 .cancel-e { font-style: normal; font-size: 22px; width: 40px; text-align: center; flex: none; }
+
+/* v63: why does a bank SMS not show? */
+.sh-row { display: flex; align-items: flex-start; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--line); } .sh-row > i { font-style: normal; flex: none; } .sh-row span { flex: 1; min-width: 0; } .sh-row b, .sh-row small { display: block; } .sh-row small { color: var(--muted); overflow-wrap: anywhere; margin-top: 2px; } .sh-row .btn { flex: none; }
+.sh-fix { margin-top: 12px; } .sh-fix p { margin: 8px 0; font-size: 14px; }
