@@ -1,7 +1,7 @@
 // Main app: screens (Home / Stats / Accounts / More) and the transaction editor.
 (() => {
   const { esc, $, $$, money, short, MONTHS, pad, isoDate, today, parseDate, dayLabel, splitEmoji, colorFor, toast, sheet } = UI;
-  const APP_VERSION = 47;   // bump together with CACHE in sw.js
+  const APP_VERSION = 48;   // bump together with CACHE in sw.js
   const now = new Date();
   const S = {
     tab: 'trans', y: now.getFullYear(), m: now.getMonth(),
@@ -42,9 +42,28 @@
     const n = a.name + ' ' + ((D().groups.find(g => g.id === a.groupId) || {}).name || '');
     return { e: splitEmoji(a.name).emoji || (/wallet|purse/i.test(a.name) ? '👛' : /card/i.test(a.name) ? '💳' : isSavings(a) ? '🐷' : /cash/i.test(a.name) ? '💵' : /bank/i.test(n) ? '🏦' : /cash/i.test(n) ? '💵' : '👛') };
   }
+  // the picture of an account: one picked from the phone, or the bank's logo (only when turned on). a.logo = 'none' | 'bank' | data:image…
+  const PIC = /^data:image\/(png|webp|jpeg);base64,[\w+/=]+$/;
+  const bankLogo = (a) => { const b = !isPerson(a) && Sms.bankBadge(a.name); return b && BANK_LOGOS[b.text] ? b.text : ''; };
+  function accPic(a) {
+    if (PIC.test(a.logo || '')) return a.logo;
+    const k = a.logo !== 'none' && (a.logo === 'bank' || D().settings.logos) && bankLogo(a); if (!k) return '';
+    if (!Native.on) return BANK_LOGOS[k];
+    const kept = localStorage.getItem('logo_' + k); if (kept) return kept;
+    logoLoad(k); return logoUrl[k] || '';
+  }
+  const logoBusy = {}, logoUrl = {};
+  function logoLoad(k) {   // Android: fetch once and keep it on the phone; tried again the next time the app opens
+    if (logoBusy[k]) return; logoBusy[k] = true;
+    const show = (p) => $$('.badge[data-bank=' + k + ']:not(:has(.lg))').forEach(b => { const acc = b.dataset.acc2 && Store.account(b.dataset.acc2); if (!acc || acc.logo !== 'none') b.insertAdjacentHTML('beforeend', picImg(p)); });
+    Native.getPic(BANK_LOGOS[k]).then(p => { localStorage.setItem('logo_' + k, p); show(p); }).catch(() => { logoUrl[k] = BANK_LOGOS[k]; show(BANK_LOGOS[k]); });
+  }
+  const picImg = (src) => `<img class="lg" src="${src}" alt="" referrerpolicy="no-referrer" onload="this.classList.add('on')" onerror="picGone(this)">`;
+  // a logo that does not load: the short name shows instead, and it is asked for again next time
+  window.picGone = (img) => { const u = img.src; img.remove(); if (window.caches && /^https/.test(u)) caches.open('pl-pics-1').then(c => c.delete(u)).catch(() => {}); };
   function accBadge(a, cls = '') {
-    const k = accLook(a);
-    return k.e ? `<i class="badge emoji ${cls}">${k.e}</i>` : `<i class="badge ${k.who ? 'who' : ''} n${k.text.length} ${cls}" style="background:${k.bg};color:${k.fg}">${esc(k.text)}</i>`;
+    const k = accLook(a), p = accPic(a), pic = p ? picImg(p) : '', bk = k.text && !k.who ? k.text : '';
+    return k.e ? `<i class="badge emoji ${cls}">${k.e}${pic}</i>` : `<i class="badge ${k.who ? 'who' : ''} n${k.text.length} ${cls}" data-bank="${esc(bk)}" data-acc2="${esc(a.id || '')}" style="background:${k.bg};color:${k.fg}">${esc(k.text)}${pic}</i>`;
   }
   const accName = (a) => accBadge(a, 'in-chip') + esc(splitEmoji(a.name).emoji ? splitEmoji(a.name).label : a.name);
   const accTail = (a) => { const l = [...new Set([a.acctNo, a.cardNo].map(x => (String(x || '').match(/\d{3,4}(?=\D*$)/) || [''])[0]).filter(Boolean))]; return l.map(x => '•• ' + x).join('  '); };
@@ -1636,11 +1655,14 @@
       <div class="networth"><label>Net worth</label><div class="nw-big">${money(assets + liab)}</div>
         <div class="nw-row"><span>Assets <b class="inc">${money(assets, false)}</b></span><span>Liabilities <b class="exp">${money(Math.abs(liab), false)}</b></span></div></div>
       ${peopleCard}
+      ${D().settings.logos == null && accs.some(a => a.logo == null && bankLogo(a)) ? `<div class="rem-banner logo-ask"><span class="rem-e">🏦</span><span class="rem-t"><b>Show real bank logos?</b><small>Loaded from each bank's own website</small></span>
+        <button class="btn primary rem-add" id="logo-yes">Show</button><button class="rem-x" id="logo-no" aria-label="No thanks">✕</button></div>` : ''}
       ${groups || '<p class="empty-msg">No accounts yet.</p>'}`;
   }
   function bindAccounts(root) {
     $$('[data-acc]', root).forEach(b => b.onclick = () => openAccount(b.dataset.acc));
     $('#add-acc', root).onclick = () => editAccount(null);
+    [['yes', true], ['no', false]].forEach(([k, v]) => { const b = $('#logo-' + k, root); if (b) b.onclick = async () => { D().settings.logos = v; await Store.save(); render(); if (v) toast('Bank logos are on'); }; });
   }
   // the coloured card on top of an account's page
   function accCard(a, bal) {
@@ -1680,11 +1702,32 @@
         };
       } });
   }
+  // a small copy (max 128 px) of a picture from the phone
+  function pickPicture() {
+    return new Promise(done => {
+      const f = document.createElement('input'); f.type = 'file'; f.accept = 'image/*';
+      f.oncancel = () => done('');
+      f.onchange = () => {
+        const file = f.files[0]; if (!file) return done('');
+        const url = URL.createObjectURL(file), i = new Image();
+        i.onload = () => {
+          const k = Math.min(1, 128 / Math.max(i.width, i.height)), c = document.createElement('canvas');
+          c.width = Math.max(1, Math.round(i.width * k)); c.height = Math.max(1, Math.round(i.height * k));
+          const g = c.getContext('2d'); g.imageSmoothingQuality = 'high'; g.drawImage(i, 0, 0, c.width, c.height);
+          URL.revokeObjectURL(url); done(c.toDataURL('image/webp', .88));
+        };
+        i.onerror = () => { URL.revokeObjectURL(url); toast('That picture could not be opened'); done(''); };
+        i.src = url;
+      };
+      f.click();
+    });
+  }
   function editAccount(id) {
     const a = id ? Store.account(id) : { name: '', groupId: D().groups[0] && D().groups[0].id, hidden: false };
     const groups = [...D().groups].sort((x, y) => x.order - y.order);
     sheet(`<div class="sheet-body"><h3>${id ? 'Edit account' : 'New account'}</h3>
       <label class="lbl">Name</label><input class="input" id="ac-name" value="${esc(a.name)}" placeholder="e.g. Peoples Bank">
+      <label class="lbl">Picture</label><div class="ac-pic" id="ac-pic"></div>
       <label class="lbl">Group</label><div class="chip-row wrap" id="ac-groups">${groups.map(g => `<button class="chip ${g.id === a.groupId ? 'sel' : ''}" data-g="${esc(g.id)}">${esc(g.name)}</button>`).join('')}
         <button class="chip" data-g="_new">＋ New group</button></div>
       <label class="lbl">Account number <span class="lbl-hint">optional · last 4 digits is enough</span></label>
@@ -1698,7 +1741,19 @@
       ${id ? `<label class="check"><input type="checkbox" id="ac-hidden" ${a.hidden ? 'checked' : ''}> Hide this account when its balance is 0</label>` : ''}
       <div class="row-btns"><button class="btn ghost" data-a="no">Cancel</button><button class="btn primary" data-a="yes">Save</button></div></div>`, {
       onMount: (el, close) => {
-        let gid = a.groupId;
+        let gid = a.groupId, logo = a.logo;
+        const nameIn = el.querySelector('#ac-name'), who = el.querySelector('#ac-person');
+        const paintPic = () => {
+          const t = { ...a, name: nameIn.value.trim() || a.name || '?', groupId: gid, logo, person: who.checked };
+          const own = PIC.test(logo || ''), bank = bankLogo(t), on = !own && bank && logo !== 'none' && (logo === 'bank' || D().settings.logos), box = el.querySelector('#ac-pic');
+          box.innerHTML = accBadge(t, 'big') + `<div class="chip-row wrap">${bank ? `<button class="chip ${on ? 'sel' : ''}" data-pic="bank">Bank's logo</button>` : ''}
+            <button class="chip ${own ? 'sel' : ''}" data-pic="own">🖼️ From my phone</button><button class="chip ${!own && !on ? 'sel' : ''}" data-pic="none">${accLook(t).e ? 'Icon' : 'Letters'}</button></div>`;
+          $$('[data-pic]', box).forEach(b => b.onclick = async () => {
+            if (b.dataset.pic === 'own') { const p = await pickPicture(); if (!p) return; logo = p; } else logo = b.dataset.pic;
+            paintPic();
+          });
+        };
+        nameIn.addEventListener('change', paintPic); who.addEventListener('change', paintPic); paintPic();
         $$('[data-g]', el).forEach(b => b.onclick = async () => {
           if (b.dataset.g === '_new') {
             const n = await UI.prompt('New group name'); if (!n) return;
@@ -1714,7 +1769,7 @@
           if (!name) return toast('Enter a name');
           const h = el.querySelector('#ac-hidden'), cd = el.querySelector('#ac-card').value.trim(), cards = cd.match(/\d{4}(?!\d)/g) || [];
           if (cd && !cards.length) return toast('Type the last 4 digits of the card');
-          await Store.upsertAccount({ ...(id ? { id } : {}), name, groupId: gid, hidden: h ? h.checked : false, person: el.querySelector('#ac-person').checked, savings: el.querySelector('#ac-sav').checked, acctNo: el.querySelector('#ac-no').value.replace(/[^0-9*]/g, ''), cardNo: cards.join(', ') });
+          await Store.upsertAccount({ ...(id ? { id } : {}), name, groupId: gid, hidden: h ? h.checked : false, person: el.querySelector('#ac-person').checked, savings: el.querySelector('#ac-sav').checked, acctNo: el.querySelector('#ac-no').value.replace(/[^0-9*]/g, ''), cardNo: cards.join(', '), ...(logo ? { logo } : {}) });
           close(); toast('Saved'); render();
         };
       }

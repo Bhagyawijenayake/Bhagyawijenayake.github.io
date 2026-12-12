@@ -1,6 +1,6 @@
 // Offline cache: the app works without internet after the first visit.
 importScripts('js/emoji.js');   // the list of icon pictures
-const CACHE = 'pocket-ledger-v47', PICS = 'pl-pics-1';
+const CACHE = 'pocket-ledger-v48', PICS = 'pl-pics-1';
 const FILES = ['./', 'index.html', 'styles.css', 'manifest.webmanifest', 'js/store.js', 'js/importer.js', 'js/drive.js', 'js/tidy.js', 'js/sms.js', 'js/emoji.js', 'js/icons.js', 'js/ui.js', 'js/native.js', 'js/app.js',
   'vendor/sql-wasm.js', 'vendor/sql-wasm.wasm', 'icons/icon-192.png', 'icons/icon-512.png'];
 
@@ -17,6 +17,10 @@ self.addEventListener('activate', e => {
 // network first (so updates arrive), cache as fallback when offline
 self.addEventListener('fetch', e => {
   if (e.request.method !== 'GET') return;
+  if (Object.values(self.BANK_LOGOS).includes(e.request.url)) {   // a bank logo: from the bank once, then the saved copy
+    e.respondWith(caches.open(PICS).then(async c => (await c.match(e.request.url)) || fetch(e.request).then(r => { if (r.ok || r.type === 'opaque') c.put(e.request.url, r.clone()); return r; })));
+    return;
+  }
   if (/\/icons\/emoji\/[^/]+\.webp$/.test(new URL(e.request.url).pathname)) {   // pictures never change: saved copy first
     e.respondWith(caches.open(PICS).then(async c => (await c.match(e.request, { ignoreSearch: true })) || fetch(e.request).then(r => { if (r.ok) c.put(e.request, r.clone()); return r; })));
     return;

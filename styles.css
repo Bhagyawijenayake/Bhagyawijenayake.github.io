@@ -782,3 +782,9 @@ html[data-size=compact] .acc .badge { width: 32px; height: 32px; border-radius: 
 .acc-card.plain { color: var(--text); background: var(--bg3); box-shadow: none; }
 .acc-card > div { display: flex; align-items: center; gap: 12px; } .acc-card h3 { margin: 0; text-align: left; font-size: 17px; color: inherit; } .acc-card h3 small { display: block; font-size: 12.5px; font-weight: 500; opacity: .85; margin-top: 2px; }
 .acc-card > b { display: block; margin-top: 12px; font-size: 26px; font-variant-numeric: tabular-nums; }
+
+/* ---------- account pictures (v48) ---------- */
+.badge { position: relative; overflow: hidden; }
+.badge .lg { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #fff; opacity: 0; pointer-events: none; } .badge .lg.on { opacity: 1; } .badge.who .lg { object-fit: cover; }
+.ac-pic { display: flex; align-items: center; gap: 12px; } .ac-pic .chip-row { flex: 1; }
+.logo-ask { margin: 12px 0 0; }

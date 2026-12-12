@@ -22,6 +22,14 @@ const Native = (() => {
     catch (e) { if (!/cancel/i.test(e && e.message || '')) throw e; }
   }
 
+  // a picture from the internet as a data: address, so it also shows offline
+  async function getPic(url) {
+    const r = await P('CapacitorHttp').request({ url, method: 'GET', responseType: 'blob', connectTimeout: 15000, readTimeout: 15000 });
+    const b = String(r.data || '').replace(/\s/g, '');
+    if (r.status !== 200 || !b.startsWith('iVBOR')) throw new Error('no picture');   // PNG only
+    return 'data:image/png;base64,' + b;
+  }
+
   // Google Drive access from Android itself. ask=false never opens a screen.
   async function driveToken(ask) {
     let r;
@@ -171,6 +179,6 @@ const Native = (() => {
     const pn = P('PocketNative'); if (pn) pn.setBarColor({ color }).catch(() => {});
   }
 
-  return { on, ready, get info() { return info; }, saveFile, saveDoc, driveToken, driveClear, safetyCopy, lastCopy, onPause, notifState, setReminders, setSubs, testNotification,
+  return { getPic, on, ready, get info() { return info; }, saveFile, saveDoc, driveToken, driveClear, safetyCopy, lastCopy, onPause, notifState, setReminders, setSubs, testNotification,
     onShared, onSmsTap, onResume, askSms, readSms, statusBar, checkUpdate, installUpdate };
 })();
