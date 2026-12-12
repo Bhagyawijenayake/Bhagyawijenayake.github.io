@@ -1,7 +1,7 @@
 // Main app: screens (Home / Stats / Accounts / More) and the transaction editor.
 (() => {
   const { esc, $, $$, money, short, MONTHS, pad, isoDate, today, parseDate, dayLabel, splitEmoji, colorFor, toast, sheet } = UI;
-  const APP_VERSION = 54;   // bump together with CACHE in sw.js
+  const APP_VERSION = 55;   // bump together with CACHE in sw.js
   const now = new Date();
   const S = {
     tab: 'trans', y: now.getFullYear(), m: now.getMonth(),
@@ -133,8 +133,8 @@
   // the shop of an entry: from the note, else from a subcategory named like one
   function shopFor(t) {
     if ((t.type !== 'expense' && t.type !== 'income') || t.feeOf) return null;
-    const c = t.categoryId && Store.category(t.categoryId), cb = c && brand(c.name), b = brand(shopOf(t.note)) || (cb && shopKey(splitEmoji(c.name).label) === cb[1] ? cb : null); if (b) return { k: b[1], name: b[2] };
-    const n = shopOf(t.note), k = shopKey(n); return k.length >= 3 ? { k, name: n } : null;
+    const c = t.categoryId && Store.category(t.categoryId), cb = c && brand(c.name), b = brand(shopOf(t.note)) || (t.shop && brand(t.shop)) || (cb && shopKey(splitEmoji(c.name).label) === cb[1] ? cb : null); if (b) return { k: b[1], name: b[2] };
+    const n = shopText(t), k = shopKey(n); return k.length >= 3 ? { k, name: n } : null;
   }
   function shopPic(t) {
     const s = D().settings.shopPics && shopFor(t), k = s && LOGOS['s_' + s.k] ? 's_' + s.k : ''; if (!k) return ['', ''];
@@ -157,7 +157,7 @@
   function txRow(t, extra = '') {
     const c = catInfo(t);
     const acc = Store.account(t.accountId);
-    const meta = [c.sub, t.type !== 'transfer' && acc ? accLabel(acc) : '', t.note, (t.tags || []).map(g => '#' + g).join(' ')].filter(Boolean).map(esc).join(' · ');
+    const meta = [c.sub, t.type !== 'transfer' && acc ? accLabel(acc) : '', t.note, t.shop, t.fx, (t.tags || []).map(g => '#' + g).join(' ')].filter(Boolean).map(esc).join(' · ');
     const sign = t.type === 'income' ? '+' : t.type === 'expense' ? '−' : t.type === 'adjust' ? (t.amount >= 0 ? '+' : '−') : '';
     return `<button class="tx" data-tx="${esc(t.id)}">
       ${txIcon(t, c)}
@@ -306,7 +306,7 @@
     if (!shop) return null;
     const k = shopKey(shop), d = D(), r = tplRule(shop), slot = r && r.on ? slotOf(r.on, date, hm) : '';
     if (k.length >= 3) {
-      const past = d.txs.filter(t => t.type === 'expense' && t.categoryId && shopKey(shopOf(t.note)) === k && (!slot || slotOf(r.on, t.date, hmOf(t)) === slot)).sort(sortTx)[0];
+      const past = d.txs.filter(t => t.type === 'expense' && t.categoryId && shopKey(shopText(t)) === k && (!slot || slotOf(r.on, t.date, hmOf(t)) === slot)).sort(sortTx)[0];
       if (past && Store.category(past.categoryId) && !Store.category(past.categoryId).deleted) return past.categoryId;
     }
     if (r) { const v = slot ? r[slot] : r; if (Array.isArray(v)) { if (askCats(shop, date, hm).length > 1) return null; } else { const c = catByKey(v); if (c) return c; } }
@@ -323,7 +323,7 @@
   function shopHistory(note, type) {
     const k = shopKey(shopOf(note)); if (k.length < 3) return [];
     const n = new Map(), live = (c) => c && !c.deleted;
-    for (const t of D().txs) if (t.type === type && t.categoryId && shopKey(shopOf(t.note)) === k) {
+    for (const t of D().txs) if (t.type === type && t.categoryId && shopKey(shopText(t)) === k) {
       const c = Store.category(t.categoryId);
       if (live(c) && (!c.parentId || live(Store.category(c.parentId)))) n.set(c.id, (n.get(c.id) || 0) + 1);
     }
@@ -438,7 +438,9 @@
     }
     draft = await askBank(text, draft);
     if (noteBal(text)) Store.save();
-    setTimeout(() => openEditor(null, null, null, draft), 260);
+    const x = smsList([{ id: 'paste' + Date.now(), from: '', body: text, date: Date.now() }])[0], edit = () => setTimeout(() => openEditor(null, null, null, draft), 260);
+    if (x && x.same) return setTimeout(() => openSame(x, (r) => { if (r === 'merged') return render(); if (draft.dupe) { draft.dupe = false; if (/already added/.test(draft.banner || '')) delete draft.banner; } edit(); }), 260);
+    edit();
   }
 
 
@@ -489,7 +491,8 @@
     const st = smsSt(); ids.forEach(id => { if (!st.done.includes(id)) st.done.push(id); }); smsSave(st);
     smsNew = smsNew.filter(x => !ids.includes(x.id));
   }
-  const smsFresh = () => smsNew.filter(x => !x.old);   // waiting, without the ones already added
+  const smsSame = () => smsNew.filter(x => x.same);      // typed by you, the SMS can fill in the rest
+  const smsFresh = () => smsNew.filter(x => !x.old && !x.same);   // waiting, without the ones already added
   function smsBanner() {
     const n = smsFresh().length; if (!n) return '';
     return `<div class="rem-banner" id="sms-open"><span class="rem-e">📩</span><span class="rem-t"><b>${n} new bank SMS</b>
@@ -516,16 +519,33 @@
     }
     list = list.filter(x => !gone.has(x));
     // already in the app? One entry can only answer for one SMS, so two bus rides of Rs 100 stay two.
-    const used = new Set(), done = smsSt().done, txs = D().txs.filter(t => t.type !== 'adjust');
-    const claim = (x, ok) => { const t = !x.old && txs.find(t => !used.has(t.id) && ok(t, x.draft)); if (t) { used.add(t.id); x.old = 'Already added'; } };
+    const used = new Set(), { done, no = [] } = smsSt(), isNew = (x) => (x.ids || [x.id]).some(id => no.includes(id)), txs = D().txs.filter(t => t.type !== 'adjust');
+    const claim = (x, ok) => { const t = !x.old && !isNew(x) && txs.find(t => !used.has(t.id) && ok(t, x.draft)); if (t) { used.add(t.id); x.old = 'Already added'; x.hit = t; } };
     const same = (t, d) => t.type === d.type && (!d.accountId || t.accountId === d.accountId), near = (t, d, n) => Math.abs(dayGap(t.date, d.date)) <= n;
     list.forEach(x => claim(x, (t, d) => same(t, d) && t.date === d.date && (d.fx ? t.note === d.note : Math.abs(t.amount - d.amount) < 0.01)));
     list.forEach(x => claim(x, (t, d) => !d.fx && same(t, d) && near(t, d, d.cardNo ? 5 : 2) && Math.abs(t.amount - d.amount) < 1));
     list.forEach(x => claim(x, (t, d) => d.debitOnly && same(t, d) && t.date === d.date && d.amount - t.amount >= 0 && d.amount - t.amount <= 500));
     list.forEach(x => claim(x, (t, d) => d.type === 'income' && t.type === 'transfer' && t.toAccountId === d.accountId && near(t, d, 1) && Math.abs(t.amount - d.amount) < 0.01));
+    // an entry you typed yourself: the bank SMS can fill in what is missing (shop, time, card). x.same = the two belong together, x.ask = not sure, so the app asks
+    const fxOf = (d) => /^([A-Z]{3}) ([\d,.]+)$/.exec(d.fx || ''), seen = (x) => (x.ids || [x.id]).some(id => done.includes(id));
+    for (const x of list) {
+      if (x.hit && !seen(x) && samePay(x, x.hit).some(a => a.k !== 'time')) x.same = x.hit;
+      if (x.old || seen(x) || isNew(x) || x.draft.type !== 'expense') continue;
+      const d = x.draft, shop = shopKey(shopOf(d.note)), f = fxOf(d);
+      const other = (t) => { const s = shopFor(t); return s && brand(s.name) && shopKey(s.name) !== shop; };   // it names another shop
+      let best = null, top = 0;
+      if (f) for (const t of txs) {
+        if (t.type !== 'expense' || t.feeOf || t.fx || used.has(t.id) || (d.accountId && t.accountId !== d.accountId) || !near(t, d, 4) || /\b[A-Z]{3} \d/.test(t.note || '') || other(t)) continue;
+        const rate = t.amount / parseFloat(f[2].replace(/,/g, '')), s = shopFor(t), mine = !!s && shopKey(s.name) === shop;
+        if (f[1] === 'USD' ? rate < 200 || rate > 500 : !mine) continue;   // only to leave out amounts that can't be it
+        const score = 1 + (mine ? 4 : 0) + (d.categoryId && t.categoryId === d.categoryId ? 2 : 0) + (4 - Math.abs(dayGap(t.date, d.date))) / 5;
+        if (score > top) { top = score; best = t; }
+      } else best = txs.find(t => t.type === 'expense' && !t.feeOf && !used.has(t.id) && t.date === d.date && Math.abs(t.amount - d.amount) < 0.01 && !other(t)) || null;
+      if (best) { used.add(best.id); x.same = best; x.ask = true; }
+    }
     for (const x of list) {
       if (!x.old && (x.ids || [x.id]).some(id => done.includes(id))) x.old = 'Added or skipped before';
-      if (!x.old && !x.draft.fx && txs.some(t => !used.has(t.id) && t.date === x.draft.date && Math.abs(t.amount - x.draft.amount) < 0.01)) x.maybe = true;   // same day and amount, another account or type
+      if (!x.old && !x.same && !isNew(x) && !x.draft.fx && txs.some(t => !used.has(t.id) && t.date === x.draft.date && Math.abs(t.amount - x.draft.amount) < 0.01)) x.maybe = true;   // same day and amount, another account or type
       if (x.draft.newBank && noBank().includes(x.draft.newBank)) delete x.draft.newBank;
     }
     return list;
@@ -626,17 +646,74 @@
     const st = smsSt(); st.done = st.done.filter(i => !u.smsIds.includes(i)); smsSave(st); smsBuild();
   }
 
+  // ---------- MERGE: one payment, typed by you and also in a bank SMS ----------
+  const niceShop = (note) => { const s = shopOf(note); return (brand(s) || [])[2] || s; };   // KEELLS SUPER → Keells
+  // what the SMS can add to your entry: [{ k, t }]
+  function samePay(x, t) {
+    const d = x.draft, out = [], shop = d.type === 'expense' ? niceShop(d.note) : '', has = shopFor({ ...t, categoryId: null }), a = Store.account(t.accountId), to = Store.account(d.accountId);
+    if (shop && !t.shop && !(has && (brand(has.name) || shopKey(has.name) === shopKey(shop)))) out.push({ k: 'shop', t: 'Shop: ' + shop });
+    if (d.fx && !t.fx && !(t.note || '').includes(d.fx)) out.push({ k: 'fx', t: d.fx });
+    if (to && a && to.id !== a.id && t.type === 'expense') out.push({ k: 'acc', t: 'Paid from ' + accLabel(to) });
+    const at = d.tm && t.date === d.date ? new Date(d.date + 'T' + d.tm).getTime() : 0;
+    if (at && Math.abs(at - (t.time || 0)) > 6e5) out.push({ k: 'time', t: 'Time: ' + time12(d.tm), at });
+    const card = d.cardNo && t.type === 'expense' && (to || a); if (card && !D().accounts.some(y => cardsOf(y).includes(d.cardNo))) out.push({ k: 'card', t: 'Card ••' + d.cardNo, acc: card.id });
+    return out;
+  }
+  // your entry after the merge (a copy). Amount, category, note and tags stay yours
+  function merged(x) {
+    const t = { ...x.same }, d = x.draft, l = samePay(x, t), get = (k) => l.find(a => a.k === k), shop = niceShop(d.note);
+    if (!t.note && get('shop')) t.note = [shop, get('fx') && d.fx].filter(Boolean).join(' · ');
+    else { if (get('shop')) t.shop = shop; if (get('fx')) t.fx = d.fx; }
+    if (get('acc')) t.accountId = d.accountId; if (get('time')) t.time = get('time').at;
+    return t;
+  }
+  const smsIds = (l) => l.flatMap(x => x.ids || [x.id]).filter(id => !/^paste/.test(id));
+  async function mergeAll(l) {
+    const undo = { txs: l.map(x => JSON.stringify(x.same)), cards: JSON.stringify(D().accounts.map(a => [a.id, a.cardNo])), ids: smsIds(l) };
+    for (const x of l) {
+      const card = samePay(x, x.same).find(a => a.k === 'card'), t = D().txs.find(y => y.id === x.same.id); if (!t) continue;
+      Object.assign(t, merged(x), { utime: Date.now() });
+      if (card) { const a = Store.account(card.acc); a.cardNo = [...cardsOf(a), x.draft.cardNo].join(', '); }
+    }
+    await Store.save(); smsDone(undo.ids); return undo;
+  }
+  async function mergeUndo(u) {
+    for (const s of u.txs) { const was = JSON.parse(s), t = D().txs.find(y => y.id === was.id); if (t) { Object.keys(t).forEach(k => delete t[k]); Object.assign(t, was, { utime: Date.now() }); } }
+    for (const [id, no] of JSON.parse(u.cards)) { const a = Store.account(id); if (a) { if (no) a.cardNo = no; else delete a.cardNo; } }
+    await Store.save(); const st = smsSt(); st.done = st.done.filter(i => !u.ids.includes(i)); smsSave(st); smsBuild();
+  }
+  // "Same payment?": the SMS, your entry, and what it becomes. done('merged', undo) or done('new')
+  function openSame(x, done) {
+    const t = x.same, d = x.draft, m = merged(x), adds = samePay(x, t), bank = Store.account(d.accountId), fx = !!d.fx;
+    const line = (icon, title, sub, amt) => `<div class="same-row">${icon}<span><b>${title}</b><small>${sub}</small></span><strong>${amt}</strong></div>`;
+    const mine = (t) => { const c = catInfo(t), a = Store.account(t.accountId); return line(txIcon(t, c), esc(c.sub || c.title), `${a ? esc(accLabel(a)) + ' · ' : ''}${esc(dayLabel(t.date))}`, money(t.amount, false)); };
+    sheet(`<div class="same"><div class="add-top"><button class="add-x" data-a="back" aria-label="Back">‹</button><h3>${x.ask ? 'Is this the same payment?' : 'Same payment?'}</h3></div>
+      <div class="same-mid"><p class="same-l">📩 Bank SMS${/^USD/.test(d.fx || '') ? ' in dollars' : ''}</p>
+        <div class="same-card">${fx ? line(txIcon({ type: 'expense', note: d.note, categoryId: d.categoryId }, catInfo({ type: 'expense', note: d.note, categoryId: d.categoryId || t.categoryId })), esc(shopOf(d.note)), [d.cardNo && 'Card ••' + d.cardNo, esc(dayLabel(d.date)) + (d.tm ? ', ' + time12(d.tm) : '')].filter(Boolean).join(' · '), esc(d.fx)) : `<p class="same-sms">${esc(x.body.split('\n')[0])}</p>`}</div>
+        <p class="same-l">✍️ ${x.ask ? `Is it your ${esc(D().settings.currency)} ${money(t.amount, false)} entry on ${esc(dayLabel(t.date).split(' · ').pop())}?` : 'You already added'}</p>
+        <div class="same-card">${mine(t)}${t.note ? `<p class="same-note">${esc(t.note)}</p>` : ''}</div>
+        <div class="same-arrow">↓</div><p class="same-l">✅ After merge: one entry</p>
+        <div class="same-card good">${mine(m)}<div class="same-adds">${adds.map(a => `<span>＋ ${esc(a.t)}</span>`).join('') || '<span>Nothing to add</span>'}</div></div>
+        <p class="muted small">${fx ? `Your rupee amount stays ${money(t.amount, false)}. ` : ''}Your category, note and tags stay the same.</p></div>
+      <div class="same-foot"><button class="save-big" data-a="yes">${x.ask ? 'Yes, merge' : 'Merge'}</button><button class="btn block" data-a="no">No, it is a new one</button></div></div>`, { full: true, onMount: (el, close) => {
+        const on = (a, fn) => { el.querySelector(`[data-a=${a}]`).onclick = fn; };
+        on('back', close);
+        on('yes', async (e) => { e.target.disabled = true; const u = await mergeAll([x]); close(); toast('✓ Merged into one entry'); done('merged', u); });
+        on('no', () => { const st = smsSt(); st.no = [...(st.no || []), ...smsIds([x])].slice(-500); smsSave(st); x.same = null; x.ask = x.maybe = false; x.old = ''; close(); done('new'); });
+      } });
+  }
+
   const SCAN_DAYS = [['7', 'Last 7 days'], ['30', 'Last 30 days'], ['90', 'Last 3 months'], ['pick', '📅 Pick dates']];
   // mode 'new' = the SMS waiting on Home; mode 'scan' = look through older messages
   function openScan(mode) {
-    let list = [], span = '30', busy = false, showOld = false;
+    let list = [], span = '30', busy = false, showOld = false, allSame = false;
     let from = isoDate(new Date(Date.now() - 30 * 864e5)), to = today();
     sheet(`<div class="sheet-body scan"><h3>${mode === 'new' ? '📩 New bank SMS' : '🔍 Scan messages'}</h3>
       <p class="muted small">${mode === 'new' ? 'Tick the ones you want and add them together.' : 'Find bank SMS on this phone, tick the ones you want and add them together.'}</p>
       ${mode === 'new' ? '' : '<div id="sc-span"></div>'}<div id="sc-list"></div></div>
       <div class="ed-foot"><button class="save-big" id="sc-add"></button></div>`, { full: true, onMount: (el, close) => {
       const box = el.querySelector('#sc-list'), add = el.querySelector('#sc-add'), foot = el.querySelector('.ed-foot');
-      const prep = (raw) => { const old = new Map(list.map(x => [x.id, x])); list = smsList(raw).map(x => old.get(x.id) && !x.old ? old.get(x.id) : Object.assign(x, { on: !x.old && !x.maybe && !smsMissing(x.draft) })); };
+      const prep = (raw) => { const old = new Map(list.map(x => [x.id, x])); list = smsList(raw).map(x => old.get(x.id) && !x.old && !x.same ? old.get(x.id) : Object.assign(x, { on: !x.old && !x.same && !x.maybe && !smsMissing(x.draft) })); };
       const load = async () => {
         if (mode === 'new') { const ids = new Set(smsRaw.map(m => m.id)), done = smsSt().done; prep(smsRaw.filter(m => ids.has(m.id) && !done.includes(m.id))); return paint(); }
         busy = true; paint();
@@ -672,19 +749,25 @@
               : chip('cat', d.categoryId ? esc(catLabel(d.categoryId)) : 'Pick category', !d.categoryId) + (d.type === 'expense' ? chip('shop', d.note ? (shopChip((brand(shopOf(d.note)) || [])[1]) || '🛍️ ') + esc(shopOf(d.note)) : '＋ Shop') : '') + chip('tag', tagsOf(d).length ? tagsOf(d).map(g => '#' + esc(g)).join(' ') : '＋ Tag')}${d.fee ? `<span class="small muted">fee ${money(d.fee, false)}</span>` : ''}</div>
             <div class="scan-foot"><p class="muted small scan-sms" data-sms>${esc(x.body)}</p><button class="scan-edit" data-edit="${i}" aria-label="Edit">✏️</button></div></div></div>`;
       };
+      // payments you typed yourself that a bank SMS can fill in
+      const sameRow = (x) => `<button class="big-row" data-same="${list.indexOf(x)}">${txIcon(merged(x), catInfo(merged(x)))}<span>${x.draft.fx ? `Is ${esc(x.draft.fx)} your ${money(x.same.amount, false)}?` : `${esc(niceShop(x.draft.note) || 'Payment')} ${money(x.same.amount, false)}`}<small>${esc(dayLabel(x.same.date))} · adds ${esc(samePay(x, x.same).map(a => ({ shop: 'the shop', fx: 'the dollars', acc: 'the account', time: 'the time', card: 'the card' })[a.k]).slice(0, 3).join(', '))}</small></span><u>›</u></button>`;
+      const sameHtml = (l) => { if (!l.length) return ''; const sure = l.filter(x => !x.ask), show = allSame ? l : [...l.filter(x => x.ask), ...sure].slice(0, 4);
+        return `<div class="scan-head"><b>🔗 ${l.length} you already added</b>${sure.length > 1 ? `<button class="link-btn" id="sc-merge">Merge ${sure.length === l.length ? 'all ' : ''}${sure.length}</button>` : ''}</div><p class="small muted">The SMS fills in what is missing. Nothing is counted twice.</p>${show.map(sameRow).join('')}${l.length > show.length ? `<button class="link-btn" id="sc-more">Show ${l.length - show.length} more</button>` : ''}`; };
       const days = (l) => { let last = ''; return l.map(x => { const h = x.draft.date !== last ? `<div class="scan-day">${esc(dayLabel(x.draft.date))}</div>` : ''; last = x.draft.date; return h + row(x); }).join(''); };
       const paint = () => {
         const byDay = (l) => l.sort((a, b) => b.draft.date.localeCompare(a.draft.date) || b.at - a.at);
-        const fresh = byDay(list.filter(x => !x.old)), old = byDay(list.filter(x => x.old)), on = list.filter(x => x.on), can = fresh.filter(x => !smsMissing(x.draft) && !x.maybe);
+        for (const x of list) if (x.same && !samePay(x, x.same).some(a => a.k !== 'time')) { x.same = null; x.old = 'Already added'; }   // an earlier merge answered it (the card)
+        const same = byDay(list.filter(x => x.same)), fresh = byDay(list.filter(x => !x.old && !x.same)), old = byDay(list.filter(x => x.old && !x.same)), on = list.filter(x => x.on), can = fresh.filter(x => !smsMissing(x.draft) && !x.maybe);
         const need = fresh.filter(x => smsMissing(x.draft)).length;
         if (mode === 'new' && !list.length) { close(); render(); return; }
         box.innerHTML = busy ? '<p class="muted center scan-empty">Looking through your messages…</p>' : `
+          ${sameHtml(same)}
           ${fresh.length ? `<div class="scan-head"><b>${fresh.length} to add</b><button class="link-btn" id="sc-all">${can.length && can.every(x => x.on) ? 'Untick all' : 'Tick all'}</button></div>
             ${need ? `<p class="small muted">${need} need${need > 1 ? '' : 's'} one more detail. Tap the orange button on ${need > 1 ? 'them' : 'it'}.</p>` : ''}${days(fresh)}`
-            : `<p class="muted center scan-empty">${list.length ? '✅ Everything here is already added' : 'No bank SMS in these dates'}</p>`}
+            : same.length ? '' : `<p class="muted center scan-empty">${list.length ? '✅ Everything here is already added' : 'No bank SMS in these dates'}</p>`}
           ${old.length ? `<button class="link-btn" id="sc-old">${showOld ? 'Hide' : 'Show'} ${old.length} already added or skipped</button>${showOld ? days(old) : ''}` : ''}
           ${mode === 'new' && fresh.length ? '<button class="link-btn" id="sc-skip">Skip the ones without a tick</button>' : ''}`;
-        foot.style.display = list.length && !busy ? '' : 'none';
+        foot.style.display = list.length && !busy && (fresh.length || !same.length) ? '' : 'none';
         add.disabled = !on.length; add.textContent = on.length ? `＋ Add ${on.length} ${on.length > 1 ? 'entries' : 'entry'}` : 'Tick what you want to add';
         bind();
       };
@@ -732,9 +815,21 @@
           setTimeout(() => openEditor(null, null, null, Object.assign({}, x.draft, { onSaved: () => { smsDone(x.ids || [x.id]); list = list.filter(y => y !== x); paint(); render(); } })), 60);
         });
         const on = (id, fn) => { const b = box.querySelector(id); if (b) b.onclick = fn; };
-        on('#sc-all', () => { const can = list.filter(x => !x.old && !x.maybe && !smsMissing(x.draft)), v = !can.every(x => x.on) || !can.length; (v ? can : list).forEach(x => { x.on = v; }); if (v && !can.length) toast('Pick the missing details first'); paint(); });
+        // after a merge: that SMS is answered. A "no" puts it with the ones to add
+        const after = (l) => { list = list.filter(x => !l.includes(x)); render(); if (Native.on && Drive.due(D())) driveBackup(true); paint(); };
+        $$('[data-same]', box).forEach(b => b.onclick = () => { const x = list[+b.dataset.same]; openSame(x, (r) => { if (r === 'merged') after([x]); else { x.on = !smsMissing(x.draft); paint(); } }); });
+        on('#sc-more', () => { allSame = true; paint(); });
+        on('#sc-merge', async () => {
+          const l = list.filter(x => x.same && !x.ask), u = await mergeAll(l);
+          sheet(`<div class="sheet-body"><h3>✅ ${l.length} merged</h3><p class="muted">The shop, time and card came from the bank SMS. Amounts and categories did not change.</p>
+            <div class="row-btns"><button class="btn" data-a="undo">Undo</button><button class="btn primary" data-a="ok">Done</button></div></div>`, { onMount: (e2, c2) => {
+              e2.querySelector('[data-a=ok]').onclick = () => { c2(); setTimeout(() => after(l), 240); };
+              e2.querySelector('[data-a=undo]').onclick = async () => { await mergeUndo(u); for (const x of l) x.same = D().txs.find(t => t.id === x.same.id); c2(); render(); paint(); toast('Undone'); };
+            } });
+        });
+        on('#sc-all', () => { const can = list.filter(x => !x.old && !x.same && !x.maybe && !smsMissing(x.draft)), v = !can.every(x => x.on) || !can.length; (v ? can : list).forEach(x => { x.on = v; }); if (v && !can.length) toast('Pick the missing details first'); paint(); });
         on('#sc-old', () => { showOld = !showOld; paint(); });
-        on('#sc-skip', () => { const l = list.filter(x => !x.on); smsDone(l.flatMap(x => x.ids || [x.id])); list = list.filter(x => x.on); paint(); });
+        on('#sc-skip', () => { const l = list.filter(x => !x.on && !x.same); smsDone(l.flatMap(x => x.ids || [x.id])); list = list.filter(x => x.on || x.same); paint(); });
       };
       add.onclick = async () => {
         const go = list.filter(x => x.on && !smsMissing(x.draft)); if (!go.length || add.disabled) return;
@@ -746,7 +841,7 @@
         const sum = (t) => u.made.filter(x => x.type === t).reduce((s, x) => s + x.amount, 0), part = [['expense', 'spent'], ['income', 'came in'], ['transfer', 'moved']].filter(([t]) => sum(t)).map(([t, w]) => `${money(sum(t))} ${w}`).join(' · ');
         sheet(`<div class="sheet-body"><h3>✅ ${go.length} ${go.length > 1 ? 'entries' : 'entry'} added</h3><p class="muted">${part}</p>
           <div class="row-btns"><button class="btn" data-a="undo">Undo</button><button class="btn primary" data-a="ok">Done</button></div></div>`, { onMount: (e2, c2) => {
-            e2.querySelector('[data-a=ok]').onclick = () => { c2(); if (!list.some(x => !x.old)) setTimeout(() => { close(); render(); }, 240); else paint(); };
+            e2.querySelector('[data-a=ok]').onclick = () => { c2(); if (!list.some(x => !x.old || x.same)) setTimeout(() => { close(); render(); }, 240); else paint(); };
             e2.querySelector('[data-a=undo]').onclick = async () => { await smsUndo(u); list = [...list, ...go]; c2(); render(); paint(); toast('Undone'); };
           } });
         paint0();
@@ -801,6 +896,7 @@
     [/pick\s*me\s*food|uber\s*eats/i, 'Food-delivery'],
     [/pick\s*me|\buber\b|kangaroo/i, 'Rides'],
   ];
+  const shopText = (t) => t.shop || shopOf(t.note);
   const shopOf = (note) => String(note || '').split(' · ')[0].trim();   // "Claude · USD 20.00" → Claude
   function allTags() {
     const m = new Map();
@@ -1029,7 +1125,7 @@
   }
   const balKey = (x) => x.a.id + '|' + x.b.at + '|' + Math.round(x.diff);
   function balOff() {
-    if (smsFresh().length) return null;   // first add the SMS that are waiting
+    if (smsFresh().length || smsSame().some(x => x.ask)) return null;   // first add the SMS that are waiting
     return Object.keys(D().settings.bankBal || {}).map(balDiff).find(x => x && Math.abs(x.diff) >= 1 && dayGap(x.day, today()) <= 30 && localStorage.getItem('balHide') !== balKey(x)) || null;
   }
   function openBal(id) {
@@ -1640,6 +1736,7 @@
     const out = [], n = smsFresh().length, nc = noCat().length, rem = dueReminder(), off = balOff(), names = shopAsk(), bals = Store.balances();
     const about = (s, low) => { const a = Store.account(s.accountId), b = a ? bals[a.id] || 0 : 0; return `${esc(s.fx ? s.fx + ' · ' : '')}About ${money(s.amount, false)}${a ? ' from ' + esc(accLabel(a)) : ''}${low && a && b < s.amount ? ` · ⚠️ the app shows only ${money(b, false)} there` : ''}`; };
     if (n) out.push({ e: '📩', t: `${n} new bank SMS`, s: n > 1 ? 'Tick them and add together' : 'Check it and add it', u: 'Add', go: openSmsInbox });
+    const same = smsSame().length; if (same) out.push({ e: '🔗', t: `${same} payment${same > 1 ? 's' : ''} you already added`, s: 'The bank SMS can add the shop', u: 'Merge', go: openSmsInbox });
     for (const c of newCards()) out.push({ e: '💳', t: '1 card to link', s: `Card ••${esc(c)}: which account?`, u: 'Link', go: () => linkCard(c) });
     if (nc) out.push({ e: '🏷️', t: `${nc} need${nc > 1 ? '' : 's'} a category`, s: 'One tap each', u: 'Sort', go: openSort });
     for (const { s, d, n } of subSoon()) out.push({ e: '🔁', t: `${esc(s.name)} ${n < 0 ? 'was' : 'is'} due ${subWhen(n)}`, s: about(s, n >= 0), u: n > 0 ? 'View' : 'Add', go: () => n > 0 ? openSubs() : subAdd(s),
@@ -1713,7 +1810,7 @@
       const found = all.filter(t => {
         if (filterOn() && !matchFilter(t)) return false;
         const c = catInfo(t), a = Store.account(t.accountId);
-        return [c.title, c.sub, t.note, a && a.name, String(t.amount), ...(t.tags || []).map(g => '#' + g)].join(' ').toLowerCase().includes(q);
+        return [c.title, c.sub, t.note, t.shop, t.fx, a && a.name, String(t.amount), ...(t.tags || []).map(g => '#' + g)].join(' ').toLowerCase().includes(q);
       }).sort(sortTx).slice(0, 300);
       const ft = totals(found);
       body = `<div class="search-sum">${found.length} found · <span class="inc">+${money(ft.inc, false)}</span> · <span class="exp">−${money(ft.exp, false)}</span></div>` +
@@ -2684,7 +2781,7 @@
       }
       // shop, note, tags: only when you want them
       function paintExtra() {
-        const s = st.type !== 'transfer' && st.note && shopFor({ type: st.type, note: st.note }), sub = tags.map(g => '#' + g).join(' ') || (repeat ? 'repeats' : '');
+        const s = st.type !== 'transfer' && (st.note || st.shop) && shopFor({ type: st.type, note: st.note, shop: st.shop }), sub = [st.shop, st.fx, tags.map(g => '#' + g).join(' '), repeat && 'repeats'].filter(Boolean).join(' · ');
         const has = st.note || sub;
         q('#ed-extra').innerHTML = `<div class="add-two">${has ? `<button class="add-b" data-more><span class="add-n">${s ? shopChip(s.k) || '🛍️ ' : '📝 '}${esc(st.note || '')} <small>${esc(sub)}</small></span></button>` : ''}<button class="add-b more" id="ed-more" data-more>＋ More${has ? '' : ` <small>${st.type === 'transfer' ? 'note' : 'shop, note, tags'}</small>`}</button></div>`;
         $$('[data-more]', el).forEach(b => b.onclick = openMore);
@@ -2737,6 +2834,7 @@
         if (st.type === 'transfer') out.toAccountId = st.toAccountId; else out.categoryId = cur();
         if (st.type === 'expense') { const v = nwTouched ? nwChoice : catNw(cur()); if (v) out.nw = v; }
         if (st.type !== 'transfer' && (tags.length || tx && tx.tags)) out.tags = tags;
+        if (editing && !dup) for (const k of ['shop', 'fx']) if (st[k]) out[k] = st[k];   // from a merged SMS
         if (dup) out.date = today();
         const savedBefore = savedIn(D().txs.filter(t => inPeriod(t, S.y, S.m)));
         await Store.upsertTx(out);

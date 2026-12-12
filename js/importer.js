@@ -159,7 +159,7 @@ const Importer = (() => {
       if (deleted.has(t.mmUid)) continue;                       // deleted here, will be removed there on next send
       const mine = curByMm.get(t.mmUid);
       if (!mine) { if (cur.txs.find(x => x.id === t.id)) t.id = Store.uid(); cur.txs.push(fix(t)); st.added++; }
-      else if (newer(mine, t)) { const id = mine.id, feeOf = mine.feeOf, nw = mine.nw, tags = mine.tags; Object.keys(mine).forEach(k => delete mine[k]); Object.assign(mine, fix(t), { id }); if (feeOf) mine.feeOf = feeOf; if (nw) mine.nw = nw; if (tags) mine.tags = tags; st.updated++; }
+      else if (newer(mine, t)) { const id = mine.id, feeOf = mine.feeOf, nw = mine.nw, tags = mine.tags, { shop, fx } = mine; Object.keys(mine).forEach(k => delete mine[k]); Object.assign(mine, fix(t), { id }); if (feeOf) mine.feeOf = feeOf; if (nw) mine.nw = nw; if (tags) mine.tags = tags; if (shop) mine.shop = shop; if (fx) mine.fx = fx; st.updated++; }
     }
     // gone from Money Manager -> remove here, unless it was changed here after the last sync
     cur.txs = cur.txs.filter(t => {
