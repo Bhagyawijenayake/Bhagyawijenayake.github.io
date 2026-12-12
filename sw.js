@@ -1,5 +1,5 @@
 // Offline cache: the app works without internet after the first visit.
-const CACHE = 'pocket-ledger-v44';
+const CACHE = 'pocket-ledger-v45';
 const FILES = ['./', 'index.html', 'styles.css', 'manifest.webmanifest', 'js/store.js', 'js/importer.js', 'js/drive.js', 'js/tidy.js', 'js/sms.js', 'js/icons.js', 'js/ui.js', 'js/native.js', 'js/app.js',
   'vendor/sql-wasm.js', 'vendor/sql-wasm.wasm', 'icons/icon-192.png', 'icons/icon-512.png'];
 

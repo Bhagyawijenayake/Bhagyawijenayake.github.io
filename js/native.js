@@ -22,6 +22,30 @@ const Native = (() => {
     catch (e) { if (!/cancel/i.test(e && e.message || '')) throw e; }
   }
 
+  // Google Drive access from Android itself. ask=false never opens a screen.
+  async function driveToken(ask) {
+    let r;
+    try { r = await P('PocketNative').driveToken({ ask: !!ask }); }
+    catch (e) {
+      const c = String(e && e.code || '');
+      throw new Error(c === '16' || c === 'CLOSED' || c === '13' ? 'Sign-in was closed.' : c === '7' ? 'Could not reach Google. Check your internet.'
+        : c === '10' ? 'Google has not been told about this app yet (one setup step is left).' : 'Google sign-in failed' + (c ? ' (' + c + ')' : '') + '.');
+    }
+    if (r.needsUser) throw new Error('Please sign in to Google Drive again.');
+    return r.token;
+  }
+  // some phones never answer this one, so don't wait more than 3 seconds
+  const driveClear = (token, revoke) => Promise.race([P('PocketNative').driveClear({ token: token || '', revoke: !!revoke }).catch(() => {}), new Promise(r => setTimeout(r, 3000))]);
+
+  // "Save backup file": straight into Documents/Pocket Ledger. Answers the file name, or null when this phone can't.
+  async function saveDoc(text, name) {
+    const fs = P('Filesystem'); if (!fs || copyDirs().length < 2) return null;
+    for (const n of [name, name.replace(/(\.\w+)$/, '-' + Date.now() + '$1')]) {   // a file from an earlier install can't be overwritten
+      try { await fs.writeFile({ path: 'Pocket Ledger/' + n, data: text, directory: 'DOCUMENTS', encoding: 'utf8', recursive: true }); return n; } catch (e) { console.warn('save', e); }
+    }
+    return null;
+  }
+
   // ---- safety copies: one file per day, the last 7 are kept.
   // DATA = inside the app (survives updates). DOCUMENTS/Pocket Ledger = on the phone (also survives an uninstall; Android 11+).
   const COPY = /^pocket-ledger-auto-(\d{4}-\d\d-\d\d)(-\d+)?\.json$/;
@@ -147,6 +171,6 @@ const Native = (() => {
     const pn = P('PocketNative'); if (pn) pn.setBarColor({ color }).catch(() => {});
   }
 
-  return { on, ready, get info() { return info; }, saveFile, safetyCopy, lastCopy, onPause, notifState, setReminders, setSubs, testNotification,
+  return { on, ready, get info() { return info; }, saveFile, saveDoc, driveToken, driveClear, safetyCopy, lastCopy, onPause, notifState, setReminders, setSubs, testNotification,
     onShared, onSmsTap, onResume, askSms, readSms, statusBar, checkUpdate, installUpdate };
 })();

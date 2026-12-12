@@ -30,8 +30,14 @@ const Drive = (() => {
   }
 
   // Ask Google for an access token. Must be started from a tap (browsers block pop-ups otherwise).
-  async function getToken(interactive) {
+  // In the Android app Google's own Android sign-in is used, and it can refresh without a tap (quiet = never open a screen).
+  async function getToken(interactive, quiet) {
     if (tokenValid()) return st().token;
+    if (Native.on) {
+      const token = await Native.driveToken(!quiet);
+      put({ token, exp: Date.now() + 40 * 60e3, connected: true });   // Android hands out a token that may be part-used
+      return token;
+    }
     if (!configured()) throw new Error('Google Drive is not set up yet.');
     await loadGis();
     return new Promise((res, rej) => {
@@ -48,10 +54,11 @@ const Drive = (() => {
     });
   }
 
+  let quietRun = false;
   async function api(url, opts = {}, retry = true) {
-    const token = await getToken(false);
+    const token = await getToken(false, opts.quiet || quietRun);
     const r = await fetch(url, { ...opts, headers: { ...(opts.headers || {}), Authorization: 'Bearer ' + token } });
-    if (r.status === 401 && retry) { put({ token: null, exp: 0 }); return api(url, opts, false); }
+    if (r.status === 401 && retry) { if (Native.on) await Native.driveClear(token); put({ token: null, exp: 0 }); return api(url, opts, false); }
     if (!r.ok) throw new Error('Google Drive error ' + r.status);
     return r;
   }
@@ -81,7 +88,11 @@ const Drive = (() => {
     return (await r.json()).files || [];
   }
 
-  async function backup(data) {
+  async function backup(data, quiet) {
+    quietRun = !!quiet;
+    try { return await doBackup(data); } finally { quietRun = false; }
+  }
+  async function doBackup(data) {
     const fid = await folderId();
     const n = new Date(), p = (x) => String(x).padStart(2, '0');
     const name = `pocket-ledger-${n.getFullYear()}-${p(n.getMonth() + 1)}-${p(n.getDate())}_${p(n.getHours())}${p(n.getMinutes())}.json`;
@@ -101,7 +112,8 @@ const Drive = (() => {
 
   function disconnect() {
     const t = st().token;
-    if (t && window.google && google.accounts) try { google.accounts.oauth2.revoke(t, () => {}); } catch (_) {}
+    if (Native.on) Native.driveClear(t, true);
+    else if (t && window.google && google.accounts) try { google.accounts.oauth2.revoke(t, () => {}); } catch (_) {}
     localStorage.removeItem(LS);
   }
 
@@ -118,7 +130,7 @@ const Drive = (() => {
   // due = auto on, enough time passed (daily / weekly), something changed, and network allowed
   function due(data) {
     const s = st();
-    if (!configured() || !connected() || !autoOn() || !navigator.onLine) return false;
+    if (!configured() || !connected() || !autoOn() || !navigator.onLine || !data.txs.length) return false;
     if (wifiOnly() && onCellular()) return false;
     const gap = freq() === 'weekly' ? 6.5 * 24 * 3600e3 : 20 * 3600e3;
     const changed = data.txs.some(t => (t.utime || 0) > (s.lastBackup || 0)) || data.txs.length !== s.lastBackupTx;

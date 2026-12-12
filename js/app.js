@@ -1,7 +1,7 @@
 // Main app: screens (Home / Stats / Accounts / More) and the transaction editor.
 (() => {
   const { esc, $, $$, money, short, MONTHS, pad, isoDate, today, parseDate, dayLabel, splitEmoji, colorFor, toast, sheet } = UI;
-  const APP_VERSION = 44;   // bump together with CACHE in sw.js
+  const APP_VERSION = 45;   // bump together with CACHE in sw.js
   const now = new Date();
   const S = {
     tab: 'trans', y: now.getFullYear(), m: now.getMonth(),
@@ -1215,6 +1215,7 @@
     });
     const en = $('#empty-new', root); if (en) en.onclick = () => openEditor(null);
     const ea = $('#empty-acc', root); if (ea) ea.onclick = () => { S.tab = 'accounts'; render(); };
+    const eg = $('#empty-drive', root); if (eg) eg.onclick = openDrivePage;
     const er = $('#empty-restore', root); if (er) er.onclick = () => $('#file-restore').click();
     const imp = $('#empty-import', root); if (imp) imp.onclick = () => $('#file-import').click();
   }
@@ -1238,7 +1239,8 @@
       <button class="btn block" id="empty-acc">🏦 Set up my accounts</button>
       <p class="muted small">Already have data?</p>
       <button class="btn block" id="empty-import">Import from Money Manager (.mmbak)</button>
-      <button class="btn block" id="empty-restore">Restore a Pocket Ledger backup</button>
+      <button class="btn block" id="empty-drive">☁️ Restore from Google Drive</button>
+      <button class="btn block" id="empty-restore">Restore a Pocket Ledger backup file</button>
       <p class="muted small">In Money Manager: <b>More → Backup → Export</b>, then pick that file here.</p></div>`;
   }
 
@@ -1521,9 +1523,9 @@
     return `<header class="top"><h1>More</h1></header>
       ${d.settings.lastSync ? syncCard : ''}
       <div class="menu">
-        ${Native.on ? '' : `<button id="m-drive">${Icons.tile('cloud', 'menu-ic')}<span>Google Drive backup<small>${esc(driveStatus())}</small></span></button>`}
+        <button id="m-drive">${Icons.tile('cloud', 'menu-ic')}<span>Google Drive backup<small>${esc(driveStatus())}</small></span></button>
         ${Native.info.sms ? `<button id="m-sms">${Icons.tile('chat', 'menu-ic', 22, '📩')}<span>Read bank SMS<small>${smsSt().on && Native.info.smsAllowed ? 'On · new bank SMS show up on Home' : 'Off · tap to turn on'}</small></span></button>` : ''}
-        <button id="m-export">${Icons.tile('download', 'menu-ic')}<span>Save backup file<small>${Native.on ? 'Save all your data as a .json file (Drive, Files…)' : 'Download all your data as a .json file'}</small></span></button>
+        <button id="m-export">${Icons.tile('download', 'menu-ic')}<span>Save backup file<small>${Native.on ? 'Keep a .json file on this phone, or send it' : 'Download all your data as a .json file'}</small></span></button>
         <button id="m-restore">${Icons.tile('restore', 'menu-ic')}<span>Restore backup file<small>Load a .json backup made by this app</small></span></button>
         ${Tidy.needed(d) ? `<button id="m-tidy">${Icons.tile('wand', 'menu-ic')}<span>Tidy up categories<small>Simpler, cleaner categories — see every change first</small></span></button>` : ''}
         <button id="m-subs">${Icons.tile('ticket', 'menu-ic', 22, '🔁')}<span>Subscriptions<small>${subList().length ? `${subList().length} tracked · next: ${esc((() => { const n = subList().map(s => [subDue(s), s.name]).sort()[0]; return n[1] + ', ' + dayLabel(n[0]); })())}` : 'Monthly bills, with a reminder the day before'}</small></span></button>
@@ -1545,12 +1547,17 @@
     if (!Drive.connected()) return 'Not signed in · back up to your own Google Drive';
     return 'Last backup: ' + fmtWhen(Drive.info().lastBackup) + (Drive.autoOn() ? ` · Auto ${Drive.freq()}` : '');
   }
+  let driveBusy = false;
   async function driveBackup(quiet) {
+    if (driveBusy) return;
+    if (!D().txs.length) { if (!quiet) toast('Nothing to back up yet'); return; }
+    driveBusy = true;
     try {
       if (!quiet) toast('Backing up to Google Drive…');
-      await Drive.backup(D());
+      await Drive.backup(D(), quiet);
       toast('Backed up to Google Drive ✓');
     } catch (err) { if (!quiet) toast('Backup failed: ' + err.message); else console.warn('auto backup', err); }
+    driveBusy = false;
     if (S.tab === 'more') render();
     if (drivePaint) drivePaint();
   }
@@ -1587,7 +1594,12 @@
         const bindPage = () => {
           const q = (s) => el.querySelector(s);
           if (q('#dp-in')) q('#dp-in').onclick = async () => {
-            try { await Drive.getToken(true); toast('Signed in ✓'); await driveBackup(); } catch (err) { toast(err.message); }
+            const b = q('#dp-in'); b.disabled = true;
+            try {
+              await Drive.getToken(true); toast('Signed in ✓'); paint(); render();
+              // a new phone with backups waiting in Drive: offer them instead of backing up an empty app
+              if (D().txs.length) await driveBackup(); else if ((await Drive.list()).length) await driveRestore();
+            } catch (err) { toast(err.message); }
             paint();
           };
           if (q('#dp-out')) q('#dp-out').onclick = async () => {
@@ -1625,6 +1637,7 @@
   // (a tap is needed so Google can refresh the sign-in if it expired)
   function armAutoBackup() {
     if (!Drive.due(D())) return;
+    if (Native.on) return void setTimeout(() => { if (Drive.due(D())) driveBackup(true); }, 2500);   // Android needs no tap
     const go = () => { document.removeEventListener('pointerup', go, true); if (Drive.due(D())) driveBackup(true); };
     document.addEventListener('pointerup', go, true);
   }
@@ -1737,9 +1750,22 @@
     if (Native.on) Native.statusBar(t === 'dark', t === 'dark' ? '#191513' : '#f5eee6');
   }
   applyTheme();
+  // Android: the file is saved on the phone first; sending it somewhere is a choice, not the only way
+  async function saveOnPhone(blob, name) {
+    const saved = await Native.saveDoc(await blob.text(), name);
+    if (!saved) return saveBlob(blob, name);
+    sheet(`<div class="sheet-body"><h3>✅ Backup file saved</h3>
+      <p class="muted">It is on this phone: <b>Files → Documents → Pocket Ledger</b><br><small>${esc(saved)}</small></p>
+      <button class="btn block" data-a="drive">☁️ Google Drive backup</button>
+      <button class="btn block" data-a="send">📤 Send the file</button>
+      <button class="btn primary block" data-a="ok">Done</button></div>`, { onMount: (el, close) => {
+        const on = (a, fn) => { el.querySelector(`[data-a=${a}]`).onclick = () => { close(); if (fn) setTimeout(fn, 260); }; };
+        on('ok'); on('send', () => saveBlob(blob, name)); on('drive', openDrivePage);
+      } });
+  }
   async function exportJson() {
     const blob = new Blob([JSON.stringify(D())], { type: 'application/json' });
-    if (Native.on) return saveBlob(blob, `pocket-ledger-backup-${today()}.json`);
+    if (Native.on) return saveOnPhone(blob, `pocket-ledger-backup-${today()}.json`);
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
     a.download = `pocket-ledger-backup-${today()}.json`;
