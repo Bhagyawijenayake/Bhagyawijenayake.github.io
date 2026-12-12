@@ -1,7 +1,7 @@
 // Main app: screens (Home / Stats / Accounts / More) and the transaction editor.
 (() => {
   const { esc, $, $$, money, short, MONTHS, pad, isoDate, today, parseDate, dayLabel, splitEmoji, colorFor, toast, sheet } = UI;
-  const APP_VERSION = 57;   // bump together with CACHE in sw.js
+  const APP_VERSION = 58;   // bump together with CACHE in sw.js
   const now = new Date();
   const S = {
     tab: 'trans', y: now.getFullYear(), m: now.getMonth(),
@@ -3181,6 +3181,8 @@
     if (S.tab !== 'trans' || S.page !== 'home') { goPage('home'); return true; }
     toast('Press back again to exit'); return 'exit-next';
   });
+
+  Native.onBack(UI.nativeBack);
 
   Store.load().then(() => {
     // open on the month with the latest data if current month is empty

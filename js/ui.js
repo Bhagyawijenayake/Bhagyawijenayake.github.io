@@ -94,6 +94,16 @@ const UI = (() => {
     while (stack.length < 2) { stack.push({ guard: true }); history.pushState({ guard: true }, ''); }
   }, true);
   function onRootBack(fn) { rootBack = fn; }
+  // In the Android app Back comes straight from the phone, so the history steps are not needed:
+  // hide the keypad / close the top sheet / go Home, and on Home a second Back within 2.5 s leaves the app.
+  let exitAt = 0;
+  document.addEventListener('click', () => { exitAt = 0; }, true);
+  function nativeBack(exit) {
+    const top = $$('#sheet-root .sheet-wrap').filter(w => !w._gone).pop();
+    if (top) { exitAt = 0; if (!(top._back && top._back())) top._close(); return; }
+    if (exitAt && Date.now() - exitAt < 2500) { exitAt = 0; exit(); return; }
+    exitAt = rootBack && rootBack() === 'exit-next' ? Date.now() : 0;
+  }
 
   function confirm(title, msg, okLabel = 'OK', danger = false) {
     return new Promise(res => {
@@ -166,6 +176,6 @@ const UI = (() => {
     return `<svg viewBox="0 0 ${W} ${H}" class="bars">${g}</svg>`;
   }
 
-  return { onRootBack, esc, $, $$, money, short, MONTHS, DAYS, pad, isoDate, today, parseDate, dayLabel, splitEmoji,
+  return { onRootBack, nativeBack, esc, $, $$, money, short, MONTHS, DAYS, pad, isoDate, today, parseDate, dayLabel, splitEmoji,
            colorFor, toast, sheet, confirm, prompt, donut, bars };
 })();

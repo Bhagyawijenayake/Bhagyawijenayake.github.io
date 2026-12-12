@@ -145,6 +145,8 @@ const Native = (() => {
   }
   // tapped the "New bank SMS" notification (full version only)
   function onSmsTap(cb) { const pn = P('PocketNative'); if (pn) pn.addListener('smsTap', cb); }
+  // the phone's Back button: without a listener Capacitor only goes back in the page and never leaves the app
+  function onBack(cb) { const a = P('App'); if (a) a.addListener('backButton', () => cb(() => a.exitApp())); }
   function onResume(cb) { const a = P('App'); if (a) a.addListener('resume', cb); }
 
   // ---- bank SMS inbox (full version only; the Google Play version has no SMS permission) ----
@@ -179,6 +181,6 @@ const Native = (() => {
     const pn = P('PocketNative'); if (pn) pn.setBarColor({ color }).catch(() => {});
   }
 
-  return { getPic, on, ready, get info() { return info; }, saveFile, saveDoc, driveToken, driveClear, safetyCopy, lastCopy, onPause, notifState, setReminders, setSubs, testNotification,
+  return { getPic, onBack, on, ready, get info() { return info; }, saveFile, saveDoc, driveToken, driveClear, safetyCopy, lastCopy, onPause, notifState, setReminders, setSubs, testNotification,
     onShared, onSmsTap, onResume, askSms, readSms, statusBar, checkUpdate, installUpdate };
 })();
