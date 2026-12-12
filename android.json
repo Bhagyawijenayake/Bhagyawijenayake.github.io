@@ -1,8 +1,8 @@
 {
   "test": {
-    "versionCode": 50,
-    "versionName": "50",
-    "url": "https://github.com/Bhagyawijenayake/Bhagyawijenayake.github.io/releases/download/android-v50/Pocket-Ledger-TEST.apk",
-    "notes": "Scan messages: see and change the shop (ChatGPT, PickMe, Uber...) and tags on each message before you add it."
+    "versionCode": 51,
+    "versionName": "51",
+    "url": "https://github.com/Bhagyawijenayake/Bhagyawijenayake.github.io/releases/download/android-v51/Pocket-Ledger-TEST.apk",
+    "notes": "Reads BOC messages and Commercial Bank cash deposits, ATM withdrawals and Facebook ads. Balance check works for any bank that sends the balance."
   }
 }

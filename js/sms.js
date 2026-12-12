@@ -48,7 +48,7 @@ const Sms = (() => {
 
   // shop names the way people say them ("ANTHROPIC* CLAUDE SUB SAN FRANCISCO US" → Claude)
   const NICE = [[/anthropic|claude/i, 'Claude'], [/openai|chatgpt/i, 'ChatGPT'], [/\bsuno\b/i, 'Suno'], [/midjourney/i, 'Midjourney'], [/elevenlabs/i, 'ElevenLabs'],
-    [/higgsfield/i, 'Higgsfield'], [/netflix/i, 'Netflix'], [/spotify/i, 'Spotify'], [/youtube/i, 'YouTube'], [/canva/i, 'Canva'], [/apple\.com|itunes|icloud/i, 'Apple'], [/google/i, 'Google'], [/pick\s*me\s*food/i, 'PickMe Food'], [/pick\s*me/i, 'PickMe'], [/uber\s*eats/i, 'Uber Eats'], [/\buber\b/i, 'Uber']];
+    [/higgsfield/i, 'Higgsfield'], [/netflix/i, 'Netflix'], [/spotify/i, 'Spotify'], [/youtube/i, 'YouTube'], [/canva/i, 'Canva'], [/apple\.com|itunes|icloud/i, 'Apple'], [/google/i, 'Google'], [/pick\s*me\s*food/i, 'PickMe Food'], [/pick\s*me/i, 'PickMe'], [/uber\s*eats/i, 'Uber Eats'], [/\buber\b/i, 'Uber'], [/facebk|facebook/i, 'Facebook ads']];
   function shopName(s) {
     const n = NICE.find(([re]) => re.test(s)); if (n) return n[1];
     return s.replace(/\s+[A-Z]{2}$/, '').replace(/\s+(?:colombo(?:\s*\d+)?|kandy|galle|negombo|san francisco|london|singapore|dublin|amsterdam|new york)$/i, '').replace(/\s*\*\s*/g, ' ').trim() || s.trim();
@@ -60,16 +60,34 @@ const Sms = (() => {
 
   const AMT = '(?:rs\\.?|lkr|රු\\.?)\\s*([\\d,]+(?:\\.\\d{1,2})?)';
 
+  // short form (BOC): "POS/ATM Transaction Rs 600.00 From A/C No XXXXXXX123. Balance available Rs …". From = money out, To = money in
+  const MOVE = new RegExp('^\\W*([A-Za-z][A-Za-z/ .&-]{1,40}?)\\s*' + AMT + '\\s+(from|to)\\s+(?:your\\s+)?a\\/c\\s*(?:no\\.?)?\\s*[0-9xX*-]*\\d\\s*(?:[.,]|$)', 'i');
+  // Commercial Bank: "We wish to confirm a CRM Deposit at 10:00 for Rs. 500.00 through … to your account 8*****1234"
+  const DEPOSIT = new RegExp('confirm\\s+an?\\s+([A-Za-z ]{0,20}?)\\s*deposit\\b.{0,30}?\\bfor\\s+' + AMT, 'i');
+  // "Withdrawal at Some Bank TOWN LK for LKR 500.00 on … from card ending #1234"
+  const CASHOUT = new RegExp('\\bwithdrawal\\s+at\\s+(.+?)\\s+for\\s+' + AMT, 'i');
+  const isMove = (t) => { t = String(t || '').replace(/\s+/g, ' ').trim(); return MOVE.test(t) || DEPOSIT.test(t) || CASHOUT.test(t); };
+  // the bank's own balance in the SMS, however it is written (Av_Bal, Avl Bal, Balance available…). Not a card limit or a debt.
+  function balanceIn(t) {
+    if (/credit card|\blimit\b|outstanding|\bmin(?:imum|\.)?\s+bal/i.test(t)) return null;
+    const m = t.match(/\bav[a-z]*[\s._]*bal[a-z]*[^\d]{0,14}([\d,]+\.\d{2})/i) || t.match(/\bbal[a-z]*[^\d]{0,24}?([\d,]+\.\d{2})/i) || t.match(/\b(?:av[a-z]*[\s._]*)?bal[a-z]*[^\d]{0,20}(?:rs\.?|lkr)\s*([\d,]+)\b/i);
+    return m ? num(m[1]) : null;
+  }
+
   function parse(text, sender) {
     const r = read(text);
     if (r && sender && BANKS.some(([re]) => re.test(sender))) r.sourceBank = sender;
     return r;
   }
+  function atmFee(r) {
+    const left = +(r.amount % 100).toFixed(2);
+    if (left > 0 && left <= 50 && r.amount > 100) { r.fee = left; r.amount = +(r.amount - left).toFixed(2); }
+  }
   function read(text) {
     const t = String(text || '').replace(/\s+/g, ' ').trim();
     if (!t) return null;
     // log-in alerts and OTP codes are not money
-    if (/\bOTP\b|one[- ]time (?:password|pin)|logged in to|log-?in alert/i.test(t) && !/debited|credited|transfer successful|has been authori[sz]ed/i.test(t)) return null;
+    if (/\bOTP\b|one[- ]time (?:password|pin)|logged in to|log-?in alert|\b(?:use|enter)\s+(?:the\s+|this\s+)?code\b/i.test(t) && !/debited|credited|transfer successful|has been authori[sz]ed/i.test(t)) return null;
     if (declined(t)) return null;
     const r = { date: findDate(t), time: findTime(t), sourceBank: null, toBank: null, note: '' };
 
@@ -79,9 +97,23 @@ const Sms = (() => {
       const cur = /^(?:rs\.?|lkr)$/i.test(card[2]) ? 'LKR' : card[2].toUpperCase(), n = num(card[3]);
       if (!(n > 0)) return null;
       r.type = 'expense'; r.card = cardNumber(t); r.note = shopName(card[1]); r.amount = n;
+      const cb = balanceIn(t); if (cb != null) r.balanceAfter = cb;
       if (/dear cardholder/i.test(t)) r.sourceBank = 'Commercial Bank';
       // paid in dollars etc.: the rupees are only known from the bank app, so the amount stays empty
       if (cur !== 'LKR') { r.fx = cur + ' ' + n.toFixed(2); r.amount = 0; }
+      return r;
+    }
+
+    const dep = t.match(DEPOSIT), co = t.match(CASHOUT);
+    if (dep && num(dep[2]) > 0) {
+      r.type = 'income'; r.amount = num(dep[2]); r.sourceBank = 'Commercial Bank'; r.note = (dep[1].trim() + ' deposit').trim();
+      if (/\b(crm|cdm|cash)\b/i.test(dep[1])) { r.cashIn = true; r.note = 'Cash deposit'; }
+      const b = balanceIn(t); if (b != null) r.balanceAfter = b;
+      return r;
+    }
+    if (co && num(co[2]) > 0) {   // the bank named here owns the cash machine, not your account
+      r.type = 'transfer'; r.atm = true; r.card = cardNumber(t); r.amount = num(co[2]); r.note = 'ATM'; r.atmAt = co[1]; r.sourceBank = 'Commercial Bank'; atmFee(r);
+      const b = balanceIn(t); if (b != null) r.balanceAfter = b;
       return r;
     }
 
@@ -94,6 +126,18 @@ const Sms = (() => {
     }
     if (/lpay|people'?s pay|your a\/c \d{3}-\d{4}\*+\d{2}|\bav_bal\b|call 1961/i.test(t)) r.sourceBank = "People's Bank";
     if (r.toBank) r.toBank = r.toBank.replace(/[\s-]+$/, '');
+
+    const mv = t.match(MOVE);
+    if (mv) {
+      const kind = mv[1].trim();
+      r.amount = num(mv[2]); if (!(r.amount > 0)) return null;
+      if (/to/i.test(mv[3])) { r.type = 'income'; if (/deposit|cheque|salary|interest/i.test(kind)) r.note = kind; }
+      else if (/transfer|\btfr\b|ceft|slips/i.test(kind)) { r.type = 'transfer'; r.debitOnly = true; }
+      else if (/withdraw|^atm\b/i.test(kind)) { r.type = 'transfer'; r.atm = true; r.note = 'ATM'; atmFee(r); }
+      else { r.type = 'expense'; if (/\batm\b/i.test(kind)) r.maybeCash = true; else if (!/^(pos|card|debit)?\s*(transaction|debit|purchase|payment)?$/i.test(kind)) r.note = kind; }
+      const b = balanceIn(t); if (b != null) r.balanceAfter = b;
+      return r;
+    }
 
     const debit = t.match(new RegExp('debited\\s+(?:by|with|for)?\\s*' + AMT, 'i')) || t.match(new RegExp(AMT + '\\s+(?:has been\\s+|was\\s+)?debited', 'i'));
     const credit = t.match(new RegExp('credited\\s+(?:by|with|for)?\\s*' + AMT, 'i')) || t.match(new RegExp(AMT + '\\s+(?:has been\\s+|was\\s+)?credited', 'i'));
@@ -115,9 +159,7 @@ const Sms = (() => {
       // cash machine: bank → cash. The SMS amount includes the charge (25005 = 25000 cash + 5; another bank's ATM = + 30).
       // ATMs only give 100s, so what is left over is the charge.
       else if (/\(\s*ATM\b|ATM\s+(?:cash\s+)?withdraw|cash\s+withdraw/i.test(t)) {
-        const left = +(r.amount % 100).toFixed(2);
-        r.type = 'transfer'; r.atm = true;
-        if (left > 0 && left <= 50 && r.amount > 100) { r.fee = left; r.amount = +(r.amount - left).toFixed(2); }
+        r.type = 'transfer'; r.atm = true; atmFee(r);
         r.note = r.note ? 'ATM · ' + r.note : 'ATM';
       }
     } else if (spent) {
@@ -129,8 +171,7 @@ const Sms = (() => {
       if (at) r.note = at[1].trim(); else if (paren && !/tfr|transfer|^pos$|lpay/i.test(paren[1].trim())) r.note = paren[1].trim();
     }
     if (!(r.amount > 0)) return null;
-    const bal = t.match(/(?:av_?bal|avl\.?\s*bal|available balance|bal)[^\d]{0,12}([\d,]+\.\d{2})/i);
-    if (bal) r.balanceAfter = num(bal[1]);
+    const bal = balanceIn(t); if (bal != null) r.balanceAfter = bal;
     return r;
   }
 
@@ -151,12 +192,12 @@ const Sms = (() => {
   // account numbers in the SMS, e.g. "A/C 000-1234****00" (masked) or "Account 1234567890"
   function numbers(t) {
     t = String(t || '').replace(/\s+/g, ' ');
-    const out = [];
+    const out = [], own = isMove(t);   // short form: the only number is yours, also after "To"
     const re = /(a\/c|acc(?:ount)?|ac|card)\s*(?:no\.?|number|ending(?:\s+with)?)?\s*[:#]?\s*([0-9xX*][0-9xX*\- ]{2,24}[0-9])/gi;
     let m;
     while ((m = re.exec(t))) {
       const before = t.slice(Math.max(0, m.index - 60), m.index);
-      const role = /\bto\b[^.]*$/i.test(before) ? 'to' : 'from';
+      const role = !own && /\bto\b[^.]*$/i.test(before) ? 'to' : 'from';
       out.push({ kind: m[1], mask: m[2].replace(/[\s-]/g, '').replace(/[xX]/g, '*'), role });
     }
     return out;
@@ -204,5 +245,5 @@ const Sms = (() => {
     if (l.length) return l;
     const a = accountFor(bankText, accounts); return a ? [a] : [];
   }
-  return { accountsFor, BANK_NAMES, bankBadge, bankName, ownTail, parse, declined, cardNumber, shopName, accountFor, accountByNumber, numbers, numberFits, toNumber };
+  return { isMove, accountsFor, BANK_NAMES, bankBadge, bankName, ownTail, parse, declined, cardNumber, shopName, accountFor, accountByNumber, numbers, numberFits, toNumber };
 })();

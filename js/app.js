@@ -1,7 +1,7 @@
 // Main app: screens (Home / Stats / Accounts / More) and the transaction editor.
 (() => {
   const { esc, $, $$, money, short, MONTHS, pad, isoDate, today, parseDate, dayLabel, splitEmoji, colorFor, toast, sheet } = UI;
-  const APP_VERSION = 50;   // bump together with CACHE in sw.js
+  const APP_VERSION = 51;   // bump together with CACHE in sw.js
   const now = new Date();
   const S = {
     tab: 'trans', y: now.getFullYear(), m: now.getMonth(),
@@ -125,7 +125,7 @@
   // ---------- SHOPS: the same shop is written in many ways ("chat gpt", "OPENAI *CHATGPT") ----------
   const SHOPS = [[/chat\s*-?gpt|open\s*-?ai\b/i, 'chatgpt', 'ChatGPT'], [/claude|anthropic/i, 'claude', 'Claude'], [/hig+s*f[ie]+ld/i, 'higgsfield', 'Higgsfield'], [/you\s*tube/i, 'youtube', 'YouTube'],
     [/netflix/i, 'netflix', 'Netflix'], [/spotify/i, 'spotify', 'Spotify'], [/\bsuno\b/i, 'suno', 'Suno'], [/\bcanva\b/i, 'canva', 'Canva'], [/\bicloud\b|apple\.com|itunes|app store/i, 'apple', 'Apple'], [/\bgoogle\b/i, 'google', 'Google'],
-    [/\bke+l+s\b/i, 'keells', 'Keells'], [/food\s*city/i, 'foodcity', 'Food City'], [/\bglomark\b/i, 'glomark', 'Glomark'], [/pick\s?me\b/i, 'pickme', 'PickMe'], [/uber\s*eats/i, 'ubereats', 'Uber Eats'], [/\buber\b(?!\s*fee)/i, 'uber', 'Uber'], [/\bslt\b/i, 'slt', 'SLT']];
+    [/\bke+l+s\b/i, 'keells', 'Keells'], [/food\s*city/i, 'foodcity', 'Food City'], [/\bglomark\b/i, 'glomark', 'Glomark'], [/pick\s?me\b/i, 'pickme', 'PickMe'], [/facebk|facebook\s*ads?\b|meta\s*ads?\b/i, 'facebookads', 'Facebook ads'], [/uber\s*eats/i, 'ubereats', 'Uber Eats'], [/\buber\b(?!\s*fee)/i, 'uber', 'Uber'], [/\bslt\b/i, 'slt', 'SLT']];
   const brandAt = new Map();
   const brand = (text) => { const s = String(text || ''); if (!s) return null; if (!brandAt.has(s)) brandAt.set(s, SHOPS.find(([re]) => re.test(s)) || null); return brandAt.get(s); };
   // the shop of an entry: from the note, else from a subcategory named like one
@@ -274,6 +274,7 @@
     [/dialog|mobitel|airtel|hutch|\bslt\b/i, /reload/, /internet|phone|mobile/, /communication/, /\bbills?\b|utilit/],
     [/hospital|asiri|nawaloka|durdans|hemas|channel/i, /hospital/, /doctor/, /health|medical/],
     [/pharm|osu\s*sala|healthguard|medic/i, /medicine|pharma/, /health|medical/],
+    [/facebk|facebook\s*ads?\b|google\s*ads\b/i, /advert|marketing|\bads\b/, /business|side hustle|freelance/],
     [/openai|chatgpt|claude|anthropic|suno|midjourney|elevenlabs|higgsfield/i, /\bai\b/, /subscription|software/],
     [/netflix|spotify|google|apple|youtube|canva|icloud/i, /streaming/, /subscription/, /entertain|\bfun\b/],
     [/kfc|pizza|mcdonald|burger|domino|cafe|caf\u00e9|restaurant|bakery|hotel|java lounge|barista/i, /restaurant/, /eating out|dining/, /^food/],
@@ -330,8 +331,9 @@
   function ownLearn(draft, id) {
     const a = Store.account(id), tail = draft.accAsk && draft.accAsk.key.split('|').pop(); if (!draft.accAsk || !a) return;
     D().settings.smsAcc = Object.assign({}, D().settings.smsAcc, { [draft.accAsk.key]: id });
-    if (!draft.cardNo && tail.length >= 4 && !a.acctNo) { a.acctNo = tail; a.utime = Date.now(); }
+    if (!draft.cardNo && tail.length >= 3 && !a.acctNo) { a.acctNo = tail; a.utime = Date.now(); }
   }
+  const lastPurse = () => (D().settings.smsMap || {}).ATM;   // the cash account of your last ATM withdrawal
   const noBank = () => (localStorage.getItem('noBank') || '').split('|');
   function smsToDraft(text, fallbackDate, sender) {
     const r = Sms.parse(text, sender); if (!r) return null;
@@ -345,11 +347,17 @@
     if (r.type === 'income' && /^(ceft|slips|tfr|transfer|lpay)$/i.test(draft.note)) draft.note = '';   // the bank's word for a transfer, not a name
     if (r.card) draft.cardNo = r.card;
     if (r.debitOnly) draft.debitOnly = true;
+    if (r.maybeCash && !draft.banner) draft.banner = '📩 Card payment from your bank SMS. Pick a category, then Save. If it was cash from an ATM, tap Transfer and pick your cash account in "To".';
     if (r.fx) {   // paid in dollars: you type the rupees
       draft.fx = r.fx; draft.note = `${r.note} · ${r.fx}`;
       draft.banner = `💵 ${r.note} took ${r.fx}. Check the rupee amount in your bank app, type it here, then Save.`;
     }
-    if (r.atm) {
+    const otherAtm = r.atmAt && Sms.bankName(r.atmAt) && Sms.bankName(r.atmAt) !== Sms.bankName(r.sourceBank);
+    // cash put into your bank at a machine: from your cash account. Not sure which account it is: stays "money in"
+    const purse = r.cashIn && from && (accs.find(a => !a.hidden && !isPerson(a) && !isSavings(a) && a.id === lastPurse()) || accs.find(a => !a.hidden && !isPerson(a) && !isSavings(a) && /\bcash\b/i.test(a.name) && !Sms.bankBadge(a.name)));
+    if (purse) {
+      Object.assign(draft, { type: 'transfer', accountId: purse.id, toAccountId: from.id, cashIn: true, feeKnown: true, banner: `💵 Cash you put into ${accLabel(from)}. If someone else put it in, tap Income. Then Save.` });
+    } else if (r.atm) {
       // cash withdrawal: into the cash account you picked last time, else the everyday cash one (not "Cash saving")
       const map = D().settings.smsMap || {}, grp = (a) => (D().groups.find(g => g.id === a.groupId) || {}).name || '';
       const cash = accs.filter(a => !a.hidden && !a.person && !isSavings(a) && !/sav/i.test(a.name) && (!from || a.id !== from.id));
@@ -361,8 +369,8 @@
       const last = map.ATM && cash.find(a => a.id === map.ATM);
       const to = last || cash.find(a => /\bcash\b/i.test(a.name)) || cash.find(a => /\b(cash|wallet)\b/i.test(grp(a) + ' ' + a.name));
       if (to) draft.toAccountId = to.id;
-      draft.toNo = 'ATM'; draft.feeKnown = true;
-      draft.banner = '🏧 Cash withdrawal from your bank SMS' + (r.fee ? ` (bank charge Rs ${r.fee})` : '') + (!draft.accountId ? '. Pick your bank in "From" (add it in Accounts if it is missing), then Save.' : to ? '. Check it, tap Save.' : '. Pick your cash account in "To", then Save.');
+      draft.toNo = 'ATM'; draft.feeKnown = !otherAtm;
+      draft.banner = '🏧 Cash withdrawal from your bank SMS' + (r.fee ? ` (bank charge Rs ${r.fee})` : '') + (!draft.accountId ? '. Pick your bank in "From" (add it in Accounts if it is missing), then Save.' : to ? '. Check it, tap Save.' : '. Pick your cash account in "To", then Save.') + (otherAtm ? ` This was a ${Sms.bankName(r.atmAt)} machine: if your bank took a fee, type it in Transfer fee.` : '');
     } else if (r.type === 'transfer') {
       // the account number it went to: a number you used before → that account (your own savings account, or a person you lend to)
       const no = Sms.toNumber(text), map = D().settings.smsMap || {};
@@ -372,13 +380,15 @@
       if (no) { draft.toNo = no; if (!to) draft.banner = `📩 Transfer to ${r.toBank ? r.toBank + ' ' : ''}account ${no}. Pick where it went in "To" (your own account, or a person if you lent it). I'll remember this number next time.`; }
       if (r.debitOnly) draft.banner = '📩 Bank transfer from your bank SMS. Pick where it went in "To"' + (r.amount > 25 ? ' (the amount may include a Rs 25 fee)' : '') + ', then Save.';
     }
-    draft.dupe = D().txs.some(t => t.date === draft.date && Math.abs(t.amount - r.amount) < 0.01 && (!from || t.accountId === from.id) && t.type === r.type)
+    draft.dupe = draft.cashIn ? D().txs.some(t => t.date === draft.date && Math.abs(t.amount - r.amount) < 0.01 && (t.toAccountId === from.id || (t.type === 'income' && t.accountId === from.id)))
+      : D().txs.some(t => t.date === draft.date && Math.abs(t.amount - r.amount) < 0.01 && (!from || t.accountId === from.id) && t.type === r.type)
       // the "debited Rs. 16025 (LPAY TFR)" SMS of a transfer you already added from the "Fund transfer" SMS
       || (r.debitOnly && D().txs.some(t => t.type === 'transfer' && t.date === draft.date && (!from || t.accountId === from.id) && r.amount - t.amount >= 0 && r.amount - t.amount <= 500));
     // a card payment you typed in yourself, maybe a few days off or rounded
-    if (r.card && !draft.dupe) draft.dupe = D().txs.some(t => t.type === 'expense' && Math.abs(dayGap(t.date, draft.date)) <= 5 && (!from || t.accountId === from.id)
+    if (r.card && r.type === 'expense' && !draft.dupe) draft.dupe = D().txs.some(t => t.type === 'expense' && Math.abs(dayGap(t.date, draft.date)) <= 5 && (!from || t.accountId === from.id)
       && (r.fx ? t.date === draft.date && t.note === draft.note : Math.abs(t.amount - r.amount) < 1));
     if (r.fx && draft.dupe) draft.banner = `💵 ${r.note} ${r.fx} · looks already added! You can close this.`;
+    if ((r.maybeCash || draft.cashIn) && draft.dupe) draft.banner = '📩 This looks already added! You can close this.';
     if (r.atm && draft.dupe) draft.banner = '🏧 Cash withdrawal · looks already added! You can close this.';
     if (r.debitOnly && draft.dupe) draft.banner = '📩 This is the bank\'s "debited" SMS for a transfer you already added (amount + fee). You can close this.';
     return draft;
@@ -473,7 +483,7 @@
   // ---------- SCAN MESSAGES: many bank SMS → tick the ones you want → add them together ----------
   // a real money message, not an advert or a bill reminder
   function smsIsMoney(m) {
-    const hard = /\b(debited|credited|authori[sz]ed|withdraw\w*|deposited)\b/i.test(m.body);
+    const hard = Sms.isMove(m.body) || /\b(debited|credited|authori[sz]ed|withdraw\w*|deposited)\b/i.test(m.body);
     if (!hard && (!/\b(transfer\w*|purchase)\b/i.test(m.body) || /% ?off|\boffers?\b|discount|cash\s?back|\bwin\b|apply now|t&c/i.test(m.body))) return false;
     const r = Sms.parse(m.body, m.from); if (!r) return false;
     return !!(r.card || Sms.bankName(r.sourceBank) || (hard && /\ba\/c\b|\bacc(?:oun)?t\b|\bac\b|\bcard\b/i.test(m.body)));
@@ -483,7 +493,7 @@
     let list = smsPairs(raw.filter(smsIsMoney).map(smsEntry).filter(x => x.draft && (x.draft.amount > 0 || x.draft.fx)));
     // money sent from one of your banks to another = two SMS (out of one, into the other). Keep the transfer only.
     const gone = new Set();
-    for (const t of list.filter(x => x.draft.type === 'transfer' && x.draft.toNo !== 'ATM')) {
+    for (const t of list.filter(x => x.draft.type === 'transfer' && x.draft.toNo !== 'ATM' && !x.draft.cashIn)) {
       const c = list.find(y => !gone.has(y) && y.draft.type === 'income' && y.draft.amount === t.draft.amount && y.draft.accountId && y.draft.accountId !== t.draft.accountId
         && (!t.draft.toAccountId || t.draft.toAccountId === y.draft.accountId) && Math.abs(y.at - t.at) < 24 * 3600e3);
       if (!c) continue;
@@ -581,7 +591,7 @@
         t.categoryId = r.categoryId; const g = r.tagsSet ? r.tags : autoTags(t.note, t.categoryId); if (g.length || r.tagsSet) t.tags = g;
         if (r.type === 'expense') { const v = catNw(r.categoryId); if (v) t.nw = v; }
       }
-      if (r.cardNo && r.type === 'expense' && !d.accounts.some(a => cardsOf(a).includes(r.cardNo))) { const a = Store.account(t.accountId); a.cardNo = [...cardsOf(a), r.cardNo].join(', '); }
+      if (r.cardNo && (r.type === 'expense' || r.toNo === 'ATM') && !d.accounts.some(a => cardsOf(a).includes(r.cardNo))) { const a = Store.account(t.accountId); a.cardNo = [...cardsOf(a), r.cardNo].join(', '); }
       out.push(t); made.push(t);
       if (r.fee > 0) {
         const c = await feeCategory();
@@ -634,7 +644,7 @@
       const tagsOf = (d) => { if (d.tagsSet) return d.tags; const k = d.note + '|' + d.categoryId; if (!auto.has(k)) auto.set(k, autoTags(d.note, d.categoryId)); return auto.get(k); };
       const row = (x) => {
         const d = x.draft, i = list.indexOf(x), miss = smsMissing(d), a = Store.account(d.accountId), b = Store.account(d.toAccountId);
-        const title = d.toNo === 'ATM' ? '🏧 Cash withdrawal' : d.type === 'transfer' ? '🔁 Transfer' : d.note ? esc(shopOf(d.note)) : d.type === 'income' ? 'Money in' : 'Payment';
+        const title = d.toNo === 'ATM' ? '🏧 Cash withdrawal' : d.cashIn && d.type === 'transfer' ? '💵 Cash deposit' : d.type === 'transfer' ? '🔁 Transfer' : d.note ? esc(shopOf(d.note)) : d.type === 'income' ? 'Money in' : 'Payment';
         const chip = (k, txt, need) => `<button class="chip sc-chip ${need ? 'need' : ''}" data-set="${k}" data-i="${i}">${txt}</button>`;
         const acc = chip('acc', a ? accName(a) : d.newBank ? `${esc(d.newBank)} <small>new</small>` : 'Pick account', !a && !d.newBank);
         return `<div class="card scan-item ${x.on ? 'on' : ''}">
@@ -1014,7 +1024,7 @@
   function noteBal(text, ms, sender) {
     const r = Sms.parse(text, sender); if (!r || r.balanceAfter == null) return false;
     const a = ownAccount(r, text).acc; if (!a) return false;
-    const w = new Date(ms || Date.now()), at = r.date ? r.date + ' ' + (r.time || '00:00') : isoDate(w) + ' ' + pad(w.getHours()) + ':' + pad(w.getMinutes());
+    const w = new Date(ms || Date.now()), at = r.date ? r.date + ' ' + (r.time || '00:00') : isoDate(w) + ' ' + [w.getHours(), w.getMinutes(), w.getSeconds()].map(pad).join(':');   // no time in the SMS: when it arrived
     const all = D().settings.bankBal = D().settings.bankBal || {}, old = all[a.id];
     if (old && (old.at > at || (old.at === at && old.bal === r.balanceAfter))) return false;
     all[a.id] = { bal: r.balanceAfter, at }; return true;
@@ -1039,7 +1049,7 @@
     const low = x.diff < 0, gap = money(Math.abs(x.diff));
     const twice = D().txs.filter(t => t.date <= x.day && dayGap(t.date, x.day) <= 60 && Math.abs(Store.effect(t, id) + x.diff) < 0.01).sort(sortTx).slice(0, 3);
     sheet(`<div class="sheet-body"><h3>⚖️ ${esc(x.a.name)}</h3>
-      <div class="bal-rows"><div><span>Bank SMS <small>${esc(dayLabel(x.day))} ${esc(x.b.at.slice(11))}</small></span><b>${money(x.b.bal, false)}</b></div>
+      <div class="bal-rows"><div><span>Bank SMS <small>${esc(dayLabel(x.day))} ${esc(x.b.at.slice(11, 16))}</small></span><b>${money(x.b.bal, false)}</b></div>
         <div><span>This app <small>up to that day</small></span><b>${money(x.app, false)}</b></div>
         <div><span>Difference</span><b class="${low ? 'exp' : 'inc'}">${low ? '−' : '+'}${money(Math.abs(x.diff), false)}</b></div></div>
       <p class="small">${low ? `The bank has ${gap} less. You may have missed a payment or a bank charge, or added money in twice.` : `The bank has ${gap} more. You may have missed money coming in, or added a payment twice.`}</p></div>
@@ -2642,7 +2652,7 @@
         }
         if (draft && draft.accAsk && !editing) { ownLearn(draft, out.accountId); await Store.save(); }
         // first SMS from this card: remember which account it belongs to
-        if (draft && draft.cardNo && out.type === 'expense' && !editing && !cardsOf(Store.account(out.accountId)).includes(draft.cardNo)) {
+        if (draft && draft.cardNo && (out.type === 'expense' || (out.type === 'transfer' && draft.toNo === 'ATM')) && !editing && !cardsOf(Store.account(out.accountId)).includes(draft.cardNo)) {
           D().accounts.forEach(a => { if (cardsOf(a).includes(draft.cardNo)) a.cardNo = cardsOf(a).filter(c => c !== draft.cardNo).join(', '); });
           const ca = Store.account(out.accountId); ca.cardNo = [...cardsOf(ca), draft.cardNo].join(', '); await Store.save();
           toast(`Saved · card ••${draft.cardNo} = ${ca.name} from now on`);
