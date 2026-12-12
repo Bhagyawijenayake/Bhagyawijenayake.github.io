@@ -1,8 +1,8 @@
 {
   "test": {
-    "versionCode": 48,
-    "versionName": "48",
-    "url": "https://github.com/Bhagyawijenayake/Bhagyawijenayake.github.io/releases/download/android-v48/Pocket-Ledger-TEST.apk",
-    "notes": "Real bank logos (tap Show in Accounts), or your own picture for any account."
+    "versionCode": 49,
+    "versionName": "49",
+    "url": "https://github.com/Bhagyawijenayake/Bhagyawijenayake.github.io/releases/download/android-v49/Pocket-Ledger-TEST.apk",
+    "notes": "Pick a bank from a list when you add an account, icons for accounts, shop logos, make an old entry a subscription, see one shop only, hide the savings card."
   }
 }

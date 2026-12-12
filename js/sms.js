@@ -18,6 +18,11 @@ const Sms = (() => {
     [/pan\s*asia/i, ['pan asia', 'panasia']],
     [/union\s*bank/i, ['union']],
     [/\bnsb\b|national savings/i, ['nsb']],
+    [/amana\s*bank/i, ['amana']],
+    [/\bhsbc\b/i, ['hsbc']],
+    [/cargills\s*bank/i, ['cargills bank']],
+    [/standard\s*chartered/i, ['standard chartered']],
+    [/\bsdb\b|sanasa/i, ['sdb', 'sanasa']],
   ];
 
   function findDate(t) {
@@ -179,14 +184,25 @@ const Sms = (() => {
   }
 
   // the bank's full name, for a new account
-  const BANK_NAMES = ["People's Bank", 'Commercial Bank', 'BOC', 'Sampath Bank', 'HNB', 'Seylan Bank', 'NDB', 'Nations Trust Bank', 'DFCC', 'Pan Asia Bank', 'Union Bank', 'NSB'];
+  const BANK_NAMES = ["People's Bank", 'Commercial Bank', 'BOC', 'Sampath Bank', 'HNB', 'Seylan Bank', 'NDB', 'Nations Trust Bank', 'DFCC', 'Pan Asia Bank', 'Union Bank', 'NSB', 'Amana Bank', 'HSBC', 'Cargills Bank', 'Standard Chartered', 'SDB Bank'];
   const bankName = (s) => { const i = s ? BANKS.findIndex(([re]) => re.test(s)) : -1; return i < 0 ? '' : BANK_NAMES[i]; };
   // the visible end of your own account number in the SMS
   const ownTail = (text) => { const n = numbers(text).find(x => x.role === 'from' && !/card/i.test(x.kind)); return n ? (n.mask.match(/(\d+)$/) || [])[1] || '' : ''; };
 
   // a simple badge for each bank: short name, card colour, text colour (no logos)
   const BADGE = [['PB', '#f2b71b', '#7a1420'], ['CB', '#1f6fb8', '#fff'], ['BOC', '#f5c01f', '#2b2b2b'], ['SB', '#ee7623', '#fff'], ['HNB', '#1d3f7c', '#ffd24a'], ['SEY', '#d3232f', '#fff'],
-    ['NDB', '#a3202c', '#fff'], ['NTB', '#1b4f8f', '#fff'], ['DFCC', '#c21f2d', '#fff'], ['PAB', '#2a5ca8', '#fff'], ['UB', '#1c84c6', '#fff'], ['NSB', '#c8542a', '#fff']];
-  const bankBadge = (s) => { const i = s ? BANKS.findIndex(([re]) => re.test(s)) : -1; return i < 0 ? null : { text: BADGE[i][0], bg: BADGE[i][1], fg: BADGE[i][2] }; };
-  return { bankBadge, bankName, ownTail, parse, declined, cardNumber, shopName, accountFor, accountByNumber, numbers, numberFits, toNumber };
+    ['NDB', '#a3202c', '#fff'], ['NTB', '#1b4f8f', '#fff'], ['DFCC', '#c21f2d', '#fff'], ['PAB', '#2a5ca8', '#fff'], ['UB', '#1c84c6', '#fff'], ['NSB', '#c8542a', '#fff'],
+    ['AB', '#0f7a5a', '#fff'], ['HSBC', '#c8102e', '#fff'], ['CGB', '#b5202c', '#fff'], ['SC', '#1c6fb5', '#fff'], ['SDB', '#1f7a3d', '#fff']];
+  const bankAt = new Map();   // name → which bank, kept because lists ask for it hundreds of times
+  const bankIdx = (s) => { if (!s) return -1; if (!bankAt.has(s)) bankAt.set(s, BANKS.findIndex(([re]) => re.test(s))); return bankAt.get(s); };
+  const bankBadge = (s) => { const i = bankIdx(s); return i < 0 ? null : { text: BADGE[i][0], bg: BADGE[i][1], fg: BADGE[i][2] }; };
+  // every account of the bank in the SMS (one person can have several at the same bank)
+  function accountsFor(bankText, accounts) {
+    const i = bankIdx(bankText); if (i < 0) { const a = accountFor(bankText, accounts); return a ? [a] : []; }
+    const word = (n) => BANKS[i][1].some(w => n.startsWith(w) && !/^[a-z]/.test(n.slice(w.length).replace(/^'?s\b/, '')));
+    const l = accounts.filter(a => !a.hidden && !a.person && (bankIdx(a.name) === i || (bankIdx(a.name) < 0 && word(a.name.toLowerCase().replace(/\s+/g, ' ')))));
+    if (l.length) return l;
+    const a = accountFor(bankText, accounts); return a ? [a] : [];
+  }
+  return { accountsFor, BANK_NAMES, bankBadge, bankName, ownTail, parse, declined, cardNumber, shopName, accountFor, accountByNumber, numbers, numberFits, toNumber };
 })();

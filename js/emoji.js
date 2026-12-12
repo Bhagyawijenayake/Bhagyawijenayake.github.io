@@ -14,3 +14,21 @@ self.BANK_LOGOS = {
   NTB: 'https://www.nationstrust.com/assets/images/fav/apple-touch-icon.png',
   NSB: 'https://www.nsb.lk/wp-content/themes/nsb/apple-touch-icon-144x144.png',
 };
+// Shop logos: the same idea, from each shop's own website, and only after the person turns them on.
+self.SHOP_LOGOS = {
+  chatgpt: 'https://openai.com/apple-icon.png',
+  claude: 'https://claude.ai/apple-touch-icon.png',
+  higgsfield: 'https://higgsfield.ai/icon.png',
+  youtube: 'https://www.youtube.com/img/favicon_144.png',
+  netflix: 'https://assets.nflxext.com/us/ffe/siteui/common/icons/nficon2016.png',
+  spotify: 'https://www.scdn.co/i/_global/touch-icon-144.png',
+  suno: 'https://suno.com/apple-touch-icon.png',
+  canva: 'https://static.canva.com/static/images/apple-touch-120x120-1.png',
+  google: 'https://www.gstatic.com/images/branding/product/2x/googleg_96dp.png',
+  apple: 'https://www.apple.com/apple-touch-icon.png',
+  keells: 'https://www.keellssuper.com/keellslogo.png',
+  foodcity: 'https://cargillsceylon.com/wp-content/uploads/2023/08/cropped-favicon-2-192x192.png',
+  glomark: 'https://glomark.lk/build/images/favicon.5be9e5c2.png',
+  pickme: 'https://pickme.lk/wp-content/uploads/2024/08/Favicon.png',
+  slt: 'https://www.slt.lk/favicon.svg',
+};

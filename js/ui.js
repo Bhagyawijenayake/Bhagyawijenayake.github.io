@@ -22,7 +22,7 @@ const UI = (() => {
   const dayLabel = (s) => {
     const t = today(), y = isoDate(new Date(Date.now() - 864e5));
     const d = parseDate(s);
-    const base = `${DAYS[d.getDay()]}, ${pad(d.getDate())} ${MONTHS[d.getMonth()]}`;
+    const base = `${DAYS[d.getDay()]}, ${pad(d.getDate())} ${MONTHS[d.getMonth()]}${s.slice(0, 4) === t.slice(0, 4) ? '' : ' ' + s.slice(0, 4)}`;
     return s === t ? 'Today · ' + base : s === y ? 'Yesterday · ' + base : base;
   };
 

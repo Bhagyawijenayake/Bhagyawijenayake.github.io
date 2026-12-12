@@ -1,7 +1,7 @@
 // Main app: screens (Home / Stats / Accounts / More) and the transaction editor.
 (() => {
   const { esc, $, $$, money, short, MONTHS, pad, isoDate, today, parseDate, dayLabel, splitEmoji, colorFor, toast, sheet } = UI;
-  const APP_VERSION = 48;   // bump together with CACHE in sw.js
+  const APP_VERSION = 49;   // bump together with CACHE in sw.js
   const now = new Date();
   const S = {
     tab: 'trans', y: now.getFullYear(), m: now.getMonth(),
@@ -15,7 +15,7 @@
   function catInfo(tx) {
     if (tx.type === 'transfer') {
       const a = Store.account(tx.accountId), b = Store.account(tx.toAccountId);
-      return { emoji: '🔁', icon: 'transfer', title: 'Transfer', sub: `${a ? a.name : '?'} → ${b ? b.name : '?'}` };
+      return { emoji: '🔁', icon: 'transfer', title: 'Transfer', sub: `${a ? accLabel(a) : '?'} → ${b ? accLabel(b) : '?'}` };
     }
     if (tx.type === 'adjust') return { emoji: '⚖️', icon: 'scale', title: 'Balance adjustment', sub: '' };
     const c = Store.category(tx.categoryId), top = Store.topCategory(tx.categoryId);
@@ -37,6 +37,9 @@
   const isPerson = (a) => !!a && (a.person || /people|lend|loan|debt|owe/i.test((D().groups.find(g => g.id === a.groupId) || {}).name || ''));
   // the little picture in front of an account: bank colour + short name, a person's first letter, or an emoji
   function accLook(a) {
+    const pick = /^([eb]):(.+)$/.exec(a.logo || '');   // chosen by hand: e:💳 = an icon, b:HNB Bank = that bank
+    if (pick && pick[1] === 'e') return { e: pick[2] };
+    if (pick && Sms.bankBadge(pick[2])) return Sms.bankBadge(pick[2]);
     if (isPerson(a) || /\b(lending|lent|borrow\w*|owes?)\b/i.test(a.name)) return { text: (splitEmoji(a.name).label.trim()[0] || '?').toUpperCase(), bg: UI.colorFor([...a.name].reduce((s, c) => s + c.charCodeAt(0), 0)), fg: '#33221a', who: true };
     const b = Sms.bankBadge(a.name); if (b) return b;
     const n = a.name + ' ' + ((D().groups.find(g => g.id === a.groupId) || {}).name || '');
@@ -44,19 +47,23 @@
   }
   // the picture of an account: one picked from the phone, or the bank's logo (only when turned on). a.logo = 'none' | 'bank' | data:image…
   const PIC = /^data:image\/(png|webp|jpeg);base64,[\w+/=]+$/;
-  const bankLogo = (a) => { const b = !isPerson(a) && Sms.bankBadge(a.name); return b && BANK_LOGOS[b.text] ? b.text : ''; };
+  const bankLogo = (a) => { const p = /^b:(.+)$/.exec(a.logo || ''), b = p ? Sms.bankBadge(p[1]) : !isPerson(a) && Sms.bankBadge(a.name); return b && BANK_LOGOS[b.text] ? b.text : ''; };
   function accPic(a) {
     if (PIC.test(a.logo || '')) return a.logo;
-    const k = a.logo !== 'none' && (a.logo === 'bank' || D().settings.logos) && bankLogo(a); if (!k) return '';
-    if (!Native.on) return BANK_LOGOS[k];
+    const k = a.logo !== 'none' && !/^e:/.test(a.logo || '') && (/^b(ank$|:)/.test(a.logo || '') || D().settings.logos) && bankLogo(a); return k ? siteLogo(k) : '';
+  }
+  // the address (website) or the kept copy (Android) of a bank or shop logo
+  function siteLogo(k) {
+    if (!Native.on) return LOGOS[k];
     const kept = localStorage.getItem('logo_' + k); if (kept) return kept;
     logoLoad(k); return logoUrl[k] || '';
   }
-  const logoBusy = {}, logoUrl = {};
+  const LOGOS = { ...BANK_LOGOS }, logoBusy = {}, logoUrl = {};
+  for (const k in SHOP_LOGOS) LOGOS['s_' + k] = SHOP_LOGOS[k];
   function logoLoad(k) {   // Android: fetch once and keep it on the phone; tried again the next time the app opens
     if (logoBusy[k]) return; logoBusy[k] = true;
-    const show = (p) => $$('.badge[data-bank=' + k + ']:not(:has(.lg))').forEach(b => { const acc = b.dataset.acc2 && Store.account(b.dataset.acc2); if (!acc || acc.logo !== 'none') b.insertAdjacentHTML('beforeend', picImg(p)); });
-    Native.getPic(BANK_LOGOS[k]).then(p => { localStorage.setItem('logo_' + k, p); show(p); }).catch(() => { logoUrl[k] = BANK_LOGOS[k]; show(BANK_LOGOS[k]); });
+    const show = (p) => $$('[data-bank=' + k + ']:not(:has(.lg))').forEach(b => { const acc = b.dataset.acc2 && Store.account(b.dataset.acc2); if (!acc || acc.logo !== 'none') b.insertAdjacentHTML('beforeend', picImg(p)); });
+    Native.getPic(LOGOS[k]).then(p => { localStorage.setItem('logo_' + k, p); show(p); }).catch(() => { logoUrl[k] = LOGOS[k]; show(LOGOS[k]); });
   }
   const picImg = (src) => `<img class="lg" src="${src}" alt="" referrerpolicy="no-referrer" onload="this.classList.add('on')" onerror="picGone(this)">`;
   // a logo that does not load: the short name shows instead, and it is asked for again next time
@@ -65,8 +72,14 @@
     const k = accLook(a), p = accPic(a), pic = p ? picImg(p) : '', bk = k.text && !k.who ? k.text : '';
     return k.e ? `<i class="badge emoji ${cls}">${k.e}${pic}</i>` : `<i class="badge ${k.who ? 'who' : ''} n${k.text.length} ${cls}" data-bank="${esc(bk)}" data-acc2="${esc(a.id || '')}" style="background:${k.bg};color:${k.fg}">${esc(k.text)}${pic}</i>`;
   }
-  const accName = (a) => accBadge(a, 'in-chip') + esc(splitEmoji(a.name).emoji ? splitEmoji(a.name).label : a.name);
-  const accTail = (a) => { const l = [...new Set([a.acctNo, a.cardNo].map(x => (String(x || '').match(/\d{3,4}(?=\D*$)/) || [''])[0]).filter(Boolean))]; return l.map(x => '•• ' + x).join('  '); };
+  // two accounts at the same bank: the last digits are shown with the name, everywhere
+  const lastNo = (a) => (String(a.acctNo || '').match(/\d{3,4}(?=\D*$)/) || String(a.cardNo || '').match(/\d{4}/) || [''])[0];
+  function accLabel(a) {
+    const n = splitEmoji(a.name).emoji ? splitEmoji(a.name).label : a.name, no = lastNo(a), b = no && !n.includes(no) && !isPerson(a) && Sms.bankBadge(a.name);
+    return b && D().accounts.some(x => x !== a && x.id !== a.id && !x.hidden && !isPerson(x) && (Sms.bankBadge(x.name) || {}).text === b.text) ? `${n} ••${no}` : n;
+  }
+  const accName = (a) => accBadge(a, 'in-chip') + esc(accLabel(a));
+  const accTail = (a) => { const l = [...new Set([a.acctNo, a.cardNo].map(x => (String(x || '').match(/\d{3,4}(?=\D*$)/) || [''])[0]).filter(x => x && !a.name.includes(x)))]; return l.map(x => '•• ' + x).join('  '); };
   const signed = (tx) => tx.type === 'income' ? tx.amount : tx.type === 'expense' ? -tx.amount : tx.type === 'adjust' ? tx.amount : 0;
   const amtClass = (tx) => tx.type === 'income' || (tx.type === 'adjust' && tx.amount >= 0) ? 'inc' : tx.type === 'transfer' ? 'tr' : 'exp';
   const sortTx = (a, b) => b.date.localeCompare(a.date) || (b.time || 0) - (a.time || 0);
@@ -109,13 +122,45 @@
     });
   }
 
+  // ---------- SHOPS: the same shop is written in many ways ("chat gpt", "OPENAI *CHATGPT") ----------
+  const SHOPS = [[/chat\s*-?gpt|open\s*-?ai\b/i, 'chatgpt', 'ChatGPT'], [/claude|anthropic/i, 'claude', 'Claude'], [/hig+s*f[ie]+ld/i, 'higgsfield', 'Higgsfield'], [/you\s*tube/i, 'youtube', 'YouTube'],
+    [/netflix/i, 'netflix', 'Netflix'], [/spotify/i, 'spotify', 'Spotify'], [/\bsuno\b/i, 'suno', 'Suno'], [/\bcanva\b/i, 'canva', 'Canva'], [/\bicloud\b|apple\.com|itunes|app store/i, 'apple', 'Apple'], [/\bgoogle\b/i, 'google', 'Google'],
+    [/\bke+l+s\b/i, 'keells', 'Keells'], [/food\s*city/i, 'foodcity', 'Food City'], [/\bglomark\b/i, 'glomark', 'Glomark'], [/pick\s?me\b/i, 'pickme', 'PickMe'], [/\bslt\b/i, 'slt', 'SLT']];
+  const brandAt = new Map();
+  const brand = (text) => { const s = String(text || ''); if (!s) return null; if (!brandAt.has(s)) brandAt.set(s, SHOPS.find(([re]) => re.test(s)) || null); return brandAt.get(s); };
+  // the shop of an entry: from the note, else from a subcategory named like one
+  function shopFor(t) {
+    if ((t.type !== 'expense' && t.type !== 'income') || t.feeOf) return null;
+    const c = t.categoryId && Store.category(t.categoryId), b = brand(shopOf(t.note)) || (c && brand(c.name)); if (b) return { k: b[1], name: b[2] };
+    const n = shopOf(t.note), k = shopKey(n); return k.length >= 3 ? { k, name: n } : null;
+  }
+  function shopPic(t) {
+    const s = D().settings.shopPics && shopFor(t), k = s && LOGOS['s_' + s.k] ? 's_' + s.k : ''; if (!k) return ['', ''];
+    const p = siteLogo(k); return [` data-bank="${k}"`, p ? picImg(p) : ''];
+  }
+  const txIcon = (t, c) => { const [at, pic] = shopPic(t); return `<span class="tx-ic ico"${at} style="--ic:${Icons.color(c.icon)}">${Icons.svg(c.icon, 22, c.emoji)}${pic}</span>`; };
+  // shops you pay often: [[key, name, how many]], most used first
+  function shopList(min) {
+    const by = new Map();
+    for (const t of [...D().txs].sort(sortTx)) { const s = shopFor(t); if (!s || t.type !== 'expense') continue; const x = by.get(s.k) || by.set(s.k, [s.k, s.name, 0]).get(s.k); x[2]++; }
+    return [...by.values()].filter(x => x[2] >= min).sort((a, b) => b[2] - a[2]);
+  }
+  function shopBanner() {
+    if (D().settings.shopPics != null || smsNew.length) return '';
+    const from = isoDate(new Date(Date.now() - 60 * 864e5)), names = new Set();
+    for (const t of D().txs) if (t.date >= from) { const s = shopFor(t); if (s && LOGOS['s_' + s.k]) names.add(s.name); }
+    if (!names.size) return '';
+    return `<div class="rem-banner"><span class="rem-e">🛍️</span><span class="rem-t"><b>Show shop logos?</b><small>${esc([...names].slice(0, 3).join(', '))}${names.size > 3 ? '…' : ''} · loaded from their own websites</small></span>
+      <button class="btn primary rem-add" id="shop-yes">Show</button><button class="rem-x" id="shop-no" aria-label="No thanks">✕</button></div>`;
+  }
+
   function txRow(t, extra = '') {
     const c = catInfo(t);
     const acc = Store.account(t.accountId);
-    const meta = [c.sub, t.type !== 'transfer' && acc ? acc.name : '', t.note, (t.tags || []).map(g => '#' + g).join(' ')].filter(Boolean).map(esc).join(' · ');
+    const meta = [c.sub, t.type !== 'transfer' && acc ? accLabel(acc) : '', t.note, (t.tags || []).map(g => '#' + g).join(' ')].filter(Boolean).map(esc).join(' · ');
     const sign = t.type === 'income' ? '+' : t.type === 'expense' ? '−' : t.type === 'adjust' ? (t.amount >= 0 ? '+' : '−') : '';
     return `<button class="tx" data-tx="${esc(t.id)}">
-      <span class="tx-ic ico" style="--ic:${Icons.color(c.icon)}">${Icons.svg(c.icon, 22, c.emoji)}</span>
+      ${txIcon(t, c)}
       <span class="tx-main"><span class="tx-title">${esc(c.title)}</span><span class="tx-meta">${meta || '&nbsp;'}</span></span>
       <span class="tx-amt ${amtClass(t)}">${sign}${money(Math.abs(t.amount), false)}${extra}</span></button>`;
   }
@@ -135,8 +180,8 @@
   }
 
   // ---------- FILTER ----------
-  const F = { types: [], cats: [], accs: [], nw: [], tags: [], min: '', max: '', period: 'month' };
-  const filterCount = () => F.types.length + F.cats.length + F.accs.length + F.nw.length + F.tags.length + (F.min !== '' ? 1 : 0) + (F.max !== '' ? 1 : 0) + (F.period !== 'month' ? 1 : 0);
+  const F = { types: [], cats: [], accs: [], nw: [], tags: [], shops: [], min: '', max: '', period: 'month' };
+  const filterCount = () => F.types.length + F.cats.length + F.accs.length + F.nw.length + F.tags.length + F.shops.length + (F.min !== '' ? 1 : 0) + (F.max !== '' ? 1 : 0) + (F.period !== 'month' ? 1 : 0);
   const filterOn = () => filterCount() > 0;
   function inFilterPeriod(t) {
     return F.period === 'all' ? true : F.period === 'year' ? inPeriod(t, S.y, null) : inPeriod(t, S.y, S.m);
@@ -146,19 +191,22 @@
     if (F.cats.length) { const top = t.categoryId && Store.topCategory(t.categoryId); if (!top || !F.cats.includes(top.id)) return false; }
     if (F.accs.length && !F.accs.includes(t.accountId) && !F.accs.includes(t.toAccountId)) return false;
     if (F.nw.length) { if (t.type !== 'expense') return false; if (!F.nw.includes(nwOf(t) || 'none')) return false; }
+    if (F.shops.length) { const s = shopFor(t); if (!s || !F.shops.includes(s.k)) return false; }
     if (F.tags.length && !(t.tags || []).some(g => F.tags.includes(g))) return false;
     const a = Math.abs(t.amount);
     if (F.min !== '' && a < +F.min) return false;
     if (F.max !== '' && a > +F.max) return false;
     return true;
   }
+  const shopTitle = (k) => (SHOPS.find(s => s[1] === k) || [])[2] || (shopList(1).find(s => s[0] === k) || [])[1] || k;
   function filterChips() {
     const chips = [];
     const nm = (c) => c ? splitEmoji(c.name).label : '?';
     F.types.forEach(v => chips.push(['types', v, v[0].toUpperCase() + v.slice(1)]));
     F.nw.forEach(v => chips.push(['nw', v, v === 'need' ? '✅ Need' : v === 'want' ? '🎈 Want' : 'Not set']));
     F.cats.forEach(v => chips.push(['cats', v, nm(Store.category(v))]));
-    F.accs.forEach(v => chips.push(['accs', v, (Store.account(v) || {}).name || '?']));
+    F.accs.forEach(v => chips.push(['accs', v, Store.account(v) ? accLabel(Store.account(v)) : '?']));
+    F.shops.forEach(v => chips.push(['shops', v, '🛍️ ' + shopTitle(v)]));
     F.tags.forEach(v => chips.push(['tags', v, '#' + v]));
     if (F.min !== '') chips.push(['min', '', '≥ ' + money(+F.min, false)]);
     if (F.max !== '') chips.push(['max', '', '≤ ' + money(+F.max, false)]);
@@ -177,7 +225,10 @@
         const count = () => d.txs.filter(t => (draft.period === 'all' || (draft.period === 'year' ? inPeriod(t, S.y, null) : inPeriod(t, S.y, S.m))) && (() => {
           const save = { ...F }; Object.assign(F, draft); const r = matchFilter(t); Object.assign(F, save); return r; })()).length;
         const chip = (group, v, label) => `<button class="chip ${draft[group].includes(v) ? 'sel' : ''}" data-g="${group}" data-v="${esc(v)}">${label}</button>`;
+        const shops = shopList(1); let allShops = false;
         const paint = () => {
+          const few = allShops ? shops.slice(0, 60) : shops.filter((s, i) => i < 10 || draft.shops.includes(s[0]));
+          for (const k of draft.shops) if (!few.some(s => s[0] === k)) few.push([k, shopTitle(k), 0]);
           const types = draft.types.length ? draft.types : ['expense', 'income'];
           const cats = d.categories.filter(c => !c.parentId && !c.deleted && types.includes(c.type)).sort((a, b) => a.type.localeCompare(b.type) || a.order - b.order);
           const accs = d.accounts.filter(a => !a.hidden).sort((a, b) => a.order - b.order);
@@ -187,12 +238,14 @@
             <label class="lbl">Type</label><div class="chip-row wrap">${chip('types', 'expense', 'Expense')}${chip('types', 'income', 'Income')}${chip('types', 'transfer', 'Transfer')}</div>
             <label class="lbl">Need or Want</label><div class="chip-row wrap">${chip('nw', 'need', '✅ Need')}${chip('nw', 'want', '🎈 Want')}${chip('nw', 'none', 'Not set')}</div>
             ${allTags().length ? `<label class="lbl">Tag</label><div class="chip-row wrap">${allTags().map(g => chip('tags', g, '#' + esc(g))).join('')}</div>` : ''}
+            ${few.length ? `<label class="lbl">Shop or note</label><div class="chip-row wrap">${few.map(s => chip('shops', s[0], esc(s[1]))).join('')}${!allShops && shops.length > few.length ? '<button class="chip ghost" data-moreshops>More ▾</button>' : ''}</div>` : ''}
             <label class="lbl">Category</label><div class="chip-row wrap">${cats.map(c => { const s = splitEmoji(c.name); return chip('cats', c.id, `<span class="chip-ic">${s.emoji || Icons.emoji(Icons.forName(c.name, c.type))}</span>${esc(s.label)}`); }).join('')}</div>
             <label class="lbl">Account</label><div class="chip-row wrap">${accs.map(a => chip('accs', a.id, accName(a))).join('')}</div>
             <label class="lbl">Amount</label><div class="amt-range">
               <input class="input" id="fs-min" inputmode="decimal" placeholder="Min" value="${esc(draft.min)}"><span>to</span>
               <input class="input" id="fs-max" inputmode="decimal" placeholder="Max" value="${esc(draft.max)}"></div>`;
           $$('[data-g]', body).forEach(b => b.onclick = () => { toggle(draft[b.dataset.g], b.dataset.v); paint(); });
+          const ms = body.querySelector('[data-moreshops]'); if (ms) ms.onclick = () => { allShops = true; paint(); };
           $$('[data-p]', body).forEach(b => b.onclick = () => { draft.period = b.dataset.p; paint(); });
           const num = (v) => { const n = parseFloat(String(v).replace(/,/g, '')); return n >= 0 ? String(n) : ''; };
           body.querySelector('#fs-min').onchange = (e) => { draft.min = num(e.target.value); paintCount(); };
@@ -200,7 +253,7 @@
           paintCount();
         };
         const paintCount = () => { el.querySelector('#fs-apply').textContent = `Show ${count()} transactions`; };
-        el.querySelector('#fs-reset').onclick = () => { Object.assign(draft, { types: [], cats: [], accs: [], nw: [], tags: [], min: '', max: '', period: 'month' }); paint(); };
+        el.querySelector('#fs-reset').onclick = () => { Object.assign(draft, { types: [], cats: [], accs: [], nw: [], tags: [], shops: [], min: '', max: '', period: 'month' }); paint(); };
         el.querySelector('#fs-apply').onclick = () => {
           const num = (v) => { const n = parseFloat(String(v).replace(/,/g, '')); return n >= 0 ? String(n) : ''; };
           draft.min = num(body.querySelector('#fs-min').value); draft.max = num(body.querySelector('#fs-max').value);
@@ -261,13 +314,33 @@
     return [...n].sort((a, b) => b[1] - a[1]);
   }
   const cardsOf = (a) => String(a.cardNo || '').match(/\d{4}/g) || [];
+  // your account in this SMS. Several at that bank: by its digits, else the one you picked before, else ask once (ask = { key, ids })
+  function ownAccount(r, text) {
+    const accs = D().accounts, tail = Sms.ownTail(text), name = Sms.bankName(r.sourceBank);
+    const hit = (r.card && accs.find(a => !a.hidden && cardsOf(a).includes(r.card))) || Sms.accountByNumber(text, 'from', accs); if (hit) return { acc: hit };
+    const all = Sms.accountsFor(r.sourceBank, accs.filter(a => !isPerson(a))); if (!all.length) return { name };
+    const key = (name || r.sourceBank) + '|' + (r.card || tail), was = Store.account((D().settings.smsAcc || {})[key]);
+    if (was && !was.hidden) return { acc: was };
+    const no = (a) => String(a.acctNo || '').replace(/\D/g, '');
+    const left = !r.card && tail.length >= 3 ? all.filter(a => no(a).length < 3) : all;   // the others have another number
+    if (!left.length) return { name: name ? `${name} ••${tail.slice(-4)}` : '' };
+    return left.length === 1 ? { acc: left[0] } : { ask: { key, ids: left.map(a => a.id) } };
+  }
+  // you picked the account for an SMS: next time it is known
+  function ownLearn(draft, id) {
+    const a = Store.account(id), tail = draft.accAsk && draft.accAsk.key.split('|').pop(); if (!draft.accAsk || !a) return;
+    D().settings.smsAcc = Object.assign({}, D().settings.smsAcc, { [draft.accAsk.key]: id });
+    if (!draft.cardNo && tail.length >= 4 && !a.acctNo) { a.acctNo = tail; a.utime = Date.now(); }
+  }
+  const noBank = () => (localStorage.getItem('noBank') || '').split('|');
   function smsToDraft(text, fallbackDate, sender) {
     const r = Sms.parse(text, sender); if (!r) return null;
     const accs = D().accounts;
-    const from = (r.card && accs.find(a => cardsOf(a).includes(r.card))) || Sms.accountByNumber(text, 'from', accs) || Sms.accountFor(r.sourceBank, accs);
+    const own = ownAccount(r, text), from = own.acc;
     const draft = { type: r.type, amount: r.amount, date: r.date || fallbackDate || today(), note: r.note || '', fee: r.fee || 0 };
     if (from) draft.accountId = from.id;
-    else draft.newBank = Sms.bankName(r.sourceBank);   // we know the bank, but it is not one of your accounts yet
+    else if (own.ask) { draft.accAsk = own.ask; draft.banner = `📩 You have more than one ${Sms.bankName(r.sourceBank) || 'account'} account. Pick which one this was. I'll remember it.`; }
+    else draft.newBank = own.name;   // we know the bank, but it is not one of your accounts yet
     if (r.type === 'expense' && r.note) { const c = guessCategory(r.note); if (c) draft.categoryId = c; draft.tags = autoTags(r.note, c); }
     if (r.type === 'income' && /^(ceft|slips|tfr|transfer|lpay)$/i.test(draft.note)) draft.note = '';   // the bank's word for a transfer, not a name
     if (r.card) draft.cardNo = r.card;
@@ -293,9 +366,9 @@
     } else if (r.type === 'transfer') {
       // the account number it went to: a number you used before → that account (your own savings account, or a person you lend to)
       const no = Sms.toNumber(text), map = D().settings.smsMap || {};
-      const known = no && map[no] && Store.account(map[no]);
-      const to = known || Sms.accountByNumber(text, 'to', accs) || (!no ? Sms.accountFor(r.toBank, accs) : null);
-      if (to) draft.toAccountId = to.id;
+      const known = no && map[no] && Store.account(map[no]), toAll = Sms.accountsFor(r.toBank, accs.filter(a => !isPerson(a) && a !== from));
+      const to = known || Sms.accountByNumber(text, 'to', accs) || (!no && toAll.length === 1 ? toAll[0] : null);
+      if (to) draft.toAccountId = to.id; else if (toAll.length > 1) draft.toAsk = true;   // more than one at that bank: you pick
       if (no) { draft.toNo = no; if (!to) draft.banner = `📩 Transfer to ${r.toBank ? r.toBank + ' ' : ''}account ${no}. Pick where it went in "To" (your own account, or a person if you lent it). I'll remember this number next time.`; }
       if (r.debitOnly) draft.banner = '📩 Bank transfer from your bank SMS. Pick where it went in "To"' + (r.amount > 25 ? ' (the amount may include a Rs 25 fee)' : '') + ', then Save.';
     }
@@ -314,9 +387,9 @@
   async function askBank(text, draft, day, sender) {
     const name = draft && draft.newBank; if (!name) return draft;
     const no = localStorage.getItem('noBank') || '';
-    if (no.includes('|' + name)) return draft;
+    if (noBank().includes(name)) return draft;
     const tail = Sms.ownTail(text), card = Sms.cardNumber(text);
-    if (!await UI.confirm(`Add ${name} to your accounts?`, `This SMS is from ${name}${card ? ` (card ••${card})` : tail ? ` (account ••${tail})` : ''}, and you don't have that account in the app yet.`, 'Add account')) {
+    if (!await UI.confirm(`Add ${name} to your accounts?`, `This SMS is from ${name}${/••/.test(name) ? '' : card ? ` (card ••${card})` : tail ? ` (account ••${tail})` : ''}, and you don't have that account in the app yet.`, 'Add account')) {
       localStorage.setItem('noBank', no + '|' + name); return draft;
     }
     const d = D(), g = d.groups.find(x => /bank/i.test(x.name)) || d.groups.find(x => /account/i.test(x.name)) || d.groups[0];
@@ -428,7 +501,7 @@
     for (const x of list) {
       if (!x.old && (x.ids || [x.id]).some(id => done.includes(id))) x.old = 'Added or skipped before';
       if (!x.old && !x.draft.fx && txs.some(t => !used.has(t.id) && t.date === x.draft.date && Math.abs(t.amount - x.draft.amount) < 0.01)) x.maybe = true;   // same day and amount, another account or type
-      if ((localStorage.getItem('noBank') || '').includes('|' + x.draft.newBank)) delete x.draft.newBank;
+      if (x.draft.newBank && noBank().includes(x.draft.newBank)) delete x.draft.newBank;
     }
     return list;
   }
@@ -455,7 +528,7 @@
 
   // add the ticked ones in one go. Returns what is needed to undo it.
   async function smsAddAll(items) {
-    const d = D(), out = [], made = [], before = JSON.stringify([d.subs || [], d.settings.smsMap || {}]);
+    const d = D(), out = [], made = [], before = JSON.stringify([d.subs || [], d.settings.smsMap || {}, d.settings.smsAcc || {}]);
     for (const x of [...items].sort((a, b) => a.draft.date.localeCompare(b.draft.date) || a.at - b.at)) {
       const r = x.draft;
       if (!r.accountId) {   // a bank that is not in the app yet: one new account for it
@@ -467,6 +540,7 @@
         }
         r.accountId = a.id;
       }
+      ownLearn(r, r.accountId);
       const t = { id: Store.uid(), type: r.type, amount: r.amount, date: r.date, time: x.at, note: r.note || '', accountId: r.accountId };
       if (r.type === 'transfer') {
         t.toAccountId = r.toAccountId;
@@ -489,7 +563,7 @@
     return { txIds: out.map(t => t.id), smsIds: ids, made, before };
   }
   async function smsUndo(u) {
-    [D().subs, D().settings.smsMap] = JSON.parse(u.before);
+    [D().subs, D().settings.smsMap, D().settings.smsAcc] = JSON.parse(u.before);
     await Store.removeTxs(new Set(u.txIds)); subNotify();
     const st = smsSt(); st.done = st.done.filter(i => !u.smsIds.includes(i)); smsSave(st); smsBuild();
   }
@@ -565,7 +639,8 @@
           const others = (ok, fn) => list.forEach(y => { if (y !== x && !y.old && ok(y.draft)) { const had = smsMissing(y.draft); fn(y.draft); if (had && !y.maybe) ready(y); } });
           if (k === 'acc') pickAccount(d.type === 'transfer' ? 'Where did it come from?' : 'Which account?', null, (id) => {
             const nb = d.newBank; d.accountId = id; delete d.newBank;
-            if (nb || d.cardNo) others(y => !y.accountId && (nb ? y.newBank === nb : y.cardNo === d.cardNo), y => { y.accountId = id; delete y.newBank; });
+            const q = d.accAsk && d.accAsk.key;   // the same account in other messages
+            if (q || nb || d.cardNo) others(y => !y.accountId && (q ? y.accAsk && y.accAsk.key === q : nb ? y.newBank === nb : y.cardNo === d.cardNo), y => { y.accountId = id; delete y.newBank; });
             ready(x); paint();
           });
           else if (k === 'to') pickAccount('Where did the money go?', d.accountId, (id) => {
@@ -729,30 +804,54 @@
   const subWhen = (n) => n === 0 ? 'today' : n === 1 ? 'tomorrow' : n > 1 ? `in ${n} days` : n === -1 ? 'yesterday' : `${-n} days ago`;
   function subFrom(t, every = 'month') {
     const day = +t.date.slice(8), fx = (String(t.note || '').match(/\b[A-Z]{3} [\d,]+\.\d\d\b/) || [])[0] || '';
-    return { key: shopKey(shopOf(t.note)), name: shopOf(t.note), every, day, last: t.date, due: nextDate(t.date, every, day), amount: t.amount, fx,
+    const s = shopFor(t) || { name: '' };
+    return { key: subKey(s.name), name: s.name, every, day, last: t.date, due: nextDate(t.date, every, day), amount: t.amount, fx,
       accountId: t.accountId, categoryId: t.categoryId, txId: t.id };
+  }
+  // the same subscription can be written in different ways, so known names are compared first
+  const subKey = (n) => { const b = brand(n); return b && SUB_SHOP.test(b[2]) ? b[1] : shopKey(n); };
+  const subAny = (key) => (D().subs || []).find(x => x.key === key || subKey(x.name) === key);
+  const txSubKey = (t) => { const s = shopFor(t); return s ? subKey(s.name) : ''; };
+  const subOf = (t) => { const s = subAny(txSubKey(t)) || (D().subs || []).find(x => x.txId === t.id); return s && !s.off ? s : null; };
+  function showShop(k) {   // Home with only this shop, all time
+    Object.assign(F, { types: [], cats: [], accs: [], nw: [], tags: [], shops: [k], min: '', max: '', period: 'all' });
+    Object.assign(S, { tab: 'trans', searching: false, search: '', homeMode: 'list' });
+    document.querySelectorAll('.sheet-wrap').forEach(w => w._close && w._close()); window.scrollTo(0, 0); render();
+  }
+  // everything in your history that looks like a subscription, old ones too: [{ t: newest entry, n, every }]
+  function subFind() {
+    const by = new Map(), out = [];
+    for (const t of D().txs) { const k = t.type === 'expense' && !t.feeOf && txSubKey(t); if (k && k.length >= 3 && !subAny(k)) (by.get(k) || by.set(k, []).get(k)).push(t); }
+    for (const l of by.values()) {
+      l.sort(sortTx); const a = l[0], c = Store.category(a.categoryId), top = c && Store.topCategory(c.id);
+      const gaps = l.slice(1).map((t, i) => dayGap(t.date, l[i].date)), like = (lo, hi) => gaps.filter((g, i) => g >= lo && g <= hi && Math.abs(l[i].amount - l[i + 1].amount) <= Math.max(l[i].amount, l[i + 1].amount) * 0.2).length;
+      const month = like(26, 35), year = like(350, 380);
+      const known = SUB_SHOP.test(shopFor(a).name) || [c, top].some(x => x && /subscri/i.test(x.name));
+      if (known || (month >= 2 && month >= gaps.length * 0.6) || (year && year === gaps.length)) out.push({ t: a, n: l.length, every: year > month ? 'year' : 'month' });
+    }
+    return out.sort((a, b) => sortTx(a.t, b.t));
   }
   // after saving an expense: move the due date on, or start tracking a known subscription
   async function subLearn(t, quiet) {
-    const key = shopKey(shopOf(t.note)); if (t.type !== 'expense' || key.length < 3) return;
-    const all = D().subs = D().subs || [], s = all.find(x => x.key === key);
+    const key = t.type === 'expense' ? txSubKey(t) : ''; if (key.length < 3) return;
+    const all = D().subs = D().subs || [], s = subAny(key);
     if (s) {
       if (s.off) return;
       const same = s.txId === t.id, gap = s.last ? dayGap(s.last, t.date) : 99;
       if (!same && gap < (s.every === 'year' ? 300 : 20)) return;   // an extra purchase, not the next bill
-      const f = subFrom(t, s.every); Object.assign(s, f, { name: s.name }); await Store.save(); subNotify(); return;
+      const f = subFrom(t, s.every); Object.assign(s, f, { name: s.name, key: s.key }); await Store.save(); subNotify(); return;
     }
     const c = Store.category(t.categoryId);
-    if (!(SUB_SHOP.test(shopOf(t.note)) || (c && /subscri/i.test(c.name))) || dayGap(t.date, today()) > 45) return;
+    if (!(SUB_SHOP.test(shopFor(t).name) || (c && /subscri/i.test(c.name))) || dayGap(t.date, today()) > 45) return;
     const n = { id: Store.uid(), ...subFrom(t) }; all.push(n); await Store.save(); subNotify();
     if (!quiet) setTimeout(() => toast(`🔁 ${n.name} added to Subscriptions · next ${dayLabel(subDue(n))}`), 1600);
   }
   // looks like a monthly bill: same shop, about a month apart, about the same amount
   function subGuesses() {
-    const known = new Set((D().subs || []).map(s => s.key)), by = new Map(), from = isoDate(new Date(Date.now() - 130 * 864e5));
+    const by = new Map(), from = isoDate(new Date(Date.now() - 130 * 864e5));
     for (const t of D().txs) {
-      if (t.type !== 'expense' || t.date < from || t.feeOf || !t.note) continue;
-      const k = shopKey(shopOf(t.note)); if (k.length < 3 || known.has(k)) continue;
+      if (t.type !== 'expense' || t.date < from || t.feeOf) continue;
+      const k = txSubKey(t); if (k.length < 3 || subAny(k)) continue;
       (by.get(k) || by.set(k, []).get(k)).push(t);
     }
     const out = [];
@@ -760,7 +859,7 @@
       l.sort(sortTx); const [a, b] = l;
       if (dayGap(a.date, today()) > 40) continue;
       const g = b ? dayGap(b.date, a.date) : 0, near = b && Math.abs(a.amount - b.amount) <= Math.max(a.amount, b.amount) * 0.15;
-      if (SUB_SHOP.test(a.note) || (b && l.length <= 5 && g >= 26 && g <= 35 && near)) out.push(a);
+      if (SUB_SHOP.test(shopFor(a).name) || (b && l.length <= 5 && g >= 26 && g <= 35 && near)) out.push(a);
     }
     return out.slice(0, 5);
   }
@@ -798,9 +897,10 @@
         const month = l.reduce((t, { s }) => t + (s.every === 'year' ? s.amount / 12 : s.amount), 0);
         box.innerHTML = `${l.length ? `<p class="muted">About <b>${money(month)}</b> a month</p>` : '<p class="muted">Nothing here yet. Claude, ChatGPT, Suno, Netflix and similar are added on their own when you save the payment.</p>'}
           ${l.map(({ s, d }) => { const a = Store.account(s.accountId), n = dayGap(today(), d);
-            return `<button class="card sub-item" data-s="${esc(s.id)}"><span><b>${esc(s.name)}</b><small>${esc(dayLabel(d))} · ${subWhen(n)}${a ? ' · ' + esc(a.name) : ''}</small></span>
+            return `<button class="card sub-item" data-s="${esc(s.id)}"><span><b>${esc(s.name)}</b><small>${esc(dayLabel(d))} · ${subWhen(n)}${a ? ' · ' + esc(accLabel(a)) : ''}</small></span>
               <span class="sub-amt"><b>${money(s.amount, false)}</b><small>${esc(s.fx ? s.fx + ' · ' : '')}${s.every === 'year' ? 'yearly' : 'monthly'}</small></span></button>`; }).join('')}
-          ${g.length ? `<label class="lbl">Looks like a subscription</label>${g.map(t => `<div class="card sub-item"><span><b>${esc(shopOf(t.note))}</b><small>${money(t.amount, false)} · ${esc(dayLabel(t.date))}</small></span><span><button class="btn" data-no="${esc(t.id)}">No</button> <button class="btn primary" data-yes="${esc(t.id)}">＋ Add</button></span></div>`).join('')}` : ''}
+          ${g.length ? `<label class="lbl">Looks like a subscription</label>${g.map(t => `<div class="card sub-item"><span><b>${esc(shopFor(t).name)}</b><small>${money(t.amount, false)} · ${esc(dayLabel(t.date))}</small></span><span><button class="btn" data-no="${esc(t.id)}">No</button> <button class="btn primary" data-yes="${esc(t.id)}">＋ Add</button></span></div>`).join('')}` : ''}
+          <button class="btn block" id="sub-find">🔍 Find in my old entries</button>
           <button class="btn block" id="sub-new">＋ Add a subscription</button>
           ${Native.on ? perm === 'granted' ? '<p class="muted small">🔔 You get a notification at 9 AM the day before.</p>' : '<button class="btn primary block" id="sub-perm">🔔 Allow notifications</button><p class="muted small">Needed to remind you the day before.</p>'
             : '<p class="muted small">🔔 The day before, a reminder shows on Home when you open this page. The Android app also sends a notification.</p>'}`;
@@ -808,6 +908,7 @@
         const tx = (id) => D().txs.find(t => t.id === id), add = async (id, off) => { (D().subs = D().subs || []).push({ id: Store.uid(), ...subFrom(tx(id)), ...(off ? { off: true } : {}) }); await Store.save(); subNotify(); paint(); };
         $$('[data-yes]', box).forEach(b => b.onclick = () => add(b.dataset.yes));
         $$('[data-no]', box).forEach(b => b.onclick = () => add(b.dataset.no, true));
+        box.querySelector('#sub-find').onclick = () => { close(); setTimeout(openSubFind, 230); };
         box.querySelector('#sub-new').onclick = () => { close(); setTimeout(() => editSub(null), 230); };
         const p = box.querySelector('#sub-perm'); if (p) p.onclick = async () => { perm = await Native.notifState(true); if (perm !== 'granted') toast('Allow it in phone Settings → Apps → Pocket Ledger → Notifications'); subNotify(); paint(); };
       };
@@ -815,28 +916,49 @@
       if (Native.on) Native.notifState(false).then(p => { perm = p; paint(); });
     } });
   }
-  function editSub(s) {
+  function openSubFind() {
+    sheet(`<div class="sheet-body"><h3>🔍 Found in your entries</h3><div id="sf"></div></div>`, { full: true, onMount: (el, close) => {
+      const box = el.querySelector('#sf');
+      const paint = () => {
+        const l = subFind();
+        box.innerHTML = (l.length ? '<p class="muted small">Add the ones you still pay. Tap a name to see its entries.</p>' : '<p class="muted center">Nothing more found. You can also open any old entry and tap "Make it a subscription".</p>')
+          + l.map(({ t, n, every }, i) => { const ago = dayGap(t.date, today()), old = ago > (every === 'year' ? 400 : 45);
+            return `<div class="card sub-item"><button class="sf-n" data-see="${i}">${txIcon(t, catInfo(t))}<span><b>${esc(shopFor(t).name)}</b><small>${n} payment${n > 1 ? 's' : ''} · last ${esc(dayLabel(t.date))}${old ? ' · maybe stopped' : ''}</small></span></button>
+              <span class="sub-amt sf-a"><b>${money(t.amount, false)}</b><button class="btn primary" data-add="${i}">＋ Add</button></span></div>`; }).join('');
+        $$('[data-see]', box).forEach(b => b.onclick = () => { const k = shopFor(l[+b.dataset.see].t).k; close(); setTimeout(() => showShop(k), 230); });
+        $$('[data-add]', box).forEach(b => b.onclick = () => { const x = l[+b.dataset.add]; editSub(null, x.t, x.every, paint); });
+      };
+      paint();
+    } });
+  }
+  // s = one to change · from = make it out of this entry
+  function editSub(s, from, how, after) {
+    const pre = from && subFrom(from, how || 'month'), preDue = (ev) => { const p = subFrom(from, ev); let d = p.due, i = 0; while (d < today() && i++ < 600) d = nextDate(d, ev, p.day); return d; };   // an old entry: the next date that is still to come
     const accs = D().accounts.filter(a => !a.hidden && !isPerson(a)).sort((a, b) => a.order - b.order);
-    let every = s ? s.every : 'month', acc = s ? s.accountId : (accs[0] || {}).id;
-    sheet(`<div class="sheet-body"><h3>${s ? 'Edit subscription' : 'New subscription'}</h3>
-      <label class="lbl">Name</label><input class="input" id="sb-name" value="${esc(s ? s.name : '')}" placeholder="e.g. Netflix">
-      <label class="lbl">Amount in rupees</label><input class="input" id="sb-amt" inputmode="decimal" value="${s ? +(+s.amount).toFixed(2) : ''}" placeholder="e.g. 1500">
-      <label class="lbl">Next payment</label><input class="input" type="date" id="sb-due" value="${s ? subDue(s) : today()}">
+    let every = s ? s.every : how || 'month', acc = s ? s.accountId : pre && accs.some(a => a.id === pre.accountId) ? pre.accountId : (accs[0] || {}).id, dueTouched = false;
+    sheet(`<div class="sheet-body"><h3>${s ? 'Edit subscription' : from ? '🔁 Make it a subscription' : 'New subscription'}</h3>
+      <label class="lbl">Name</label><input class="input" id="sb-name" value="${esc(s ? s.name : pre ? pre.name : '')}" placeholder="e.g. Netflix">
+      <label class="lbl">Amount in rupees</label><input class="input" id="sb-amt" inputmode="decimal" value="${s || pre ? +(+(s || pre).amount).toFixed(2) : ''}" placeholder="e.g. 1500">
+      <label class="lbl">Next payment</label><input class="input" type="date" id="sb-due" value="${s ? subDue(s) : from ? preDue(every) : today()}">
       <label class="lbl">How often</label><div class="chip-row"><button class="chip" data-ev="month">Monthly</button><button class="chip" data-ev="year">Yearly</button></div>
-      <label class="lbl">Paid from</label><div class="chip-row wrap">${accs.map(a => `<button class="chip" data-ac="${esc(a.id)}">${esc(a.name)}</button>`).join('')}</div>
+      <label class="lbl">Paid from</label><div class="chip-row wrap">${accs.map(a => `<button class="chip" data-ac="${esc(a.id)}">${accName(a)}</button>`).join('')}</div>
       <div class="row-btns">${s ? '<button class="btn danger" id="sb-del">Stop tracking</button>' : ''}<button class="btn primary" id="sb-ok">Save</button></div></div>`, { onMount: (el, close) => {
         const mark = () => { $$('[data-ev]', el).forEach(b => b.classList.toggle('sel', b.dataset.ev === every)); $$('[data-ac]', el).forEach(b => b.classList.toggle('sel', b.dataset.ac === acc)); };
-        $$('[data-ev]', el).forEach(b => b.onclick = () => { every = b.dataset.ev; mark(); });
+        const dueIn = el.querySelector('#sb-due'); dueIn.onchange = () => { dueTouched = true; };
+        $$('[data-ev]', el).forEach(b => b.onclick = () => { every = b.dataset.ev; if (from && !dueTouched) dueIn.value = preDue(every); mark(); });
         $$('[data-ac]', el).forEach(b => b.onclick = () => { acc = b.dataset.ac; mark(); });
         mark();
-        const done = async (msg) => { await Store.save(); subNotify(); close(); toast(msg); render(); setTimeout(openSubs, 260); };
+        const done = async (msg) => { await Store.save(); subNotify(); close(); toast(msg); render(); if (after) after(); else setTimeout(openSubs, 260); };
         const del = el.querySelector('#sb-del'); if (del) del.onclick = () => { s.off = true; done(`${s.name} is not tracked any more`); };
         el.querySelector('#sb-ok').onclick = () => {
           const name = el.querySelector('#sb-name').value.trim(), amount = parseFloat(el.querySelector('#sb-amt').value.replace(/,/g, '')), due = el.querySelector('#sb-due').value;
           if (!name || !(amount > 0) || !due) return toast('Fill in the name, amount and date');
           const v = { name, amount, every, accountId: acc, ...(s && due === subDue(s) ? {} : { due, day: +due.slice(8) }) };
           if (s) Object.assign(s, v);
-          else { const all = D().subs = D().subs || [], key = shopKey(name), old = all.find(x => x.key === key); if (old) Object.assign(old, v, { off: false }); else all.push({ id: Store.uid(), key, fx: '', ...v }); }
+          else {
+            const all = D().subs = D().subs || [], old = subAny(subKey(name)), n = { ...(pre ? { fx: pre.fx, categoryId: pre.categoryId, txId: pre.txId, last: pre.last } : {}), ...v };
+            if (old) Object.assign(old, n, { off: false }); else all.push({ id: Store.uid(), key: pre && pre.key || subKey(name), fx: '', ...n });
+          }
           done('Saved');
         };
       } });
@@ -846,7 +968,7 @@
   // People's Bank SMS end with the balance (Av_Bal). Keep the newest one per account and compare it with the app.
   function noteBal(text, ms, sender) {
     const r = Sms.parse(text, sender); if (!r || r.balanceAfter == null) return false;
-    const accs = D().accounts, a = Sms.accountByNumber(text, 'from', accs) || Sms.accountFor(r.sourceBank, accs); if (!a) return false;
+    const a = ownAccount(r, text).acc; if (!a) return false;
     const w = new Date(ms || Date.now()), at = r.date ? r.date + ' ' + (r.time || '00:00') : isoDate(w) + ' ' + pad(w.getHours()) + ':' + pad(w.getMinutes());
     const all = D().settings.bankBal = D().settings.bankBal || {}, old = all[a.id];
     if (old && (old.at > at || (old.at === at && old.bal === r.balanceAfter))) return false;
@@ -1190,7 +1312,7 @@
   };
   const piggy = (p) => `<span class="pig"><svg viewBox="0 0 44 44"><circle cx="22" cy="22" r="19" class="pig-bg"/><circle cx="22" cy="22" r="19" class="pig-fg" stroke-dasharray="${(p * 119.4).toFixed(1)} 200"/></svg><span>🐷</span></span>`;
   function savingCard() {
-    if (!isThisMonth()) return '';
+    if (!isThisMonth() || D().settings.hideSave) return '';
     const list = D().txs.filter(t => inPeriod(t, S.y, S.m)), tt = totals(list);
     const saved = Math.max(0, savedIn(list)), goal = saveTarget() / 100 * tt.inc, p = goal ? Math.min(1, saved / goal) : 0;
     const ls = logStreak(), gs = greenStreak(), { out, allow } = dayStates(S.y, S.m), jar = jarPending();
@@ -1232,6 +1354,7 @@
     setTimeout(() => o.remove(), 1700);
   }
   function celebrateStreak() {
+    if (D().settings.hideSave) return;   // card hidden: no streak messages either
     const ls = logStreak(), marks = [3, 7, 14, 21, 30, 50, 75, 100, 150, 200, 365];
     if (!ls.today || !marks.includes(ls.n) || localStorage.getItem('streakCel') === today()) return;
     localStorage.setItem('streakCel', today());
@@ -1309,9 +1432,11 @@
       <div class="sc-days big">${out.map(d => `<i class="${d.st}${d.ds === today() ? ' td' : ''}" title="${d.ds}"></i>`).join('')}</div>
       <div class="sg-leg"><span><i class="zero"></i>No wants ${cnt('zero')}</span><span><i class="ok"></i>Under ${cnt('ok')}</span><span><i class="over"></i>Over ${cnt('over')}</span></div>
       ${monthSkips ? `<p class="muted small">🫙 You skipped ${money(monthSkips, false)} of wants this month. Nice!</p>` : ''}
-      <div class="row-btns">${ls.today ? '' : '<button class="btn ghost" data-a="none">✓ Nothing to add today</button>'}<button class="btn primary" data-a="ok">OK</button></div></div>`,
+      <div class="row-btns">${ls.today ? '' : '<button class="btn ghost" data-a="none">✓ Nothing to add today</button>'}<button class="btn primary" data-a="ok">OK</button></div>
+      <button class="link-btn" data-a="hide">Hide this card on Home</button></div>`,
       { onMount: (el, close) => {
         el.querySelector('[data-a=ok]').onclick = close;
+        el.querySelector('[data-a=hide]').onclick = async () => { D().settings.hideSave = true; await Store.save(); close(); render(); toast('Hidden. Turn it on again in More → Savings card'); };
         const nb = el.querySelector('[data-a=none]');
         if (nb) nb.onclick = async () => { await checkIn(); close(); render(); toast('🔥 Streak kept!'); celebrateStreak(); };
       } });
@@ -1403,7 +1528,7 @@
         <div><label>Income</label><b class="inc">${money(tt.inc, false)}</b></div>
         <div><label>Expenses</label><b class="exp">${money(tt.exp, false)}</b></div>
         <div><label>Balance</label><b>${money(tt.net, false)}</b></div></div>` : heroCard(list, tt)}
-      ${fc || S.searching ? '' : smsBanner() + subBanner() + balBanner()}
+      ${fc || S.searching ? '' : (smsBanner() + subBanner() + balBanner() || shopBanner())}
       ${fc || S.searching ? '' : savingCard()}
       ${fc || S.searching ? '' : budgetsLine()}
       <div class="list">${body}</div>`;
@@ -1420,6 +1545,7 @@
     const cb = $('#cal-btn', root); if (cb) cb.onclick = () => { S.homeMode = S.homeMode === 'calendar' ? 'list' : 'calendar'; render(); };
     const rb = $('#rem-btn', root); if (rb) rb.onclick = () => openReminderNow(rb.dataset.t);
     const bv = $('#bud-view', root); if (bv) bv.onclick = openBudgetView;
+    [['yes', true], ['no', false]].forEach(([k, v]) => { const b = $('#shop-' + k, root); if (b) b.onclick = async () => { D().settings.shopPics = v; await Store.save(); render(); toast(v ? 'Shop logos are on' : 'You can turn them on in More → Shop logos'); }; });
     const sco = $('#sc-open', root); if (sco) sco.onclick = openSaving;
     const scd = $('#sc-days', root); if (scd) scd.onclick = openSaving;
     const sks = $('#sc-skip', root); if (sks) sks.onclick = openSkip;
@@ -1438,7 +1564,7 @@
       if (k === 'min' || k === 'max') F[k] = ''; else if (k === 'period') F.period = 'month'; else F[k] = F[k].filter(v => v !== b.dataset.fv);
       render();
     });
-    const fcl = $('#f-clear', root); if (fcl) fcl.onclick = () => { Object.assign(F, { types: [], cats: [], accs: [], nw: [], tags: [], min: '', max: '', period: 'month' }); render(); };
+    const fcl = $('#f-clear', root); if (fcl) fcl.onclick = () => { Object.assign(F, { types: [], cats: [], accs: [], nw: [], tags: [], shops: [], min: '', max: '', period: 'month' }); render(); };
     $$('[data-day]', root).forEach(b => b.onclick = () => {
       S.homeMode = 'list'; render();
       const el = document.getElementById('day-' + b.dataset.day);
@@ -1661,7 +1787,7 @@
   }
   function bindAccounts(root) {
     $$('[data-acc]', root).forEach(b => b.onclick = () => openAccount(b.dataset.acc));
-    $('#add-acc', root).onclick = () => editAccount(null);
+    $('#add-acc', root).onclick = newAccount;
     [['yes', true], ['no', false]].forEach(([k, v]) => { const b = $('#logo-' + k, root); if (b) b.onclick = async () => { D().settings.logos = v; await Store.save(); render(); if (v) toast('Bank logos are on'); }; });
   }
   // the coloured card on top of an account's page
@@ -1678,7 +1804,7 @@
       const eff = Store.effect(t, id), r = running; running -= eff;
       const c = catInfo(t);
       const sign = eff >= 0 ? '+' : '−';
-      return `<button class="tx" data-tx="${esc(t.id)}"><span class="tx-ic ico" style="--ic:${Icons.color(c.icon)}">${Icons.svg(c.icon, 22, c.emoji)}</span>
+      return `<button class="tx" data-tx="${esc(t.id)}">${txIcon(t, c)}
         <span class="tx-main"><span class="tx-title">${esc(c.title)}</span><span class="tx-meta">${esc(t.date)}${c.sub ? ' · ' + esc(c.sub) : ''}${t.note ? ' · ' + esc(t.note) : ''}</span></span>
         <span class="tx-amt ${eff >= 0 ? 'inc' : 'exp'}">${sign}${money(Math.abs(eff), false)}<small>${money(r, false)}</small></span></button>`;
     }).join('');
@@ -1722,21 +1848,63 @@
       f.click();
     });
   }
-  function editAccount(id) {
-    const a = id ? Store.account(id) : { name: '', groupId: D().groups[0] && D().groups[0].id, hidden: false };
+  const KINDS = { cash: ['💵', 'Cash', /cash|wallet/i], bank: ['🏦', 'Bank', /bank/i], save: ['🐷', 'Savings', /sav/i], card: ['💳', 'Card', /card/i], person: ['🤝', 'Person', /people|lend|loan|debt|owe/i] };
+  function newAccount() {
+    sheet(`<div class="sheet-body"><h3>New account</h3><p class="muted small center">What kind is it?</p>
+      <div class="kind-grid">${Object.entries(KINDS).map(([k, [e, l]]) => `<button class="kind" data-kind="${k}"><span>${e}</span>${l}</button>`).join('')}</div></div>`, { onMount: (el, close) => {
+      $$('[data-kind]', el).forEach(b => b.onclick = () => { const k = b.dataset.kind; close(); setTimeout(() => /bank|save|card/.test(k) ? newBankAccount(k) : newAccountForm(k, k === 'cash' ? 'Cash' : ''), 230); });
+    } });
+  }
+  function newBankAccount(kind) {
+    const title = { bank: 'Which bank?', save: 'Savings at which bank?', card: 'Card from which bank?' }[kind];
+    sheet(`<div class="sheet-body"><h3>${title}</h3><div id="nb-list"></div></div>`, { full: true, onMount: (el, close) => {
+      const box = el.querySelector('#nb-list');
+      const paint = () => {
+        box.innerHTML = `<div class="bank-grid">${Sms.BANK_NAMES.map(n => `<button class="bank-pick" data-bank-name="${esc(n)}">${accBadge({ name: n }, 'big')}<span>${esc(n)}</span></button>`).join('')}
+          <button class="bank-pick" data-bank-name=""><i class="badge big emoji">${KINDS[kind][0]}</i><span>${kind === 'save' ? 'Other / at home' : 'Other bank'}</span></button></div>
+          ${D().settings.logos ? '' : '<button class="link-btn" id="nb-logos">Show the real bank logos</button>'}`;
+        $$('[data-bank-name]', box).forEach(b => b.onclick = () => { close(); setTimeout(() => newAccountForm(kind, b.dataset.bankName), 230); });
+        const lb = box.querySelector('#nb-logos'); if (lb) lb.onclick = async () => { D().settings.logos = true; await Store.save(); render(); paint(); };
+      };
+      paint();
+    } });
+  }
+  function newAccountForm(kind, bank) {
+    const gs = [...D().groups].sort((x, y) => x.order - y.order), g = gs.find(x => KINDS[kind][2].test(x.name)) || (/bank|card/.test(kind) && (gs.find(x => /bank/i.test(x.name)) || gs.find(x => /account/i.test(x.name)))) || (kind === 'person' && gs.find(x => /other/i.test(x.name))) || gs[0];
+    const add = { save: ' savings', card: ' card' }[kind] || '';
+    editAccount(null, { name: bank && bank + add, groupId: g && g.id, hidden: false, kind, savings: kind === 'save', person: kind === 'person', ...(kind === 'card' && !bank ? { logo: 'e:💳' } : {}) });
+  }
+  // the picture of an account: icons, banks, a photo, or just letters. Gives back the new a.logo
+  const ACC_ICONS = '💵 👛 💳 🏦 🐷 💰 🪙 💎 🏠 🚗 🛵 ✈️ 🎓 💍 👶 🎁 🛒 💼 💻 📱 🏥 🌾 🔒 ⭐'.split(' ');
+  function pickAccPic(t, onPick) {
+    const bank = Sms.bankBadge(t.name);
+    sheet(`<div class="sheet-body"><h3>Choose a picture</h3><div id="pp"></div></div>`, { full: true, onMount: (el, close) => {
+      const box = el.querySelector('#pp'), done = (v) => { close(); onPick(v); };
+      const tile = (v, html, label) => `<button class="pic-tile ${(t.logo || '') === v ? 'sel' : ''}" data-v="${esc(v)}" aria-label="${esc(label)}">${html}</button>`;
+      const plain = accLook({ ...t, logo: 'none' });
+      box.innerHTML = `<div class="chip-row wrap"><button class="chip" id="pp-own">🖼️ From my phone</button>${bank && BANK_LOGOS[bank.text] ? '<button class="chip" data-v="bank">🏦 This bank\'s logo</button>' : ''}<button class="chip" data-v="none">${plain.e ? plain.e + ' Usual icon' : 'Letters'}</button></div>
+        <label class="lbl">Icons</label><div class="pic-grid">${ACC_ICONS.map(e => tile('e:' + e, `<i class="badge big emoji">${e}</i>`, e)).join('')}</div>
+        <label class="lbl">Banks</label><div class="pic-grid">${Sms.BANK_NAMES.map(n => tile('b:' + n, accBadge({ name: n }, 'big'), n)).join('')}</div>`;
+      $$('[data-v]', box).forEach(b => b.onclick = () => done(b.dataset.v));
+      box.querySelector('#pp-own').onclick = async () => { const p = await pickPicture(); if (p) done(p); };
+    } });
+  }
+  function editAccount(id, preset) {
+    const a = id ? Store.account(id) : preset || { name: '', groupId: D().groups[0] && D().groups[0].id, hidden: false };
+    const k = a.kind, off = (x) => x ? ' style="display:none"' : '';   // a new account only shows what fits its kind
     const groups = [...D().groups].sort((x, y) => x.order - y.order);
-    sheet(`<div class="sheet-body"><h3>${id ? 'Edit account' : 'New account'}</h3>
-      <label class="lbl">Name</label><input class="input" id="ac-name" value="${esc(a.name)}" placeholder="e.g. Peoples Bank">
-      <label class="lbl">Picture</label><div class="ac-pic" id="ac-pic"></div>
+    sheet(`<div class="sheet-body"><h3>${id ? 'Edit account' : k ? 'New ' + { cash: 'cash account', bank: 'bank account', save: 'savings account', card: 'card', person: 'person' }[k] : 'New account'}</h3>
+      <div class="ac-head"><button id="ac-pic" aria-label="Change the picture"></button><div><label class="lbl">Name</label><input class="input" id="ac-name" value="${esc(a.name)}" placeholder="${k === 'person' ? 'e.g. Kamal' : 'e.g. Peoples Bank'}"></div></div>
+      <p class="muted small center">Tap the picture to change it</p>
       <label class="lbl">Group</label><div class="chip-row wrap" id="ac-groups">${groups.map(g => `<button class="chip ${g.id === a.groupId ? 'sel' : ''}" data-g="${esc(g.id)}">${esc(g.name)}</button>`).join('')}
         <button class="chip" data-g="_new">＋ New group</button></div>
-      <label class="lbl">Account number <span class="lbl-hint">optional · last 4 digits is enough</span></label>
-      <input class="input" id="ac-no" inputmode="numeric" value="${esc(a.acctNo || '')}" placeholder="e.g. 4567 — helps match bank SMS">
-      <label class="lbl">Card number <span class="lbl-hint">optional · last 4 digits of your debit card</span></label>
-      <input class="input" id="ac-card" inputmode="numeric" value="${esc(a.cardNo || '')}" placeholder="e.g. 1234 — card SMS then pick this account">
-      <label class="check"><input type="checkbox" id="ac-sav" ${isSavings(a) ? 'checked' : ''}> 🐷 This is a savings account
+      <div${off(/cash|card|person/.test(k))}><label class="lbl">Account number <span class="lbl-hint">optional · last 4 digits is enough</span></label>
+      <input class="input" id="ac-no" inputmode="numeric" value="${esc(a.acctNo || '')}" placeholder="e.g. 4567 — helps match bank SMS"></div>
+      <div${off(/cash|person/.test(k))}><label class="lbl">Card number <span class="lbl-hint">optional · last 4 digits of your debit card</span></label>
+      <input class="input" id="ac-card" inputmode="numeric" value="${esc(a.cardNo || '')}" placeholder="e.g. 1234 — card SMS then pick this account"></div>
+      <label class="check"${off(k && k !== 'save' && k !== 'bank')}><input type="checkbox" id="ac-sav" ${isSavings(a) ? 'checked' : ''}> 🐷 This is a savings account
         <small class="muted">Money you move here counts as saved in Stats</small></label>
-      <label class="check"><input type="checkbox" id="ac-person" ${a.person ? 'checked' : ''}> 🤝 This is a person I lend to / borrow from
+      <label class="check"${off(k)}><input type="checkbox" id="ac-person" ${a.person ? 'checked' : ''}> 🤝 This is a person I lend to / borrow from
         <small class="muted">＋ balance = they owe you · − balance = you owe them</small></label>
       ${id ? `<label class="check"><input type="checkbox" id="ac-hidden" ${a.hidden ? 'checked' : ''}> Hide this account when its balance is 0</label>` : ''}
       <div class="row-btns"><button class="btn ghost" data-a="no">Cancel</button><button class="btn primary" data-a="yes">Save</button></div></div>`, {
@@ -1745,13 +1913,8 @@
         const nameIn = el.querySelector('#ac-name'), who = el.querySelector('#ac-person');
         const paintPic = () => {
           const t = { ...a, name: nameIn.value.trim() || a.name || '?', groupId: gid, logo, person: who.checked };
-          const own = PIC.test(logo || ''), bank = bankLogo(t), on = !own && bank && logo !== 'none' && (logo === 'bank' || D().settings.logos), box = el.querySelector('#ac-pic');
-          box.innerHTML = accBadge(t, 'big') + `<div class="chip-row wrap">${bank ? `<button class="chip ${on ? 'sel' : ''}" data-pic="bank">Bank's logo</button>` : ''}
-            <button class="chip ${own ? 'sel' : ''}" data-pic="own">🖼️ From my phone</button><button class="chip ${!own && !on ? 'sel' : ''}" data-pic="none">${accLook(t).e ? 'Icon' : 'Letters'}</button></div>`;
-          $$('[data-pic]', box).forEach(b => b.onclick = async () => {
-            if (b.dataset.pic === 'own') { const p = await pickPicture(); if (!p) return; logo = p; } else logo = b.dataset.pic;
-            paintPic();
-          });
+          const box = el.querySelector('#ac-pic'); box.innerHTML = accBadge(t, 'big') + '<span class="ac-pen">✏️</span>';
+          box.onclick = () => pickAccPic(t, (v) => { logo = v; paintPic(); });
         };
         nameIn.addEventListener('change', paintPic); who.addEventListener('change', paintPic); paintPic();
         $$('[data-g]', el).forEach(b => b.onclick = async () => {
@@ -1765,10 +1928,15 @@
         });
         el.querySelector('[data-a=no]').onclick = close;
         el.querySelector('[data-a=yes]').onclick = async () => {
-          const name = el.querySelector('#ac-name').value.trim();
+          let name = el.querySelector('#ac-name').value.trim();
           if (!name) return toast('Enter a name');
           const h = el.querySelector('#ac-hidden'), cd = el.querySelector('#ac-card').value.trim(), cards = cd.match(/\d{4}(?!\d)/g) || [];
           if (cd && !cards.length) return toast('Type the last 4 digits of the card');
+          if (!id) {   // a second one with the same name: add its digits, so you can tell them apart
+            const no = (el.querySelector('#ac-no').value.match(/\d{3,4}(?=\D*$)/) || [])[0] || cards[0], same = D().accounts.some(x => x.name.toLowerCase() === name.toLowerCase());
+            if (same && !no && k !== 'cash') return toast(`You already have "${name}". Add the last 4 digits or change the name`);
+            if (same && no) name += ' ••' + no;
+          }
           await Store.upsertAccount({ ...(id ? { id } : {}), name, groupId: gid, hidden: h ? h.checked : false, person: el.querySelector('#ac-person').checked, savings: el.querySelector('#ac-sav').checked, acctNo: el.querySelector('#ac-no').value.replace(/[^0-9*]/g, ''), cardNo: cards.join(', '), ...(logo ? { logo } : {}) });
           close(); toast('Saved'); render();
         };
@@ -1805,6 +1973,8 @@
         <button id="m-cats">${Icons.tile('tag', 'menu-ic')}<span>Categories<small>Add, rename or remove categories</small></span></button>
         <div class="theme-row"><span class="theme-lbl">${Icons.tile('palette', 'menu-ic')}Look</span><div class="seg small theme-seg">${[['light', '☀️ Light'], ['dark', '🌙 Dark'], ['auto', '📱 Auto']].map(([v, l]) => `<button data-theme-pick="${v}" class="${(localStorage.getItem('theme') || 'light') === v ? 'on' : ''}">${l}</button>`).join('')}</div></div>
         <div class="theme-row"><span class="theme-lbl">${Icons.tile('text', 'menu-ic', 20, '🔠')}Size</span><div class="seg small theme-seg">${[['compact', 'Compact'], ['comfy', 'Bigger']].map(([v, l]) => `<button data-size-pick="${v}" class="${(localStorage.getItem('size') || 'compact') === v ? 'on' : ''}">${l}</button>`).join('')}</div></div>
+        ${[['logos', '🏦', 'Bank logos'], ['shopPics', '🛍️', 'Shop logos']].map(([k, e, l]) => `<div class="theme-row"><span class="theme-lbl">${Icons.tile('cash', 'menu-ic', 20, e)}${l}</span><div class="seg small theme-seg"><button data-logo-set="${k}" data-v="1" class="${d.settings[k] ? 'on' : ''}">Show</button><button data-logo-set="${k}" data-v="" class="${d.settings[k] ? '' : 'on'}">Hide</button></div></div>`).join('')}
+        <div class="theme-row"><span class="theme-lbl">${Icons.tile('cash', 'menu-ic', 20, '🐷')}Savings card</span><div class="seg small theme-seg">${[['show', 'Show'], ['hide', 'Hide']].map(([v, l]) => `<button data-save-card="${v}" class="${(v === 'hide') === !!D().settings.hideSave ? 'on' : ''}">${l}</button>`).join('')}</div></div>
         <button id="m-remind">${Icons.tile('ticket', 'menu-ic', 22, '⏰')}<span>Daily reminder<small>${esc(remSummary(remGet()))}</small></span></button>
         <button id="m-cur">${Icons.tile('coin', 'menu-ic')}<span>Currency symbol<small>Now: ${esc(d.settings.currency)}</small></span></button>
         <button id="m-wipe" class="danger-t">${Icons.tile('trash', 'menu-ic danger-ic')}<span>Erase all data<small>Start again from zero</small></span></button>
@@ -1978,6 +2148,8 @@
     $('#m-cats', root).onclick = () => manageCategories('expense');
     $('#m-remind', root).onclick = () => { openReminders(); };
     $$('[data-theme-pick]', root).forEach(b => b.onclick = () => { localStorage.setItem('theme', b.dataset.themePick); applyTheme(); render(); });
+    $$('[data-logo-set]', root).forEach(b => b.onclick = async () => { D().settings[b.dataset.logoSet] = !!b.dataset.v; await Store.save(); render(); });
+    $$('[data-save-card]', root).forEach(b => b.onclick = async () => { D().settings.hideSave = b.dataset.saveCard === 'hide'; await Store.save(); render(); });
     $$('[data-size-pick]', root).forEach(b => b.onclick = () => { localStorage.setItem('size', b.dataset.sizePick); document.documentElement.dataset.size = b.dataset.sizePick; render(); });
     const td = $('#m-tidy', root); if (td) td.onclick = openTidy;
     $('#m-subs', root).onclick = openSubs;
@@ -2170,7 +2342,7 @@
       const ga = d.groups.find(g => g.id === a.groupId), gb = d.groups.find(g => g.id === b.groupId);
       return ((ga && ga.order) || 0) - ((gb && gb.order) || 0) || a.order - b.order;
     });
-    if (!st.accountId) st.accountId = presetAccount || lastAcc(st.type) || (visibleAccs()[0] || {}).id;
+    if (!st.accountId && !(draft && draft.accAsk)) st.accountId = presetAccount || lastAcc(st.type) || (visibleAccs()[0] || {}).id;
     let nwTouched = !!(tx && tx.nw), nwChoice = tx && tx.nw || null;
     const oldFee = st.type === 'transfer' && editing ? Store.feeTx(tx) : null;
     let feeAmt = oldFee ? oldFee.amount : (draft && draft.fee) || 0;
@@ -2197,6 +2369,7 @@
         <input class="input" id="ed-note" placeholder="What was it for? (optional)" value="${esc(st.note || '')}" autocomplete="off">
         <div class="chip-row" id="ed-notes"></div>
         <div id="ed-tags"></div>
+        ${editing && tx.type === 'expense' && !tx.feeOf ? `<div class="chip-row wrap ed-more"><button class="chip" id="ed-sub">🔁 ${subOf(tx) ? 'See the subscription' : 'Make it a subscription'}</button>${shopFor(tx) ? `<button class="chip" id="ed-shop">🛍️ All ${esc(shopFor(tx).name.slice(0, 22))}</button>` : ''}</div>` : ''}
         ${editing ? `<div class="row-btns"><button class="btn ghost" id="ed-dup">⧉ Duplicate</button><button class="btn danger" id="ed-del">🗑 Delete</button></div>` : ''}
       </div>
       <div class="keypad">${['7', '8', '9', '⌫', '4', '5', '6', '+', '1', '2', '3', '−', '.', '0', '00', 'save']
@@ -2323,8 +2496,8 @@
         const person = (a) => st.type !== 'transfer' && isPerson(a) ? 1 : 0;   // people go last for spending/income
         const accs = visibleAccs().sort((a, b) => person(a) - person(b) || uses(key(b)) - uses(key(a)));
         const cur = Store.account(sel); if (cur && !accs.includes(cur)) accs.push(cur);
-        const FIRST = 5;
-        let shown = showAllAccs || accs.length <= FIRST + 1 ? accs : accs.slice(0, FIRST);
+        const FIRST = 5, ask = attr === 'acc' && draft && draft.accAsk;
+        let shown = showAllAccs ? accs : ask ? accs.filter(a => ask.ids.includes(a.id)) : accs.length <= FIRST + 1 ? accs : accs.slice(0, FIRST);
         if (cur && !shown.includes(cur)) shown = [...shown, cur];
         const more = shown.length < accs.length;
         return `<div class="chip-row wrap acc-chips">${shown.map(a => `<button class="chip ${a.id === sel ? 'sel' : ''}" data-${attr}="${esc(a.id)}">${accName(a)}</button>`).join('')}
@@ -2332,7 +2505,7 @@
       }
       function paintAccs() {
         if (st.type === 'transfer') {
-          if ((!st.toAccountId && !(draft && draft.toNo)) || st.toAccountId === st.accountId) st.toAccountId = (visibleAccs().find(a => a.id !== st.accountId) || {}).id;
+          if ((!st.toAccountId && !(draft && (draft.toNo || draft.toAsk))) || (st.toAccountId && st.toAccountId === st.accountId)) st.toAccountId = (visibleAccs().find(a => a.id !== st.accountId) || {}).id;
           q('#ed-accs').innerHTML = `<label class="lbl">From</label>${accChips(st.accountId, 'acc')}<label class="lbl">To</label>${accChips(st.toAccountId, 'to')}`;
         } else q('#ed-accs').innerHTML = `<label class="lbl">${st.type === 'income' ? 'Into account' : 'Paid from'}</label>${accChips(st.accountId, 'acc')}`;
         $$('[data-acc]', q('#ed-accs')).forEach(b => b.onclick = () => { st.accountId = b.dataset.acc; paintAccs(); });
@@ -2422,6 +2595,7 @@
         if (draft && draft.toNo && out.type === 'transfer' && out.toAccountId && !editing) {
           D().settings.smsMap = Object.assign({}, D().settings.smsMap, { [draft.toNo]: out.toAccountId }); await Store.save();
         }
+        if (draft && draft.accAsk && !editing) { ownLearn(draft, out.accountId); await Store.save(); }
         // first SMS from this card: remember which account it belongs to
         if (draft && draft.cardNo && out.type === 'expense' && !editing && !cardsOf(Store.account(out.accountId)).includes(draft.cardNo)) {
           D().accounts.forEach(a => { if (cardsOf(a).includes(draft.cardNo)) a.cardNo = cardsOf(a).filter(c => c !== draft.cardNo).join(', '); });
@@ -2487,6 +2661,8 @@
           await Store.deleteTx(st.id); close(); toast('Deleted'); render();
         };
         q('#ed-dup').onclick = () => save(true);
+        const sb = q('#ed-sub'); if (sb) sb.onclick = () => { close(); setTimeout(() => subOf(tx) ? editSub(subOf(tx)) : editSub(null, tx), 230); };
+        const sh = q('#ed-shop'); if (sh) sh.onclick = () => { close(); setTimeout(() => showShop(shopFor(tx).k), 230); };
       }
       paintType(); paintDates();
     } });
