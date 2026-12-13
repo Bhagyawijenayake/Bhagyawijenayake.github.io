@@ -137,7 +137,7 @@ const Store = (() => {
 
   // ---- mutations ----
   // utime = last time this item was changed here (used by sync to decide which side is newer)
-  async function upsertTx(tx) {
+  function putTx(tx) {
     tx.utime = Date.now();
     if (!tx.id) { tx.id = uid(); tx.created = Date.now(); data.txs.push(tx); }
     else {
@@ -148,22 +148,31 @@ const Store = (() => {
         data.txs[i] = tx;
       } else data.txs.push(tx);
     }
-    await save();
   }
+  async function upsertTx(tx) { putTx(tx); await save(); }
   // many at once: one save
   async function addTxs(list) { const now = Date.now(); for (const t of list) data.txs.push(Object.assign(t, { created: now, utime: now })); await save(); }
-  async function removeTxs(ids) { data.txs = data.txs.filter(t => !ids.has(t.id)); await save(); }
+  async function removeTxs(ids) { data.txs = data.txs.filter(t => !ids.has(t.id) && !(t.splitOf && ids.has(t.splitOf))); await save(); }
   // the fee expense that belongs to a transfer (made here, or by Money Manager)
   const feeTx = (tr) => tr && data.txs.find(t => t.type === 'expense' && (t.feeOf === tr.id || (t.feeOfMm && t.feeOfMm === tr.mmUid)));
-  async function deleteTx(id) {
+  function dropTx(id) {
     const t = data.txs.find(x => x.id === id);
     const fee = t && t.type === 'transfer' && feeTx(t);
-    if (fee && fee.id !== id) await deleteTx(fee.id);
+    if (fee && fee.id !== id) dropTx(fee.id);
+    if (t && t.split) data.txs.filter(x => x.splitOf === id).forEach(x => dropTx(x.id));   // the friends' parts of a shared payment
     if (t && t.mmUid) {   // remember, so sync removes it in Money Manager too
       (data.mmDeleted = data.mmDeleted || []).push(t.mmUid);
       data.settings.lastDelete = Date.now();
     }
-    data.txs = data.txs.filter(t => t.id !== id); await save();
+    data.txs = data.txs.filter(t => t.id !== id);
+  }
+  async function deleteTx(id) { dropTx(id); await save(); }
+  // a shared payment: my part (tx) and one transfer for each friend, in one save. Parts that are not in the list any more are removed
+  async function saveSplit(tx, parts) {
+    putTx(tx); const keep = new Set(parts.map(p => p.id).filter(Boolean));
+    data.txs.filter(x => x.splitOf === tx.id && !keep.has(x.id)).forEach(x => dropTx(x.id));
+    for (const p of parts) putTx(Object.assign(p, { splitOf: tx.id }));
+    await save();
   }
 
   async function upsertAccount(a) {
@@ -189,5 +198,5 @@ const Store = (() => {
   }
 
   return { START, ready, set onSave(f) { onSave = f; }, load, save, get, replace, uid, account, category, topCategory, effect, balances,
-           upsertTx, addTxs, removeTxs, deleteTx, feeTx, upsertAccount, upsertCategory, emptyData, setBlob, getBlob, pendingChanges };
+           upsertTx, addTxs, removeTxs, deleteTx, saveSplit, feeTx, upsertAccount, upsertCategory, emptyData, setBlob, getBlob, pendingChanges };
 })();

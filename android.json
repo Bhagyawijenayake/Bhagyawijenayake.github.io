@@ -1,8 +1,8 @@
 {
   "test": {
-    "versionCode": 63,
-    "versionName": "63",
-    "url": "https://github.com/Bhagyawijenayake/Bhagyawijenayake.github.io/releases/download/android-v63/Pocket-Ledger-TEST.apk",
-    "notes": "A notification for every bank transaction, and a check for missing bank SMS"
+    "versionCode": 64,
+    "versionName": "64",
+    "url": "https://github.com/Bhagyawijenayake/Bhagyawijenayake.github.io/releases/download/android-v64/Pocket-Ledger-TEST.apk",
+    "notes": "Split a payment with friends, friends page, settle up"
   }
 }
