@@ -1,7 +1,7 @@
 // Main app: screens (Home / Stats / Accounts / More) and the transaction editor.
 (() => {
   const { esc, $, $$, money, short, MONTHS, pad, isoDate, today, parseDate, dayLabel, splitEmoji, colorFor, toast, sheet } = UI;
-  const APP_VERSION = 65;   // bump together with CACHE in sw.js
+  const APP_VERSION = 66;   // bump together with CACHE in sw.js
   const now = new Date();
   const S = {
     tab: 'trans', y: now.getFullYear(), m: now.getMonth(),
@@ -1756,7 +1756,7 @@
     const live = () => { const bad = planBad(st.p); box.querySelector('#pl-sum').innerHTML = `<div class="sp-sum ${bad ? 'bad' : ''}">${bad || '✓ Together 100%'}</div>`; box.querySelector('#pl-bar').innerHTML = planBar(st.p); };
     const set = (k, v) => { st.p[k] = Math.min(100, Math.max(0, Math.round(v) || 0)); };
     $$('[data-pl]', box).forEach(b => b.onclick = () => { const l = PLANS[+b.dataset.pl]; st.p = { needs: l[0], wants: l[1], save: l[2] }; st.own = false; paint(); });
-    const o = box.querySelector('#pl-own'); if (o) o.onclick = () => { st.own = true; paint(); box.querySelector('#pl-sum').scrollIntoView({ block: 'center' }); };
+    const o = box.querySelector('#pl-own'); if (o) o.onclick = () => { st.own = true; paint(); const x = document.querySelector('#pl-sum'); if (x) x.scrollIntoView({ block: 'center' }); };
     $$('[data-own]', box).forEach(i => { i.onfocus = () => i.select(); i.oninput = () => { set(i.dataset.own, parseFloat(i.value)); live(); }; i.onblur = () => { i.value = st.p[i.dataset.own]; }; });
     $$('[data-step]', box).forEach(b => b.onclick = () => { const k = b.dataset.k; set(k, st.p[k] + +b.dataset.step); box.querySelector(`[data-own=${k}]`).value = st.p[k]; live(); });
     if (st.own) live();
@@ -2073,9 +2073,9 @@
   }
   const tplNew = (fresh) => ({ fresh, step: 0, picks: fresh ? ['basic'] : [], people: [], projects: [], off: new Set() });
   let setup = null;
-  const inSetup = () => S.tab === 'trans' && !D().txs.length && !D().settings.tpl && !S.noSetup;
+  const inSetup = () => S.tab === 'trans' && !D().txs.length && (!D().settings.tpl || D().settings.setup > 2) && !S.noSetup;
   function tplHtml(st) {
-    const bar = `<div class="tp-bar">${[0, 1, 2].map(i => `<i class="${i <= st.step ? 'on' : ''}"></i>`).join('')}</div>`;
+    const bar = `<div class="tp-bar">${(st.fresh ? [0, 1, 2, 3, 4] : [0, 1, 2]).map(i => `<i class="${i <= st.step ? 'on' : ''}"></i>`).join('')}</div>`;
     if (st.step === 0) return `${bar}<h2>How do you live and work?</h2><p class="muted">Pick one or more. You get categories that fit you.</p>
       ${TEMPLATES.filter(t => st.fresh || t.id !== 'basic').map(t => `<button class="tp-card ${st.picks.includes(t.id) ? 'on' : ''}" data-tp="${t.id}" role="checkbox" aria-checked="${st.picks.includes(t.id)}"><i>${t.e}</i><span><b>${t.name}</b><small>${t.about}</small></span><u>${st.picks.includes(t.id) ? '✓' : ''}</u></button>`).join('')}
       <div class="tp-foot"><button class="save-big" data-a="next">Next</button>${st.fresh ? '<button class="btn block" data-a="skip">Skip, I will make my own</button><button class="link-btn" data-a="have">I already have data to bring in</button>' : ''}</div>`;
@@ -2085,6 +2085,11 @@
       <p class="muted small">🔒 Names stay only on your phone and in your backups.</p>
       ${st.picks.includes('home') ? `<h3 class="tp-h3">Your projects</h3><p class="muted">See what each one costs you.</p>${names('projects', st.projects)}` : ''}
       <div class="tp-foot"><button class="save-big" data-a="next">Next</button></div>`;
+    if (st.step === 3) return `${bar}<h2>How do you want to split your money?</h2><p class="muted">A goal for each month. You can change it any day.</p><div id="tp-plan">${planPick(st.plan)}</div>
+      <p class="muted small">These are common ways to split, not financial advice.</p><div class="tp-foot"><button class="save-big" data-a="plan">Next</button></div>`;
+    if (st.step === 4) return `${bar}<div class="tp-cloud">☁️</div><h2>Keep a copy in your Google Drive?</h2>
+      <div class="bp-card tp-why"><p><i>📅</i><span>${Native.on ? 'Saves by itself once a day, when you use the app' : 'A reminder once a day. One tap saves everything'}</span></p><p><i>📱</i><span>New phone? Sign in and get everything back</span></p><p><i>🔒</i><span>In your own Drive. The app sees only its own backup files</span></p></div>
+      <div class="tp-foot"><button class="save-big" data-a="drive">Turn on with Google</button><button class="btn block" data-a="later">Later</button></div>`;
     const { tops, save } = tplBuild(st), chip = (k, n, c) => `<button class="tp-chip ${st.off.has(k) ? 'off' : c}" data-off="${esc(k)}" aria-pressed="${!st.off.has(k)}">${st.off.has(k) ? '' : '✓ '}${esc(n)}</button>`;
     const inc = tops.filter(t => t.type === 'income'), exp = tops.filter(t => t.type === 'expense');
     return `${bar}<h2>${st.fresh ? 'Your categories' : 'New categories'}</h2><p class="muted">Tap one to leave it out. You can change all later.</p><p class="tp-key"><span class="tp-chip need">Need</span><span class="tp-chip want">Want</span> already marked for you</p>
@@ -2092,7 +2097,7 @@
       ${inc.length ? `<div class="tp-group"><b>💰 Income</b><div>${inc.map(t => chip('income' + t.name, splitEmoji(t.name).label, '')).join('')}</div></div>` : ''}
       ${exp.map(t => { const k = 'expense' + t.name, out = st.off.has(k); return `<div class="tp-group ${out ? 'out' : ''}"><b>${esc(t.name)}${t.old ? ' <small>you have this one</small>' : ` <button data-off="${esc(k)}">${out ? 'Put back' : 'Leave out'}</button>`}</b>${t.subs.length && !out ? `<div>${t.subs.map(s => chip(k + '/' + s.name, s.name, s.nw)).join('')}</div>` : ''}</div>`; }).join('')}
       ${save.length ? `<div class="tp-group"><b>🐷 Savings accounts</b><div>${save.map(s => chip('save/' + s, s, '')).join('')}</div><small>Money you move here does not count as spending.</small></div>` : ''}
-      <div class="tp-foot"><button class="save-big" data-a="start">✓ ${st.fresh ? 'Start' : 'Add them'}</button></div>`;
+      <div class="tp-foot"><button class="save-big" data-a="start">${st.fresh ? 'Next' : '✓ Add them'}</button></div>`;
   }
   function tplBind(el, st, paint, done) {
     $$('[data-tp]', el).forEach(b => b.onclick = () => { const i = st.picks.indexOf(b.dataset.tp); if (i < 0) st.picks.push(b.dataset.tp); else st.picks.splice(i, 1); paint(); });
@@ -2104,12 +2109,24 @@
     on('next', () => { if (!st.step && !st.picks.length) return toast('Pick at least one'); if (st.step === 1) ['people', 'projects'].forEach(k => el.querySelector('#tp-' + k) && addName(k)); st.step++; paint(); window.scrollTo(0, 0); });
     on('skip', () => done(false)); on('have', () => done('have')); on('start', async (e) => { e.target.disabled = true; done(await tplApply(st)); });
   }
-  function viewSetup() { setup = setup || tplNew(true); return `<div class="tp">${tplHtml(setup)}</div>`; }
+  function viewSetup() { setup = setup || { ...tplNew(true), step: D().settings.setup || 0, plan: planSt(planOf()) }; return `<div class="tp">${tplHtml(setup)}</div>`; }
   function bindSetup(root) {
+    const on = (a, fn) => { const b = root.querySelector(`[data-a=${a}]`); if (b) b.onclick = fn; }, goStep = async (n) => { D().settings.setup = n; await Store.save(); setup.step = n; window.scrollTo(0, 0); render(); };
+    const end = async () => { delete D().settings.setup; await Store.save(); setup = null; window.scrollTo(0, 0); render(); toast('✓ You are ready. Tap ＋ to add your first entry'); };
+    const pb = root.querySelector('#tp-plan'); if (pb) planBind(pb, setup.plan, () => { const y = scrollY; render(); window.scrollTo(0, y); });
+    on('plan', async () => { const bad = planBad(setup.plan.p); if (bad) return toast(bad); if (planText(setup.plan.p) !== planText(planOf())) await setPlan(setup.plan.p); await (Drive.configured() ? goStep(4) : end()); });
+    on('later', end);
+    on('drive', async (e) => {
+      const b = e.currentTarget; b.disabled = true;
+      try { await Drive.getToken(true); } catch (err) { b.disabled = false; return toast(err.message); }
+      let old = []; try { old = await Drive.list(); } catch (err) { /* the first backup makes the folder */ }
+      await end(); toast('Drive backup is on ✓'); if (old.length) await driveRestore();   // a new phone: offer the backups that are there
+    });
     tplBind(root, setup, render, async (r) => {
+      if (typeof r === 'number') return goStep(3);
       if (r === false) { D().settings.tpl = []; await Store.save(); toast('You have the Basic list. Change it in More → Categories'); }
       if (r === 'have') S.noSetup = true;
-      setup = null; window.scrollTo(0, 0); render(); if (typeof r === 'number') toast('✓ Your categories are ready');
+      setup = null; window.scrollTo(0, 0); render();
     });
   }
   function openTemplates(after) {
@@ -3711,7 +3728,7 @@
 
   // phone Back button with nothing open: close search, then go to Home, then "press again to exit"
   UI.onRootBack(() => {
-    if (inSetup() && setup && setup.step) { setup.step--; render(); return true; }
+    if (inSetup() && setup && setup.step && setup.step !== 3) { setup.step--; render(); return true; }
     if (S.searching) { S.searching = false; S.search = ''; render(); return true; }
     if (S.tab !== 'trans' || S.page !== 'home') { goPage('home'); return true; }
     toast('Press back again to exit'); return 'exit-next';

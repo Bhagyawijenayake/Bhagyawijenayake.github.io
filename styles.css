@@ -853,3 +853,6 @@ html.sheet-open, html.sheet-open body { overflow: hidden; } .sheet-backdrop { to
 .big-row .switch input { width: 0; height: 0; min-height: 0; padding: 0; border: 0; position: absolute; }
 /* last backup, next to the bell */
 .bak-line { margin-left: auto; margin-right: 10px; min-height: 40px; padding: 4px 2px; font-size: 12.5px; line-height: 1.25; text-align: right; color: var(--muted); } .bak-line i { display: inline-grid; place-items: center; width: 16px; height: 16px; border-radius: 50%; font-style: normal; font-size: 10px; font-weight: 800; background: var(--inc); color: var(--bg2); } .bak-line.wait { padding: 4px 12px; border-radius: 13px; font-weight: 700; color: var(--accent); background: color-mix(in srgb, var(--accent) 11%, var(--bg2)); }
+/* new-user steps and backup warning (v66) */
+.tp-cloud { text-align: center; font-size: 62px; line-height: 1.1; margin-top: 30px; } .tp-why p { display: flex; gap: 12px; margin: 0; padding: 8px 0; line-height: 1.4; font-size: 15px; } .tp-why i { font-style: normal; flex: none; width: 24px; } #tp-plan .sp-row { gap: 8px; } #tp-plan .sp-row .input { width: 62px; text-align: center; padding: 6px 4px; } #tp-plan .mp-bar { margin: 8px 0 6px; } #tp-plan .sp-sum { margin: 6px 0 0; } #tp-plan .sp-row > i { font-style: normal; color: var(--muted); margin-left: -4px; }
+.tp .bp-card.tp-why { margin-top: 14px; }
