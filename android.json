@@ -1,8 +1,8 @@
 {
   "test": {
-    "versionCode": 64,
-    "versionName": "64",
-    "url": "https://github.com/Bhagyawijenayake/Bhagyawijenayake.github.io/releases/download/android-v64/Pocket-Ledger-TEST.apk",
-    "notes": "Split a payment with friends, friends page, settle up"
+    "versionCode": 65,
+    "versionName": "65",
+    "url": "https://github.com/Bhagyawijenayake/Bhagyawijenayake.github.io/releases/download/android-v65/Pocket-Ledger-TEST.apk",
+    "notes": "Google never opens by itself, backup reminder in the bell, budget and savings page"
   }
 }

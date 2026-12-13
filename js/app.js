@@ -1,7 +1,7 @@
 // Main app: screens (Home / Stats / Accounts / More) and the transaction editor.
 (() => {
   const { esc, $, $$, money, short, MONTHS, pad, isoDate, today, parseDate, dayLabel, splitEmoji, colorFor, toast, sheet } = UI;
-  const APP_VERSION = 64;   // bump together with CACHE in sw.js
+  const APP_VERSION = 65;   // bump together with CACHE in sw.js
   const now = new Date();
   const S = {
     tab: 'trans', y: now.getFullYear(), m: now.getMonth(),
@@ -160,7 +160,23 @@
     }
     return s;
   }
-  const saveTarget = () => { const v = +D().settings.saveTarget; return v > 0 && v <= 90 ? v : 20; };
+  // ---------- MY SPLIT: how much of the income is for needs, wants and savings ----------
+  // settings.plans = [{ from: '2027-01', needs, wants, save }], each one counts from its month on, so older months keep the numbers they had.
+  // Without one (or before the first one): needs 50, savings = settings.saveTarget (20), wants = the rest of 50, as it always was.
+  const planKey = (y, m) => `${y}-${pad(m + 1)}`;
+  function planOf(y, m) {
+    if (y == null) [y, m] = curMonth();
+    const k = planKey(y, m), p = (D().settings.plans || []).filter(x => x.from <= k).sort((a, b) => a.from < b.from ? 1 : -1)[0]; if (p) return p;
+    const v = +D().settings.saveTarget, save = v > 0 && v <= 90 ? v : 20; return { needs: 50, wants: Math.max(0, 50 - save), save };
+  }
+  const saveTarget = (y, m) => planOf(y, m).save;
+  const planText = (p) => `${p.needs} / ${p.wants} / ${p.save}`;
+  const PLANS = [[50, 30, 20, 'The usual one'], [70, 20, 10, 'When needs take most of your income'], [60, 20, 20, 'Fewer wants, same savings']];
+  // from this month or the next one. A change planned for later is replaced
+  async function setPlan(p, next) {
+    const s = D().settings, k = planKey(...monthOf(...curMonth(), next ? -1 : 0));
+    s.plans = [...(s.plans || []).filter(x => x.from < k), { from: k, needs: p.needs, wants: p.wants, save: p.save }]; await Store.save();
+  }
   function totals(list) {
     let inc = 0, exp = 0;
     for (const t of list) { if (t.type === 'income') inc += t.amount; else if (t.type === 'expense') exp += t.amount; }
@@ -1629,18 +1645,20 @@
     return out;
   }
   const isThisMonth = () => isNow(S.y, S.m);
-  function budgetsCard() {
-    const cats = budgetCats();
-    if (!cats.length) return localStorage.getItem('budgetHint') === 'off' ? '' :
-      `<button class="budget-hint" id="bud-open">🎯 <span><b>Set monthly budgets</b><small>e.g. Food delivery Rs 5,000 — get warned before you overspend</small></span><i id="bud-hint-x">✕</i></button>`;
-    const spent = spentByTop(S.y, S.m);
-    const rows = cats.map(c => {
+  function budgetRows(y, m) {
+    const spent = spentByTop(y, m);
+    return budgetCats().map(c => {
       const s = spent.get(c.id) || 0, b = +c.budget, p = s / b * 100, st = p >= 100 ? 'over' : p >= 80 ? 'near' : 'ok';
       const e = splitEmoji(c.name);
       return { p, html: `<div class="bud-row ${st}"><span class="bud-e">${e.emoji || '🏷️'}</span><div class="bud-mid"><div class="bud-top"><b>${esc(e.label)}</b>
         <small>${st === 'over' ? `over by ${money(s - b, false)}` : `${money(b - s, false)} left`}</small></div>
         <div class="bud-bar"><i style="width:${Math.min(100, p)}%"></i></div><small class="bud-sub">${money(s, false)} of ${money(b, false)}</small></div></div>` };
-    }).sort((x, y) => y.p - x.p);
+    }).sort((a, b) => b.p - a.p);
+  }
+  function budgetsCard() {
+    const rows = budgetRows(S.y, S.m);
+    if (!rows.length) return localStorage.getItem('budgetHint') === 'off' ? '' :
+      `<button class="budget-hint" id="bud-open">🎯 <span><b>Set monthly budgets</b><small>e.g. Food delivery Rs 5,000 — get warned before you overspend</small></span><i id="bud-hint-x">✕</i></button>`;
     const over = rows.filter(r => r.p >= 100).length;
     return `<div class="card budgets"><div class="card-h">Budgets ${over ? `<small class="bud-warn">${over} over</small>` : ''}<button class="link-btn" id="bud-open">Edit</button></div>${rows.map(r => r.html).join('')}</div>`;
   }
@@ -1672,7 +1690,7 @@
         el.querySelector('#safe-bud').onclick = () => { close(); setTimeout(openBudgets, 240); };
       } });
   }
-  function openBudgets() {
+  function openBudgets(done) {
     const cats = D().categories.filter(c => c.type === 'expense' && !c.parentId && !c.deleted).sort((x, y) => x.order - y.order);
     const cur = curMonth(), spent = spentByTop(...cur);
     // average of the last 3 full months, as a hint
@@ -1688,10 +1706,87 @@
             const c = Store.category(inp.dataset.bud), v = parseFloat(inp.value.replace(/,/g, ''));
             if (v > 0) c.budget = Math.round(v * 100) / 100; else delete c.budget;
           }
-          await Store.save(); close(); toast('Budgets saved'); render();
+          await Store.save(); close(); toast('Budgets saved'); render(); if (typeof done === 'function') done();
         };
       } });
   }
+  // ---------- BUDGET AND SAVINGS: everything in one place (More, or the 🎯 button in Stats) ----------
+  const planBar = (p) => `<div class="mp-bar"><i class="needs" style="width:${p.needs}%"></i><i class="wants" style="width:${p.wants}%"></i><i class="saved" style="width:${p.save}%"></i></div>`;
+  const planKeyHtml = '<div class="bp-key"><span><i class="needs"></i>Needs</span><span><i class="wants"></i>Wants</span><span><i class="saved"></i>Savings</span></div>';
+  function openBudgetPage() {
+    sheet(`<div class="same bp"><div class="add-top"><button class="add-x" data-a="back" aria-label="Back">‹</button><h3>🎯 Budget and savings</h3></div><div class="same-mid" id="bp-box"></div></div>`, { full: true, onMount: (el, close) => {
+      const box = el.querySelector('#bp-box');
+      el.querySelector('[data-a=back]').onclick = close;
+      const again = () => { paint(); render(); };
+      const paint = () => {
+        const [y, m] = curMonth(), p = planOf(y, m), [ny, nm] = monthOf(y, m, -1), n = planOf(ny, nm), inc = totals(D().txs.filter(t => inPeriod(t, y, m))).inc;
+        const savs = D().accounts.filter(a => !a.hidden && isSavings(a)), rows = budgetRows(y, m), row = (id, e, t, s, v) => `<button class="big-row" id="${id}"><i class="bp-e">${e}</i><span>${t}<small>${s}</small></span>${v}</button>`;
+        box.innerHTML = `<button class="bp-card" id="bp-split"><span class="bp-top"><b>My split</b><em>Change ›</em></span>${planBar(p)}<small>Needs ${p.needs}% · Wants ${p.wants}% · Savings ${p.save}%</small>${planText(n) !== planText(p) ? `<small class="bp-next">From ${FULL[nm]}: ${planText(n)}</small>` : ''}</button>
+          <p class="add-h">🐷 Savings</p>
+          ${row('bp-goal', '🎯', 'Monthly goal', `${p.save}% of your income`, `<b>${inc ? money(Math.round(p.save / 100 * inc), false) : p.save + '%'} ›</b>`)}
+          ${row('bp-accs', '🏦', 'Savings accounts', 'Money moved here counts as saved', `<b>${savs.length || 'None'} ›</b>`)}
+          <label class="big-row"><i class="bp-e">👀</i><span>Show savings card<small>In Stats</small></span><span class="switch"><input type="checkbox" id="bp-show" data-save-card ${D().settings.hideSave ? '' : 'checked'}><i></i></span></label>
+          <p class="add-h">📊 Category budgets${rows.length ? ` · ${FULL[m]}` : ''}</p>
+          ${rows.length ? `<button class="bp-card bp-buds" id="bp-buds">${rows.map(r => r.html).join('')}</button>` : '<p class="muted small">No limits yet. For example: Eating out 5,000 a month.</p>'}
+          <button class="btn block" id="bp-add">${rows.length ? '✏️ Change or add a category budget' : '＋ Add a category budget'}</button>
+          <p class="muted small center">Your entries stay the same when you change this.</p>`;
+        box.querySelector('#bp-split').onclick = () => openPlan(again);
+        box.querySelector('#bp-goal').onclick = async () => {
+          const v = await UI.prompt('Savings goal (% of income)', String(p.save), 'e.g. 20'); if (v === null || v === '') return;
+          const s = Math.round(parseFloat(v)); if (!(s >= 1 && s <= 90)) return toast('Enter a number from 1 to 90');
+          const needs = Math.min(p.needs, 100 - s); await setPlan({ needs, wants: 100 - s - needs, save: s }); again(); toast(`Saved · ${planText(planOf())}`);
+        };
+        box.querySelector('#bp-accs').onclick = () => openSavAccs(again);
+        box.querySelector('#bp-show').onchange = async (e) => { D().settings.hideSave = !e.target.checked; await Store.save(); render(); };
+        for (const id of ['#bp-buds', '#bp-add']) { const b = box.querySelector(id); if (b) b.onclick = () => openBudgets(again); }
+      };
+      paint();
+    } });
+  }
+  // the three numbers: ready ones or your own. st = { p: {needs, wants, save}, own }; also a step of the new-user setup
+  const planSt = (p) => ({ p: { needs: p.needs, wants: p.wants, save: p.save }, own: !PLANS.some(l => l[0] === p.needs && l[1] === p.wants && l[2] === p.save) });
+  const planBad = (p) => p.needs + p.wants + p.save !== 100 ? `Together ${p.needs + p.wants + p.save}%. It must be 100%` : p.save < 1 || p.save > 90 ? 'Savings must be 1% to 90%' : '';
+  function planPick(st) {
+    const on = (l) => !st.own && l[0] === st.p.needs && l[1] === st.p.wants && l[2] === st.p.save;
+    return `${planKeyHtml}<div class="bp-opts">${PLANS.map((l, i) => `<button class="bp-card ${on(l) ? 'on' : ''}" data-pl="${i}" aria-pressed="${on(l)}"><span class="bp-top"><b>${l.slice(0, 3).join(' / ')}</b><em>${on(l) ? '✓' : ''}</em></span>${planBar({ needs: l[0], wants: l[1], save: l[2] })}<small>${l[3]}</small></button>`).join('')}
+      ${st.own ? `<div class="bp-card on"><span class="bp-top"><b>✏️ My own</b><em>✓</em></span><span id="pl-bar"></span>${[['needs', '✅ Needs'], ['wants', '🎈 Wants'], ['save', '🐷 Savings']].map(([k, l]) => `<div class="sp-row"><b>${l}</b><button class="bp-step" data-step="-5" data-k="${k}" aria-label="Less">−</button><input class="input" inputmode="numeric" autocomplete="off" data-own="${k}" value="${st.p[k]}"><i>%</i><button class="bp-step" data-step="5" data-k="${k}" aria-label="More">+</button></div>`).join('')}<div id="pl-sum"></div></div>`
+        : '<button class="bp-card" id="pl-own"><span class="bp-top"><b>✏️ My own</b><em>›</em></span><small>Pick every number yourself</small></button>'}</div>`;
+  }
+  function planBind(box, st, paint) {
+    const live = () => { const bad = planBad(st.p); box.querySelector('#pl-sum').innerHTML = `<div class="sp-sum ${bad ? 'bad' : ''}">${bad || '✓ Together 100%'}</div>`; box.querySelector('#pl-bar').innerHTML = planBar(st.p); };
+    const set = (k, v) => { st.p[k] = Math.min(100, Math.max(0, Math.round(v) || 0)); };
+    $$('[data-pl]', box).forEach(b => b.onclick = () => { const l = PLANS[+b.dataset.pl]; st.p = { needs: l[0], wants: l[1], save: l[2] }; st.own = false; paint(); });
+    const o = box.querySelector('#pl-own'); if (o) o.onclick = () => { st.own = true; paint(); box.querySelector('#pl-sum').scrollIntoView({ block: 'center' }); };
+    $$('[data-own]', box).forEach(i => { i.onfocus = () => i.select(); i.oninput = () => { set(i.dataset.own, parseFloat(i.value)); live(); }; i.onblur = () => { i.value = st.p[i.dataset.own]; }; });
+    $$('[data-step]', box).forEach(b => b.onclick = () => { const k = b.dataset.k; set(k, st.p[k] + +b.dataset.step); box.querySelector(`[data-own=${k}]`).value = st.p[k]; live(); });
+    if (st.own) live();
+  }
+  function openPlan(done) {
+    const [y, m] = curMonth(), [ny, nm] = monthOf(y, m, -1), st = { ...planSt(planOf()), next: false };
+    sheet(`<div class="same bp"><div class="add-top"><button class="add-x" data-a="back" aria-label="Back">‹</button><h3>My split</h3></div><div class="same-mid" id="pl-box"></div>
+      <div class="same-foot"><button class="save-big" data-a="ok">✓ Save</button></div></div>`, { full: true, onMount: (el, close) => {
+      const box = el.querySelector('#pl-box'); el.querySelector('[data-a=back]').onclick = close;
+      const paint = () => {
+        const top = box.scrollTop;
+        box.innerHTML = `${planPick(st)}<p class="add-h">Use it from</p><div class="seg sp-seg"><button data-nx="" class="${st.next ? '' : 'on'}">This month (${FULL[m]})</button><button data-nx="1" class="${st.next ? 'on' : ''}">Next month (${FULL[nm]})</button></div>
+          <p class="muted small">Older months keep the numbers they had. These are common ways to split, not financial advice.</p>`;
+        planBind(box, st, paint);
+        $$('[data-nx]', box).forEach(b => b.onclick = () => { st.next = !!b.dataset.nx; paint(); });
+        box.scrollTop = top;
+      };
+      el.querySelector('[data-a=ok]').onclick = async () => { const bad = planBad(st.p); if (bad) return toast(bad); await setPlan(st.p, st.next); close(); done(); toast(st.next ? `From ${FULL[nm]}: ${planText(st.p)}` : `Saved · ${planText(st.p)}`); };
+      paint();
+    } });
+  }
+  function openSavAccs(done) {
+    const l = D().accounts.filter(a => !a.hidden && !isPerson(a)).sort((a, b) => isSavings(b) - isSavings(a) || (a.order || 0) - (b.order || 0));
+    sheet(`<div class="sheet-body bp"><h3>🏦 Savings accounts</h3><p class="muted small">Money you move to these accounts counts as saved, in every month.</p>${l.map(a => `<label class="big-row">${accBadge(a)}<span>${esc(accLabel(a))}</span><span class="switch"><input type="checkbox" data-sav="${esc(a.id)}" ${isSavings(a) ? 'checked' : ''}><i></i></span></label>`).join('')}
+      <button class="btn block" data-a="new">＋ New account</button><button class="save-big" data-a="ok">Done</button></div>`, { onMount: (el, close) => {
+      $$('[data-sav]', el).forEach(i => i.onchange = async () => { const a = Store.account(i.dataset.sav); await Store.upsertAccount({ ...a, savings: i.checked }); done(); });
+      el.querySelector('[data-a=ok]').onclick = close; el.querySelector('[data-a=new]').onclick = () => { close(); setTimeout(newAccount, 240); };
+    } });
+  }
+
   // untagged spending: tap Need or Want on each
   function openTagger(y, m) {
     const pick = () => D().txs.filter(t => t.type === 'expense' && inPeriod(t, y, m) && !nwOf(t)).sort(sortTx);
@@ -1739,7 +1834,7 @@
   function wantsAllowance(y, m) {
     let inc = totals(D().txs.filter(t => inPeriod(t, y, m))).inc;
     if (!inc) inc = totals(D().txs.filter(t => inPeriod(t, ...monthOf(y, m, 1)))).inc;
-    return inc * Math.max(0, 50 - saveTarget()) / 100 / daysIn(y, m);
+    return inc * planOf(y, m).wants / 100 / daysIn(y, m);
   }
   function dayStates(y, m) {
     const days = daysIn(y, m), from = mStart(y, m), allow = wantsAllowance(y, m), td = today(), wants = {};
@@ -1777,13 +1872,13 @@
   function savingCard() {
     if (!isThisMonth() || D().settings.hideSave) return '';
     const list = D().txs.filter(t => inPeriod(t, S.y, S.m)), tt = totals(list);
-    const saved = Math.max(0, savedIn(list)), goal = saveTarget() / 100 * tt.inc, p = goal ? Math.min(1, saved / goal) : 0;
+    const saved = Math.max(0, savedIn(list)), goal = saveTarget(S.y, S.m) / 100 * tt.inc, p = goal ? Math.min(1, saved / goal) : 0;
     const ls = logStreak(), gs = greenStreak(), { out, allow } = dayStates(S.y, S.m), jar = jarPending();
     return `<div class="save-card">
       <button class="sc-top" id="sc-open">${piggy(p)}
         <span class="sc-mid"><b>${goal ? (saved >= goal ? '🎉 Savings goal reached!' : `Saved ${money(saved, false)} of ${money(goal, false)}`) : 'Add income to start your savings goal'}</b>
           <span class="sc-bar"><i style="width:${p * 100}%"></i></span>
-          <small>${goal ? `${Math.round(p * 100)}% of your ${saveTarget()}% goal this month` : ''}</small></span>
+          <small>${goal ? `${Math.round(p * 100)}% of your ${saveTarget(S.y, S.m)}% goal this month` : ''}</small></span>
         <span class="sc-fire ${ls.today ? 'on' : ''}"><b>🔥 ${ls.n}</b><small>day${ls.n === 1 ? '' : 's'}</small></span></button>
       <button class="sc-days" id="sc-days" aria-label="Day dots">${out.map(d => `<i class="${d.st}${d.ds === today() ? ' td' : ''}"></i>`).join('')}</button>
       <div class="sc-foot"><small>${allow ? `🟢 <b>${gs}</b> day${gs === 1 ? '' : 's'} in a row under ${money(Math.round(allow), false)} on wants` : 'Day dots start once you add income'}</small>
@@ -1827,7 +1922,7 @@
   function afterSaveFx(out, before) {
     const to = out.type === 'transfer' && Store.account(out.toAccountId), from = Store.account(out.accountId);
     if (to && isSavings(to) && !isSavings(from)) {
-      const list = D().txs.filter(t => inPeriod(t, S.y, S.m)), tt = totals(list), goal = saveTarget() / 100 * tt.inc, now = savedIn(list);
+      const list = D().txs.filter(t => inPeriod(t, S.y, S.m)), tt = totals(list), goal = saveTarget(S.y, S.m) / 100 * tt.inc, now = savedIn(list);
       setTimeout(() => coinDrop('🐷', `+${money(out.amount, false)} saved`), 300);
       if (goal && now >= goal && before < goal) setTimeout(() => { confetti(); toast('🎉 You reached this month\'s savings goal!'); }, 1300);
     }
@@ -1891,7 +1986,7 @@
     const monthSkips = skips().filter(s => inPeriod(s, ...curMonth())).reduce((a, s) => a + s.amount, 0);
     sheet(`<div class="sheet-body saving-sheet"><h3>🐷 Your saving game</h3>
       <div class="sg-row"><span class="sg-big">🔥 ${ls.n}</span><span><b>day logging streak</b><small>${ls.today ? 'Done for today ✓' : 'Add something today (or tap below) to keep it'}</small></span></div>
-      <div class="sg-row"><span class="sg-big">🟢 ${gs}</span><span><b>days in a row under budget on wants</b><small>${allow ? `Your wants budget is about ${money(Math.round(allow), false)} a day (${Math.max(0, 50 - saveTarget())}% of income)` : 'Starts once you add income'}</small></span></div>
+      <div class="sg-row"><span class="sg-big">🟢 ${gs}</span><span><b>days in a row under budget on wants</b><small>${allow ? `Your wants budget is about ${money(Math.round(allow), false)} a day (${planOf(S.y, S.m).wants}% of income)` : 'Starts once you add income'}</small></span></div>
       <div class="sc-days big">${out.map(d => `<i class="${d.st}${d.ds === today() ? ' td' : ''}" title="${d.ds}"></i>`).join('')}</div>
       <div class="sg-leg"><span><i class="zero"></i>No wants ${cnt('zero')}</span><span><i class="ok"></i>Under ${cnt('ok')}</span><span><i class="over"></i>Over ${cnt('over')}</span></div>
       ${monthSkips ? `<p class="muted small">🫙 You skipped ${money(monthSkips, false)} of wants this month. Nice!</p>` : ''}
@@ -1899,7 +1994,7 @@
       <button class="link-btn" data-a="hide">Hide this card</button></div>`,
       { onMount: (el, close) => {
         el.querySelector('[data-a=ok]').onclick = close;
-        el.querySelector('[data-a=hide]').onclick = async () => { D().settings.hideSave = true; await Store.save(); close(); render(); toast('Hidden. Turn it on again in More → Savings card'); };
+        el.querySelector('[data-a=hide]').onclick = async () => { D().settings.hideSave = true; await Store.save(); close(); render(); toast('Hidden. Turn it on again in More → Budget and savings'); };
         const nb = el.querySelector('[data-a=none]');
         if (nb) nb.onclick = async () => { await checkIn(); close(); render(); toast('🔥 Streak kept!'); celebrateStreak(); };
       } });
@@ -2047,7 +2142,7 @@
     const [cy, cm] = curMonth(), own = ownMonth(), open = D().settings.monthOpen === monthKey(...monthOf(cy, cm, -1)), gone = daysFrom(mStart(cy, cm), today()), to = daysFrom(today(), mEnd(cy, cm)) + 1;
     if (own && s.inc && s.left >= 0) big[1] = open ? 'left until your salary comes' : 'left until salary day';
     return `<header class="top"><button class="top-mo" id="home-mo"><h1>${MONTH_FULL[cm]} <span>▼</span></h1>${oddMonth(cy, cm) ? `<small>${range(cy, cm)}</small>` : ''}</button>
-        <button class="icon-btn bell" id="bell" aria-label="To do${todo ? ', ' + todo : ''}">🔔${todo ? `<i>${todo}</i>` : ''}</button></header>
+        ${bakLine()}<button class="icon-btn bell" id="bell" aria-label="To do${todo ? ', ' + todo : ''}">🔔${todo ? `<i>${todo}</i>` : ''}</button></header>
       <div class="home-hero ${big[2]}"><button class="hh-main" id="left-open"><b class="hh-big">${big[0]}</b><span>${big[1]}</span><small>${s.inc ? `Spent ${money(s.exp, false)} this month${cmp}` : `Add your income to see what is left${cmp}`}</small>${own ? `<em class="hh-bar"><i style="width:${Math.round(gone / (gone + to) * 100)}%"></i></em><small>${open ? 'Waiting for your salary' : `${to} day${to === 1 ? '' : 's'} left`}</small>` : ''}</button>
         ${nx && nx.n <= 31 ? `<button class="hh-next" id="next-sub">${subIcon(nx.s)}<span><b>${esc(nx.s.name)}</b> ${money(nx.s.amount, false)}</span><small>${nx.n < 0 ? 'was due ' : ''}${subWhen(nx.n)}</small></button>` : ''}</div>
       ${accs.length ? `<div class="home-lbl">Accounts <button id="accs-all">See all</button></div>
@@ -2058,7 +2153,7 @@
   function bindHome(root) {
     bindTxRows(root);
     const on = (id, fn) => { const b = $(id, root); if (b) b.onclick = fn; };
-    on('#bell', () => goPage('todo')); on('#left-open', openLeft); on('#home-mo', () => openMyMonths()); on('#next-sub', openSubs);
+    on('#bell', () => goPage('todo')); on('#bak-line', () => bakWaits() ? driveBackup(false) : openDrivePage()); on('#left-open', openLeft); on('#home-mo', () => openMyMonths()); on('#next-sub', openSubs);
     on('#accs-all', () => { S.tab = 'accounts'; window.scrollTo(0, 0); render(); });
     on('#list-all', () => {   // opens on the month of the newest entry
       const l = newest()[0]; if (l) [S.y, S.m] = monthOfDate(l.date);
@@ -2071,6 +2166,22 @@
   // entries of the last 90 days without a category
   const noCat = () => { const from = isoDate(new Date(Date.now() - 90 * 864e5)); return D().txs.filter(t => (t.type === 'expense' || t.type === 'income') && t.date >= from && t.note !== 'Difference' && !Store.category(t.categoryId)).sort(sortTx); };
   const newCards = () => [...new Set(smsFresh().filter(x => x.draft.cardNo && !x.draft.accountId).map(x => x.draft.cardNo))];
+  // ---------- BACKUP REMINDER under the bell: the Drive backup is off, waits for a tap, or is late ----------
+  const bakHide = (k, days) => localStorage.setItem('bakHide_' + k, Date.now() + days * 864e5), bakHidden = (k) => +localStorage.getItem('bakHide_' + k) > Date.now();
+  const agoText = (ms) => { const m = Math.floor((Date.now() - ms) / 6e4), h = Math.floor(m / 60), d = daysFrom(isoDate(new Date(ms)), today()); return m < 2 ? 'just now' : m < 60 ? m + ' min ago' : d < 1 ? `${h} hour${h === 1 ? '' : 's'} ago` : d === 1 ? 'yesterday' : d + ' days ago'; };
+  // the website can't back up by itself (Google opens a window), so it waits for your tap
+  const bakWaits = () => Drive.connected() && !Drive.silent() && Drive.due(D());
+  function backupWarn() {
+    if (!Drive.configured() || D().txs.length < 10) return null;
+    if (!Drive.connected()) return bakHidden('off') ? null : { e: '☁️', t: 'Drive backup is off', s: 'A lost phone would mean lost data', u: 'Turn on', go: openDrivePage, hide: () => bakHide('off', 30) };
+    const i = Drive.info(), last = i.lastBackup || i.since || 0, n = last ? Math.floor((Date.now() - last) / 864e5) : 0, max = Drive.autoOn() && Drive.freq() === 'weekly' ? 10 : 3;
+    if (!last) { Drive.mark({ since: Date.now() }); return null; }   // just signed in: count from now
+    const late = n >= max && Drive.changed(D()); if (bakHidden('late') || !(late || bakWaits())) return null;
+    const why = !late ? `Last backup: ${agoText(last)}` : !Drive.autoOn() ? 'Automatic backup is off' : Drive.wifiOnly() && i.err === 'wifi' ? 'Waiting for Wi-Fi' : 'Your newest entries are only on this phone';
+    return { e: late ? '⚠️' : '☁️', t: late ? `No backup for ${n} days` : 'Back up to Google Drive', s: why, u: 'Back up', go: () => driveBackup(false), hide: () => bakHide('late', 1) };
+  }
+  // the small line next to the bell
+  const bakLine = () => { const l = Drive.connected() && Drive.info().lastBackup; return !l ? '' : bakWaits() ? '<button class="bak-line wait" id="bak-line">☁️ Back up now</button>' : `<button class="bak-line" id="bak-line"><i>✓</i> Backed up ${agoText(l)}</button>`; };
   // { e, t, s, u, go, hide, part, soft }: soft = only to know, not counted on the bell
   function todoList() {
     const out = [], n = smsFresh().length, nc = noCat().length, rem = dueReminder(), off = balOff(), names = shopAsk(), bals = Store.balances();
@@ -2093,6 +2204,7 @@
     for (const f of friendsLate(bals)) out.push({ e: '🤝', t: `${esc(accLabel(f.a))} owes you ${money(f.bal, false)}`, s: `Open for ${f.n} days`, u: 'Open', go: () => openAccount(f.a.id), hide: () => friendHide(f.a.id) });
     if (rem) out.push({ e: '⏰', t: addedToday() ? 'Anything else today?' : "Add today's spending", s: `Your ${time12(rem)} reminder`, u: 'Open', go: () => openReminderNow(rem), hide: () => localStorage.setItem('remDismissed', today() + ' ' + rem) });
     for (const { s, n } of subNext().filter(x => x.n > 1 && x.n <= 14).slice(0, 4)) out.push({ part: 'Coming up', soft: true, e: '🔁', t: `${esc(s.name)} ${subWhen(n)}`, s: about(s), u: 'View', go: openSubs });
+    const bak = backupWarn(); if (bak) out.push({ part: 'Checks', ...bak });
     if (off) out.push({ part: 'Checks', e: '⚖️', t: `${esc(accLabel(off.a))} doesn't match the bank`, s: `Bank SMS ${money(off.b.bal, false)} · app ${money(off.app, false)}`, u: 'Check', go: () => openBal(off.a.id) });
     const shops = async (v) => { D().settings.shopPics = v; await Store.save(); render(); toast(v ? 'Shop logos are on' : 'You can turn them on in More → Shop logos'); };
     if (names) out.push({ part: 'Idea', soft: true, e: '🛍️', t: 'Show shop logos?', s: `${esc(names)} · loaded from their own websites`, u: 'Show', go: () => shops(true), hide: () => shops(false) });
@@ -2296,17 +2408,17 @@
     if (type === 'expense' && !S.statsParent) {
       let needs = 0, wants = 0, other = 0;
       for (const t of list) if (t.type === 'expense') { const v = nwOf(t); if (v === 'need') needs += t.amount; else if (v === 'want') wants += t.amount; else other += t.amount; }
-      const inc = tt.inc, saved = savedIn(list), T = saveTarget(), wantT = Math.max(0, 50 - T);
+      const cm = curMonth(), pl = yearOnly ? planOf(S.y, S.y === cm[0] ? cm[1] : 11) : planOf(S.y, S.m), inc = tt.inc, saved = savedIn(list), T = pl.save, wantT = pl.wants, needT = pl.needs;
       const hasSav = D().accounts.some(x => !x.hidden && isSavings(x));
       const pc = (v) => inc ? Math.round(v / inc * 100) : 0;
       const goal = T / 100 * inc, prog = goal ? Math.max(0, Math.min(100, saved / goal * 100)) : 0;
       const row = (cls, label, v, note, ok) => `<div class="mp-row"><i class="${cls}"></i><span class="mp-l">${label}</span>
         <span class="mp-v"><b>${inc ? pc(v) + '%' : short(v)}</b><small>${money(v, false)}</small></span><span class="mp-goal ${ok === null ? '' : ok ? 'ok' : 'bad'}">${note}</span></div>`;
       const W = (v) => inc ? Math.max(0, Math.min(100, v / inc * 100)) : 0;
-      plan = `<div class="card money-plan"><div class="card-h">${yearOnly ? 'This year' : 'This month'}'s money plan <button class="mp-target" id="mp-target">🎯 Save ${T}%</button></div>
+      plan = `<div class="card money-plan"><div class="card-h">${yearOnly ? 'This year' : 'This month'}'s money plan <button class="mp-target" id="mp-target">🎯 ${planText(pl)}</button></div>
         ${inc ? `<div class="mp-bar"><i class="needs" style="width:${W(needs)}%"></i><i class="wants" style="width:${W(wants)}%"></i><i class="other" style="width:${W(other)}%"></i><i class="saved" style="width:${W(Math.max(0, saved))}%"></i></div>`
               : '<p class="muted small">No income recorded yet for this period, so percentages will show once you add some.</p>'}
-        ${row('needs', '✅ Needs', needs, 'goal ≤ 50%', inc ? pc(needs) <= 50 : null)}
+        ${row('needs', '✅ Needs', needs, `goal ≤ ${needT}%`, inc ? pc(needs) <= needT : null)}
         ${row('wants', '🎈 Wants', wants, `goal ≤ ${wantT}%`, inc ? pc(wants) <= wantT : null)}
         ${other ? row('other', '❔ Not tagged', other, `<button class="mp-tag" id="mp-tag">Tag ${list.filter(t => t.type === 'expense' && !nwOf(t)).length} ›</button>`, null) : ''}
         ${row('saved', '🐷 Saved', saved, `goal ≥ ${T}%`, inc ? pc(saved) >= T : null)}
@@ -2355,13 +2467,7 @@
     $$('[data-tag]', root).forEach(b => b.onclick = () => openTag(b.dataset.tag));
     const mtag = $('#mp-tag', root); if (mtag) mtag.onclick = () => openTagger(S.y, S.statsMode === 'year' ? null : S.m);
     const mt = $('#mp-target', root);
-    if (mt) mt.onclick = async () => {
-      const v = await UI.prompt('Savings goal (% of income)', String(saveTarget()), 'e.g. 20');
-      if (v === null || v === '') return;
-      const n = Math.round(parseFloat(v));
-      if (!(n >= 1 && n <= 90)) { toast('Enter a number from 1 to 90'); return; }
-      D().settings.saveTarget = n; await Store.save(); render();
-    };
+    if (mt) mt.onclick = openBudgetPage;
     const dn = S._donut, t1 = $('#donut-t1', root), t2 = $('#donut-t2', root);
     if (dn && t1) {
       const base = [t1.textContent, t2.textContent];
@@ -2531,13 +2637,13 @@
   // ---------- MONTHLY RECAP ----------
   // months in a row, ending with this one, where you saved at least your goal
   function goalRun(y, m) {
-    let n = 0; for (; n < 120; n++) { const [a, b] = monthOf(y, m, n), l = D().txs.filter(t => inPeriod(t, a, b)), inc = totals(l).inc; if (!inc || savedIn(l) < saveTarget() / 100 * inc) break; }
+    let n = 0; for (; n < 120; n++) { const [a, b] = monthOf(y, m, n), l = D().txs.filter(t => inPeriod(t, a, b)), inc = totals(l).inc; if (!inc || savedIn(l) < saveTarget(a, b) / 100 * inc) break; }
     return n;
   }
   function recapOf(y, m) {
     const list = D().txs.filter(t => inPeriod(t, y, m)), ex = list.filter(t => t.type === 'expense'), [py, pm] = monthOf(y, m, 1), tt = totals(list), cats = [...spentByTop(y, m)].sort((a, b) => b[1] - a[1]), by = new Map();
     const shopIn = realShop(); for (const t of ex) { const s = shopIn(t); if (s) { const x = by.get(s.k) || by.set(s.k, { n: s.name, v: 0, t }).get(s.k); x.v += t.amount; } }
-    return { n: ex.length, exp: tt.exp, inc: tt.inc, was: totals(D().txs.filter(t => inPeriod(t, py, pm))).exp, pm, cat: cats[0], shop: [...by.values()].sort((a, b) => b.v - a.v)[0], saved: savedIn(list), goal: saveTarget() / 100 * tt.inc, run: goalRun(y, m) };
+    return { n: ex.length, exp: tt.exp, inc: tt.inc, was: totals(D().txs.filter(t => inPeriod(t, py, pm))).exp, pm, cat: cats[0], shop: [...by.values()].sort((a, b) => b.v - a.v)[0], saved: savedIn(list), goal: saveTarget(y, m) / 100 * tt.inc, run: goalRun(y, m) };
   }
   // the month that just ended, in the first 10 days of the new one, until you looked at it
   function recapDue() {
@@ -2797,12 +2903,12 @@
         <button id="m-restore">${Icons.tile('restore', 'menu-ic')}<span>Restore backup file<small>Load a .json backup made by this app</small></span></button>
         ${Tidy.needed(d) ? `<button id="m-tidy">${Icons.tile('wand', 'menu-ic')}<span>Tidy up categories<small>Simpler, cleaner categories — see every change first</small></span></button>` : ''}
         <button id="m-subs">${Icons.tile('ticket', 'menu-ic', 22, '🔁')}<span>Subscriptions<small>${subList().length ? `${subList().length} tracked · next: ${esc((() => { const n = subList().map(s => [subDue(s), s.name]).sort()[0]; return n[1] + ', ' + dayLabel(n[0]); })())}` : 'Monthly bills, with a reminder the day before'}</small></span></button>
+        <button id="m-budget">${Icons.tile('cash', 'menu-ic', 22, '🎯')}<span>Budget and savings<small>${planText(planOf())} · ${(n => n ? n + ' category budget' + (n > 1 ? 's' : '') : 'no category budgets')(budgetCats().length)}</small></span></button>
         <button id="m-month">${Icons.tile('tag', 'menu-ic', 22, '📅')}<span>My months<small>Now: ${range(...curMonth())} · change the dates</small></span></button>
         <button id="m-cats">${Icons.tile('tag', 'menu-ic')}<span>Categories<small>Add, rename or remove categories</small></span></button>
         <div class="theme-row"><span class="theme-lbl">${Icons.tile('palette', 'menu-ic')}Look</span><div class="seg small theme-seg">${[['light', '☀️ Light'], ['dark', '🌙 Dark'], ['auto', '📱 Auto']].map(([v, l]) => `<button data-theme-pick="${v}" class="${(localStorage.getItem('theme') || 'light') === v ? 'on' : ''}">${l}</button>`).join('')}</div></div>
         <div class="theme-row"><span class="theme-lbl">${Icons.tile('text', 'menu-ic', 20, '🔠')}Size</span><div class="seg small theme-seg">${[['compact', 'Compact'], ['comfy', 'Bigger']].map(([v, l]) => `<button data-size-pick="${v}" class="${(localStorage.getItem('size') || 'compact') === v ? 'on' : ''}">${l}</button>`).join('')}</div></div>
         ${[['logos', '🏦', 'Bank logos'], ['shopPics', '🛍️', 'Shop logos']].map(([k, e, l]) => `<div class="theme-row"><span class="theme-lbl">${Icons.tile('cash', 'menu-ic', 20, e)}${l}</span><div class="seg small theme-seg"><button data-logo-set="${k}" data-v="1" class="${d.settings[k] ? 'on' : ''}">Show</button><button data-logo-set="${k}" data-v="" class="${d.settings[k] ? '' : 'on'}">Hide</button></div></div>`).join('')}
-        <div class="theme-row"><span class="theme-lbl">${Icons.tile('cash', 'menu-ic', 20, '🐷')}Savings card</span><div class="seg small theme-seg">${[['show', 'Show'], ['hide', 'Hide']].map(([v, l]) => `<button data-save-card="${v}" class="${(v === 'hide') === !!D().settings.hideSave ? 'on' : ''}">${l}</button>`).join('')}</div></div>
         <button id="m-remind">${Icons.tile('ticket', 'menu-ic', 22, '⏰')}<span>Daily reminder<small>${esc(remSummary(remGet()))}</small></span></button>
         <button id="m-cur">${Icons.tile('coin', 'menu-ic')}<span>Currency symbol<small>Now: ${esc(d.settings.currency)}</small></span></button>
         <button id="m-wipe" class="danger-t">${Icons.tile('trash', 'menu-ic danger-ic')}<span>Erase all data<small>Start again from zero</small></span></button>
@@ -2829,7 +2935,7 @@
       toast('Backed up to Google Drive ✓');
     } catch (err) { if (!quiet) toast('Backup failed: ' + err.message); else console.warn('auto backup', err); }
     driveBusy = false;
-    if (S.tab === 'more') render();
+    if (S.tab === 'more' || (S.tab === 'trans' && S.page !== 'list')) render();
     if (drivePaint) drivePaint();
   }
   let drivePaint = null;
@@ -2904,13 +3010,11 @@
         });
       } });
   }
-  // "first time in the day": run the due backup on the first tap after opening the app
-  // (a tap is needed so Google can refresh the sign-in if it expired)
+  // "first time in the day": the Android app backs up by itself. The website only does when Google needs no window,
+  // else the bell reminds (bakWaits): a tap somewhere must never open Google's account window
   function armAutoBackup() {
-    if (!Drive.due(D())) return;
-    if (Native.on) return void setTimeout(() => { if (Drive.due(D())) driveBackup(true); }, 2500);   // Android needs no tap
-    const go = () => { document.removeEventListener('pointerup', go, true); if (Drive.due(D())) driveBackup(true); };
-    document.addEventListener('pointerup', go, true);
+    if (!Drive.silent() || !Drive.due(D())) return;
+    return void setTimeout(() => { if (Drive.due(D())) driveBackup(true); }, 2500);   // Android needs no tap
   }
 
   // "Check for update": compare with the version on the website, and if newer, load it now
@@ -2981,7 +3085,7 @@
     $('#m-remind', root).onclick = () => { openReminders(); };
     $$('[data-theme-pick]', root).forEach(b => b.onclick = () => { localStorage.setItem('theme', b.dataset.themePick); applyTheme(); render(); });
     $$('[data-logo-set]', root).forEach(b => b.onclick = async () => { D().settings[b.dataset.logoSet] = !!b.dataset.v; await Store.save(); render(); });
-    $$('[data-save-card]', root).forEach(b => b.onclick = async () => { D().settings.hideSave = b.dataset.saveCard === 'hide'; await Store.save(); render(); });
+    $('#m-budget', root).onclick = openBudgetPage;
     $$('[data-size-pick]', root).forEach(b => b.onclick = () => { localStorage.setItem('size', b.dataset.sizePick); document.documentElement.dataset.size = b.dataset.sizePick; render(); });
     const td = $('#m-tidy', root); if (td) td.onclick = openTidy;
     $('#m-subs', root).onclick = openSubs;
@@ -3430,7 +3534,7 @@
             }, 450);
           }
         }
-        if (Drive.due(D())) setTimeout(() => driveBackup(true), 600);   // still inside the tap, so Google sign-in can refresh
+        if (Drive.silent() && Drive.due(D())) setTimeout(() => driveBackup(true), 600);
       }
 
       $$('[data-type]', el).forEach(b => b.onclick = () => {

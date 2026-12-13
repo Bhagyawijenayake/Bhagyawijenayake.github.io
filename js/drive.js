@@ -39,6 +39,7 @@ const Drive = (() => {
       return token;
     }
     if (!configured()) throw new Error('Google Drive is not set up yet.');
+    if (quiet) throw new Error('Google needs a tap');   // on the website only a tap on a backup button may open Google's window
     await loadGis();
     return new Promise((res, rej) => {
       tokenClient = google.accounts.oauth2.initTokenClient({
@@ -50,7 +51,7 @@ const Drive = (() => {
         },
         error_callback: (e) => rej(new Error(e && e.type === 'popup_closed' ? 'Sign-in was closed.' : 'Google sign-in failed.')),
       });
-      tokenClient.requestAccessToken({ prompt: interactive || !connected() ? 'consent' : '' });
+      tokenClient.requestAccessToken({ prompt: interactive || !connected() ? 'consent' : '', ...(st().mail ? { login_hint: st().mail } : {}) });
     });
   }
 
@@ -100,7 +101,9 @@ const Drive = (() => {
     const body = `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify({ name, parents: [fid] })}\r\n` +
       `--${boundary}\r\nContent-Type: application/json\r\n\r\n${JSON.stringify(data)}\r\n--${boundary}--`;
     await api(`${UPLOAD}/files?uploadType=multipart&fields=id`, { method: 'POST', headers: { 'Content-Type': 'multipart/related; boundary=' + boundary }, body });
-    put({ lastBackup: Date.now(), lastBackupTx: data.txs.length });
+    put({ lastBackup: Date.now(), lastBackupTx: data.txs.length, err: '' });
+    // website: remember which Google account it was (only on this phone), so Google does not ask for it every time
+    if (!Native.on && !st().mail) try { const u = (await (await api(`${API}/about?fields=user(emailAddress)`)).json()).user; if (u && u.emailAddress) put({ mail: u.emailAddress }); } catch (_) {}
     // move old backups to Drive's trash (recoverable for 30 days)
     const files = await list();
     for (const f of files.slice(KEEP))
@@ -128,15 +131,16 @@ const Drive = (() => {
   const folderUrl = () => st().folderId ? 'https://drive.google.com/drive/folders/' + st().folderId : 'https://drive.google.com';
 
   // due = auto on, enough time passed (daily / weekly), something changed, and network allowed
+  const changed = (data) => { const s = st(); return data.txs.some(t => (t.utime || 0) > (s.lastBackup || 0)) || data.txs.length !== s.lastBackupTx; };
+  const silent = () => Native.on || !!tokenValid();   // can back up now without opening a Google window
   function due(data) {
     const s = st();
     if (!configured() || !connected() || !autoOn() || !navigator.onLine || !data.txs.length) return false;
-    if (wifiOnly() && onCellular()) return false;
+    if (wifiOnly() && onCellular()) { if (s.err !== 'wifi') put({ err: 'wifi' }); return false; }
     const gap = freq() === 'weekly' ? 6.5 * 24 * 3600e3 : 20 * 3600e3;
-    const changed = data.txs.some(t => (t.utime || 0) > (s.lastBackup || 0)) || data.txs.length !== s.lastBackupTx;
-    return changed && Date.now() - (s.lastBackup || 0) > gap;
+    return changed(data) && Date.now() - (s.lastBackup || 0) > gap;
   }
 
-  return { configured, connected, getToken, list, backup, download, disconnect, due, autoOn, setAuto, freq, setFreq,
+  return { configured, connected, getToken, list, backup, download, disconnect, due, changed, silent, mark: put, autoOn, setAuto, freq, setFreq,
            wifiOnly, setWifiOnly, folderUrl, KEEP, info: st, preload: loadGis };
 })();
