@@ -856,3 +856,26 @@ html.sheet-open, html.sheet-open body { overflow: hidden; } .sheet-backdrop { to
 /* new-user steps and backup warning (v66) */
 .tp-cloud { text-align: center; font-size: 62px; line-height: 1.1; margin-top: 30px; } .tp-why p { display: flex; gap: 12px; margin: 0; padding: 8px 0; line-height: 1.4; font-size: 15px; } .tp-why i { font-style: normal; flex: none; width: 24px; } #tp-plan .sp-row { gap: 8px; } #tp-plan .sp-row .input { width: 62px; text-align: center; padding: 6px 4px; } #tp-plan .mp-bar { margin: 8px 0 6px; } #tp-plan .sp-sum { margin: 6px 0 0; } #tp-plan .sp-row > i { font-style: normal; color: var(--muted); margin-left: -4px; }
 .tp .bp-card.tp-why { margin-top: 14px; }
+
+/* Say it (v67) */
+.voice-bar { display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; margin: 0 0 8px; padding: 8px 12px; border-radius: 16px;
+  background: color-mix(in srgb, var(--accent) 10%, var(--bg2)); border: 1.5px solid color-mix(in srgb, var(--accent) 55%, transparent); color: var(--text); }
+.voice-bar i { flex: none; width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; font-style: normal; font-size: 17px; background: var(--accent); box-shadow: 0 2px 6px color-mix(in srgb, var(--accent) 40%, transparent); }
+.voice-bar span { display: flex; flex-direction: column; min-width: 0; } .voice-bar b { font-size: 14.5px; } .voice-bar small { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.voice-box { position: relative; margin: 8px 0 10px; }
+.voice-box textarea { width: 100%; min-height: 120px; resize: vertical; font: inherit; font-size: 16px; line-height: 1.6; padding-right: 54px; border: 1.5px solid color-mix(in srgb, var(--accent) 55%, transparent); }
+.voice-mic { position: absolute; right: 8px; bottom: 10px; width: 42px; height: 42px; border-radius: 50%; background: var(--accent); color: #fff; font-size: 19px; display: grid; place-items: center; }
+.voice-mic.on { animation: vo-pulse 1s infinite; } @keyframes vo-pulse { 50% { box-shadow: 0 0 0 10px color-mix(in srgb, var(--accent) 25%, transparent); } }
+.voice .scan-item.vo-need { border: 1.5px solid #e5964f; }
+.vo-nw.vo-need { color: #2d7a47; } .vo-nw.vo-want { color: #b85d20; }
+.voice-tip .link-btn { display: inline; padding: 0; font-weight: 700; }
+.voice-box textarea.made { min-height: 64px; height: 64px; font-size: 14px; }
+.vo-by { font-weight: 600; color: var(--accent); margin-left: 6px; font-size: 12px; }
+.gem p { line-height: 1.5; } .gem h4 { margin: 18px 0 8px; font-size: 16px; }
+.gem-state { display: flex; flex-direction: column; gap: 2px; padding: 12px 14px; border-radius: 14px; background: var(--bg3); margin: 12px 0; } .gem-state.on { background: color-mix(in srgb, #2e9b6b 16%, var(--bg2)); } .gem-state span { font-size: 13px; color: var(--muted); }
+.gem-seg { margin: 4px 0 0; } .gem-seg button { flex: 1; }
+.gem-steps, .gem-notes { padding-left: 22px; margin: 0; } .gem-steps li, .gem-notes li { margin: 0 0 9px; line-height: 1.45; font-size: 14.5px; }
+.gem-open { display: block; text-align: center; text-decoration: none; margin: 10px 0 12px; color: #fff; }
+.gem-key { display: flex; gap: 8px; margin: 0 0 10px; } .gem-key .input { flex: 1; min-width: 0; font-family: monospace; font-size: 14px; } .gem-key .btn { flex: none; padding: 10px 12px; }
+/* one slim line, so the Add screen still fits without scrolling */
+.voice-bar { margin: 0; min-height: 40px; padding: 4px 12px 4px 5px; gap: 8px; } .voice-bar i { width: 28px; height: 28px; font-size: 14px; } .voice-bar span { flex-direction: row; align-items: baseline; gap: 8px; } .voice-bar b { flex: none; } .voice-bar small { flex: 1; min-width: 0; }
