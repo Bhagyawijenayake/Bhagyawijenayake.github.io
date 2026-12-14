@@ -1,8 +1,8 @@
 {
   "test": {
-    "versionCode": 67,
-    "versionName": "67",
-    "url": "https://github.com/Bhagyawijenayake/Bhagyawijenayake.github.io/releases/download/android-v67/Pocket-Ledger-TEST.apk",
-    "notes": "Say it: tell the app what you spent in Sinhala, and it adds them all at once. Optional Smart voice with Google Gemini (More → Smart voice)"
+    "versionCode": 68,
+    "versionName": "68",
+    "url": "https://github.com/Bhagyawijenayake/Bhagyawijenayake.github.io/releases/download/android-v68/Pocket-Ledger-TEST.apk",
+    "notes": "Tap and talk: just press the big mic and say what you spent, Gemini makes the entries. New AI mic on the Add screen. Daily Gemini tips on Home."
   }
 }

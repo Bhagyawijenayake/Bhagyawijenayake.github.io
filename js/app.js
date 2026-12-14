@@ -1,7 +1,7 @@
 // Main app: screens (Home / Stats / Accounts / More) and the transaction editor.
 (() => {
   const { esc, $, $$, money, short, MONTHS, pad, isoDate, today, parseDate, dayLabel, splitEmoji, colorFor, toast, sheet } = UI;
-  const APP_VERSION = 67;   // bump together with CACHE in sw.js
+  const APP_VERSION = 68;   // bump together with CACHE in sw.js
   const now = new Date();
   const S = {
     tab: 'trans', y: now.getFullYear(), m: now.getMonth(),
@@ -2151,6 +2151,62 @@
   const newest = () => D().txs.filter(t => t.date <= today() && !(t.splitOf && splitMain(t))).sort(sortTx);
   // the picture of a subscription: its shop logo when shop logos are on, else the category picture
   function subIcon(s) { const t = { type: 'expense', note: s.name, categoryId: s.categoryId }; return txIcon(t, Store.category(s.categoryId) ? catInfo(t) : { emoji: '🔁', icon: 'ticket' }); }
+  // ---------- HOME TIPS: once a day Gemini looks at this month's spending and writes 3 short tips ----------
+  const tipsOn = () => gemOn() && localStorage.getItem('geminiTipsOff') !== '1';
+  const tipsCache = () => { try { return JSON.parse(localStorage.getItem('gemTips') || 'null'); } catch (e) { return null; } };
+  // totals per category for this month, last month and the 3 months before: no balances, no account names
+  function tipFacts() {
+    const [y, m] = curMonth(), s = monthLeft(), day = daysFrom(mStart(y, m), today()) + 1, len = daysFrom(mStart(y, m), mEnd(y, m)) + 1;
+    const pm = monthOf(y, m, 1), upto = sameDay(...pm), mon = [0, 1, 2, 3].map(k => spentByTop(...monthOf(y, m, k)));
+    const byDay = new Map(), wk = new Map(), times = new Map(), notes = new Map();
+    for (const t of D().txs) if (t.type === 'expense') {
+      const top = t.categoryId && Store.topCategory(t.categoryId); if (!top) continue;
+      if (inPeriod(t, ...pm) && t.date <= upto) byDay.set(top.id, (byDay.get(top.id) || 0) + t.amount);
+      if (inPeriod(t, y, m)) {
+        times.set(top.id, (times.get(top.id) || 0) + 1);
+        const g = parseDate(t.date).getDay(); if (g === 0 || g === 6) wk.set(top.id, (wk.get(top.id) || 0) + t.amount);
+        const k = shopOf(t.note).trim().slice(0, 20); if (k.length >= 2) { const n = notes.get(top.id) || new Map(); notes.set(top.id, n); n.set(k, (n.get(k) || 0) + 1); }
+      }
+    }
+    const ids = [...new Set([...mon[0].keys(), ...mon[1].keys()])].sort((a, b) => (mon[0].get(b) || 0) + (mon[1].get(b) || 0) - (mon[0].get(a) || 0) - (mon[1].get(a) || 0)).slice(0, 14);
+    const r = (v) => Math.round(v || 0);
+    const rows = ids.map(id => { const c = Store.category(id), avg = (r(mon[1].get(id)) + r(mon[2].get(id)) + r(mon[3].get(id))) / 3, n = notes.get(id);
+      return `${splitEmoji(c.name).label} (${catNw(id) || 'not set'}) | this month ${r(mon[0].get(id))} in ${times.get(id) || 0} entries, ${r(wk.get(id))} on weekends | last month by the same day ${r(byDay.get(id))} | last month in total ${r(mon[1].get(id))} | average of the last 3 full months ${r(avg)}${n ? ' | often: ' + [...n.entries()].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([k, x]) => `${k} ×${x}`).join(', ') : ''}`; });
+    return `Today is day ${day} of ${len} of this month.
+Income this month: ${r(s.inc)}. Spent this month: ${r(s.exp)}. Spent last month by the same day: ${r(s.was)}.${s.inc ? ` Left to spend this month after bills and saving: ${r(s.left)}.` : ''}
+Spending by category (name (need or want) | numbers in rupees):
+${rows.join('\n')}`;
+  }
+  let tipsBusy = false;
+  async function tipsLoad() {
+    if (!tipsOn() || tipsBusy || !navigator.onLine || D().txs.length < 20) return;
+    const c = tipsCache(); if (c && c.day === today() && c.key === gemKey().slice(-6)) return;
+    if (localStorage.getItem('gemTipsTry') === today() + gemKey().slice(-6)) return;   // one try a day, also when it fails
+    localStorage.setItem('gemTipsTry', today() + gemKey().slice(-6)); tipsBusy = true;
+    const S2 = (t, extra) => Object.assign({ type: t }, extra || {});
+    try {
+      const j = await gemCall(gemKey(), {
+        contents: [{ role: 'user', parts: [{ text: `You are a friendly helper inside a Sri Lankan person's money app. From the numbers below, write 3 short tips about their spending this month.
+Each tip: one or two simple English sentences, at most 120 characters, about one category or the whole month. Make them different: for example one where spending went up compared with last month by the same day, one thing that is going well, and one small practical idea.
+Write money as "Rs 6,200". Put the most important number or words in **double stars**. Only use the numbers given, never invent any. Be kind, not preachy. No advice about investments, loans, tax or insurance.
+emoji: one emoji that fits the tip (for example 🍔 for food).
+
+${tipFacts()}` }] }],
+        generationConfig: { temperature: 0.4, responseMimeType: 'application/json', responseSchema: S2('OBJECT', { properties: { tips: S2('ARRAY', { items: S2('OBJECT', { properties: { emoji: S2('STRING'), text: S2('STRING') }, required: ['emoji', 'text'] }) }) }, required: ['tips'] }) },
+      });
+      const raw = (((j.candidates || [])[0] || {}).content || {}).parts || [], ans = JSON.parse(raw.map(p => p.text || '').join(''));
+      const tips = (ans.tips || []).filter(t => t && t.text).slice(0, 3).map(t => ({ e: String(t.emoji || '✨').slice(0, 4), t: String(t.text).slice(0, 180) }));
+      if (tips.length) { localStorage.setItem('gemTips', JSON.stringify({ day: today(), key: gemKey().slice(-6), tips })); localStorage.setItem('gemTipI', '0'); if (S.tab === 'trans' && S.page === 'home') render(); }
+    } catch (e) { /* no tip today: the card just doesn't show */ }
+    tipsBusy = false;
+  }
+  function tipCard() {
+    const c = tipsOn() && tipsCache(); if (!c || !c.tips || !c.tips.length || daysFrom(c.day, today()) > 2) return '';
+    const i = (+localStorage.getItem('gemTipI') || 0) % c.tips.length, t = c.tips[i];
+    const txt = esc(t.t).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>');
+    return `<button class="home-tip" id="home-tip" aria-label="Next tip"><i>${esc(t.e)}</i><p><s>✨ GEMINI</s>${txt}</p>
+      ${c.tips.length > 1 ? `<span class="tip-dots">${c.tips.map((_, k) => `<u class="${k === i ? 'on' : ''}"></u>`).join('')}</span>` : ''}</button>`;
+  }
   function viewHome() {
     const s = monthLeft(), todo = todoList().filter(x => !x.soft).length, bal = Store.balances(), accs = homeAccs(), nx = subNext()[0], latest = newest().slice(0, 4), d = s.was - s.sofar;
     const cmp = !s.was ? '' : Math.abs(d) < 1 ? ' · same as last month by today' : ` · <b class="${d > 0 ? 'inc' : 'exp'}">${money(Math.abs(d), false)} ${d > 0 ? 'less' : 'more'}</b> than last month by today`;
@@ -2162,6 +2218,7 @@
         ${bakLine()}<button class="icon-btn bell" id="bell" aria-label="To do${todo ? ', ' + todo : ''}">🔔${todo ? `<i>${todo}</i>` : ''}</button></header>
       <div class="home-hero ${big[2]}"><button class="hh-main" id="left-open"><b class="hh-big">${big[0]}</b><span>${big[1]}</span><small>${s.inc ? `Spent ${money(s.exp, false)} this month${cmp}` : `Add your income to see what is left${cmp}`}</small>${own ? `<em class="hh-bar"><i style="width:${Math.round(gone / (gone + to) * 100)}%"></i></em><small>${open ? 'Waiting for your salary' : `${to} day${to === 1 ? '' : 's'} left`}</small>` : ''}</button>
         ${nx && nx.n <= 31 ? `<button class="hh-next" id="next-sub">${subIcon(nx.s)}<span><b>${esc(nx.s.name)}</b> ${money(nx.s.amount, false)}</span><small>${nx.n < 0 ? 'was due ' : ''}${subWhen(nx.n)}</small></button>` : ''}</div>
+      ${tipCard()}
       ${accs.length ? `<div class="home-lbl">Accounts <button id="accs-all">See all</button></div>
       <div class="home-accs">${accs.map(a => `<button class="home-acc" data-hacc="${esc(a.id)}"><span>${accBadge(a)}<span>${esc(splitEmoji(a.name).emoji ? splitEmoji(a.name).label : a.name)}<small>${esc(no(a))}</small></span></span><b class="${(bal[a.id] || 0) < 0 ? 'exp' : ''}">${money(bal[a.id] || 0, false)}</b></button>`).join('')}</div>` : ''}
       <div class="home-lbl">Latest <button id="list-all">See all</button></div>
@@ -2177,6 +2234,9 @@
       goPage('list');
     });
     $$('[data-hacc]', root).forEach(b => b.onclick = () => openAccount(b.dataset.hacc));
+    const tip = () => on('#home-tip', () => { localStorage.setItem('gemTipI', (+localStorage.getItem('gemTipI') || 0) + 1); const t = $('#home-tip', root); if (t) t.outerHTML = tipCard(); tip(); });
+    tip();
+    tipsLoad();
   }
 
   // ---------- THE BELL: everything that needs you, in one place ----------
@@ -3101,7 +3161,7 @@
     $('#m-export', root).onclick = exportJson;
     $('#m-cats', root).onclick = () => manageCategories('expense');
     $('#m-remind', root).onclick = () => { openReminders(); };
-    $('#m-ai', root).onclick = openGemini;
+    $('#m-ai', root).onclick = () => openGemini();
     $$('[data-theme-pick]', root).forEach(b => b.onclick = () => { localStorage.setItem('theme', b.dataset.themePick); applyTheme(); render(); });
     $$('[data-logo-set]', root).forEach(b => b.onclick = async () => { D().settings[b.dataset.logoSet] = !!b.dataset.v; await Store.save(); render(); });
     $('#m-budget', root).onclick = openBudgetPage;
@@ -3415,10 +3475,10 @@
   const GEMINI_KEY_PAGE = 'https://aistudio.google.com/apikey';
   const gemKey = () => localStorage.getItem('geminiKey') || '';
   const gemOn = () => !!gemKey() && localStorage.getItem('geminiOff') !== '1';
-  async function gemCall(key, body) {
+  async function gemCall(key, body, wait = 25000) {
     let last = null;
     for (const m of [localStorage.getItem('geminiModel'), ...GEMINI_MODELS].filter((x, i, l) => x && l.indexOf(x) === i)) {
-      const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 25000);
+      const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), wait);
       let r;
       try { r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent`, { method: 'POST', signal: ctl.signal, headers: { 'content-type': 'application/json', 'x-goog-api-key': key }, body: JSON.stringify(body) }); }
       catch (e) { throw new Error(navigator.onLine ? 'Gemini did not answer' : 'No internet'); }
@@ -3432,13 +3492,31 @@
     }
     throw new Error('Gemini: ' + last);
   }
-  // → [{ amount, type, categoryId, accountId, back, note, said }]
-  async function gemRead(text, type) {
-    const d = D(), live = (c) => c && !c.deleted;
-    const cats = d.categories.filter(c => live(c) && (!c.parentId || live(Store.category(c.parentId))));
+  // what you usually spend on, from your own entries: Gemini forgets everything between uses, so this goes with each request
+  // "c12 | Keells ×14, Cargills ×3 | usually 450". Notes and amounts only, never balances
+  function gemHabits(cats) {
+    const from = isoDate(new Date(Date.now() - 200 * 864e5)), by = new Map();
+    for (const t of D().txs) {
+      if ((t.type !== 'expense' && t.type !== 'income') || !t.categoryId || t.date < from || t.feeOf || !(t.amount > 0)) continue;
+      const i = cats.findIndex(c => c.id === t.categoryId); if (i < 0) continue;
+      const e = by.get(i) || { n: 0, amts: [], notes: new Map() }; by.set(i, e);
+      e.n++; e.amts.push(t.amount);
+      const k = shopOf(t.note).replace(/\s+/g, ' ').trim().slice(0, 24); if (k.length >= 2 && !/^\d+$/.test(k)) e.notes.set(k, (e.notes.get(k) || 0) + 1);
+    }
+    const mid = (l) => { const s = [...l].sort((a, b) => a - b); return Math.round(s[Math.floor(s.length / 2)]); };
+    return [...by.entries()].filter(([, e]) => e.n >= 2).sort((a, b) => b[1].n - a[1].n).slice(0, 70)
+      .map(([i, e]) => ({ i, cat: cats[i], n: e.n, usual: mid(e.amts), notes: [...e.notes.entries()].sort((a, b) => b[1] - a[1]).slice(0, 5) }));
+  }
+  const gemCats = () => { const live = (c) => c && !c.deleted; return D().categories.filter(c => live(c) && (!c.parentId || live(Store.category(c.parentId)))); };
+  function gemProfile(cats) {
+    return gemHabits(cats).map(h => `c${h.i} | ${h.notes.map(([k, n]) => `${k} ×${n}`).join(', ') || '-'} | usually ${h.usual}`).join('\n');
+  }
+  // → { heard, list: [{ amount, type, categoryId, accountId, back, note, text }] }. audio = { data (base64), mime } when they talked to the app
+  async function gemRead(text, type, audio) {
+    const d = D(), cats = gemCats();
     const accs = d.accounts.filter(a => !a.hidden);
     const cName = (c) => (c.parentId ? splitEmoji(Store.category(c.parentId).name).label + ' > ' : '') + splitEmoji(c.name).label;
-    const log = (d.settings.voiceLog || []).filter(x => Store.category(x.c)).slice(-25);
+    const log = (d.settings.voiceLog || []).filter(x => Store.category(x.c)).slice(-25), prof = gemProfile(cats);
     const prompt = `You turn what a Sri Lankan person said about their money into entries for their money app. They may speak Sinhala, Singlish or English, with no full stops.
 Make one entry for each amount of money. Amounts are in rupees. "50ක්", "රුපියල් 500", "පන්සීයක්" (500), "දාහක්" (1000) are amounts.
 type: "expense" for money spent or given, "income" for money received (පඩිය, ලැබුණා, salary).
@@ -3454,27 +3532,40 @@ ${cats.map(c => `c${cats.indexOf(c)} | ${cName(c)} | ${c.type}`).join('\n')}
 
 Accounts (id | name):
 ${accs.map((a, i) => `a${i} | ${accLabel(a)}`).join('\n')}
-${log.length ? `\nWhat this person chose before (note → category):\n${log.map(x => `${x.n} → c${cats.findIndex(c => c.id === x.c)}`).join('\n')}\n` : ''}
-Text: ${text}`;
+${prof ? `\nWhat this person usually spends on, from their past entries (category id | their usual notes or shops ×times | usual amount in rupees). Use it to pick the category they would pick:\n${prof}\n` : ''}
+${log.length ? `\nWhat this person chose before in this voice screen (note → category):\n${log.map(x => `${x.n} → c${cats.findIndex(c => c.id === x.c)}`).join('\n')}\n` : ''}
+heard: ${audio ? 'write down exactly what they said, in the script they used (Sinhala in Sinhala letters, English in English), with amounts as digits.' : 'copy the text below.'}
+${audio ? 'Their voice recording is attached.' : 'Text: ' + text}`;
     const S = (t, extra) => Object.assign({ type: t }, extra || {});
     const j = await gemCall(gemKey(), {
-      contents: [{ role: 'user', parts: [{ text: prompt }] }],
-      generationConfig: { temperature: 0, responseMimeType: 'application/json', responseSchema: S('ARRAY', { items: S('OBJECT', { properties: {
+      contents: [{ role: 'user', parts: [{ text: prompt }, ...(audio ? [{ inlineData: { mimeType: audio.mime, data: audio.data } }] : [])] }],
+      generationConfig: { temperature: 0, responseMimeType: 'application/json', responseSchema: S('OBJECT', { properties: { heard: S('STRING'), entries: S('ARRAY', { items: S('OBJECT', { properties: {
         amount: S('NUMBER'), type: S('STRING', { enum: ['expense', 'income'] }), categoryId: S('STRING'), accountId: S('STRING'), daysAgo: S('INTEGER'), note: S('STRING'), said: S('STRING') },
-        required: ['amount', 'type', 'categoryId', 'accountId', 'daysAgo', 'note', 'said'] }) }) },
-    });
+        required: ['amount', 'type', 'categoryId', 'accountId', 'daysAgo', 'note', 'said'] }) }) }, required: ['heard', 'entries'] }) },
+    }, audio ? 60000 : 25000);
     const raw = (((j.candidates || [])[0] || {}).content || {}).parts || [];
-    let list; try { list = JSON.parse(raw.map(p => p.text || '').join('')); } catch (e) { throw new Error('Gemini gave an answer the app could not read'); }
+    let ans; try { ans = JSON.parse(raw.map(p => p.text || '').join('')); } catch (e) { throw new Error('Gemini gave an answer the app could not read'); }
+    const list = Array.isArray(ans) ? ans : ans && ans.entries, heard = String(ans && ans.heard || text || '').trim();
     if (!Array.isArray(list)) throw new Error('Gemini gave an answer the app could not read');
     const pick = (l, id, p) => { const m = new RegExp('^' + p + '(\\d+)$').exec(String(id || '').trim()); return m ? l[+m[1]] : null; };
-    return list.filter(x => +x.amount > 0).map(x => {
+    return { heard, list: list.filter(x => +x.amount > 0).map(x => {
       const t = x.type === 'income' ? 'income' : 'expense', c = pick(cats, x.categoryId, 'c'), a = pick(accs, x.accountId, 'a');
       return { amount: Math.round(+x.amount * 100) / 100, type: t, categoryId: c && c.type === t ? c.id : null, accountId: a ? a.id : null,
         back: Math.max(0, Math.min(60, +x.daysAgo || 0)), note: String(x.note || '').slice(0, 60), text: String(x.said || x.note || '') };
-    });
+    }) };
   }
-  function openGemini() {
+  // the same summary that goes with each Gemini request, in plain words
+  function gemSees() {
+    const h = gemHabits(gemCats()); if (!h.length) return '';
+    const nm = (c) => c.parentId ? catLabel(c.parentId) + ' › ' + splitEmoji(c.name).label : catLabel(c.id);
+    const row = (x) => `<li><b>${esc(nm(x.cat))}</b> <span>usually ${money(x.usual, false)} · ${x.n} times</span>${x.notes.length ? `<small>${x.notes.map(([k, n]) => esc(k) + ' ×' + n).join(', ')}</small>` : ''}</li>`;
+    return `<details class="gem-sees"><summary>👀 What Gemini sees about your spending <small>${h.length} categories</small></summary>
+      <p class="muted small">So it picks the categories you would pick, each voice or typed request also sends this summary of your last 6 months. Never your account balances.</p>
+      <ul>${h.slice(0, 20).map(row).join('')}</ul>${h.length > 20 ? `<p class="muted small">…and ${h.length - 20} more categories like these.</p>` : ''}</details>`;
+  }
+  function openGemini(after) {
     sheet(`<div class="sheet-body gem"></div>`, { full: true, onMount: (el, close) => {
+      if (after) el.closest('.sheet-wrap')._onClose = after;
       const box = el.querySelector('.gem');
       const paint = () => {
         const k = gemKey();
@@ -3482,6 +3573,7 @@ Text: ${text}`;
           <p>When you use <b>🎤 Say it</b> on the ＋ screen, Google's Gemini reads your sentence instead of the app's own word list. It understands Sinhala much better: mixed words, long sentences, people's names and numbers said as words. You still see the tick list and check everything before it is added.</p>
           ${k ? `<div class="gem-state ${gemOn() ? 'on' : ''}"><b>${gemOn() ? '✅ On' : '⏸️ Off'}</b><span>Key ••••${esc(k.slice(-4))} · only on this phone</span></div>
             <div class="seg small gem-seg"><button data-on="1" class="${gemOn() ? 'on' : ''}">Use Gemini</button><button data-on="" class="${gemOn() ? '' : 'on'}">Use the app's reader</button></div>
+            <div class="big-row gem-tips"><span><b>💡 Daily tips on Home</b><small>3 short notes about your month, one at a time. Tap the card for the next one.</small></span><button class="chip" id="gm-tips">${localStorage.getItem('geminiTipsOff') === '1' ? 'Off' : 'On'}</button></div>
             <div class="row-btns"><button class="btn" id="gm-test">Test it</button><button class="btn" id="gm-del">Remove key</button></div>`
           : `<div class="gem-state"><b>Not set up yet</b><span>It is free. You need a Google account and about 2 minutes.</span></div>`}
           <h4>How to get your free key</h4>
@@ -3497,10 +3589,11 @@ Text: ${text}`;
           <div class="gem-key"><input class="input" id="gm-key" placeholder="Paste your key here (AIza…)" autocomplete="off" autocapitalize="off" spellcheck="false">
             <button class="btn" id="gm-paste">📋 Paste my key</button></div>
           <button class="btn primary block" id="gm-save">Save and test</button>
+          ${gemSees()}
           <h4>Good to know</h4>
           <ul class="gem-notes">
             <li><b>Free:</b> the free key is enough for many entries a day. If you reach the limit, the app uses its own reader until the next day.</li>
-            <li><b>What is sent:</b> the sentence you said, your category and account names (with the last digits when you have two at one bank), and the notes of your last 25 voice entries with their categories, so Gemini can pick the right ones. Not your balances, and not your other entries.</li>
+            <li><b>What is sent:</b> what you said (your typed sentence, or your voice recording when you use <b>Tap and talk</b>), your category and account names (with the last digits when you have two at one bank), the notes and categories of your last 25 voice entries, and a short summary of your usual spending from the last 6 months: for each category, the notes or shops you use most and the usual amount. Gemini forgets it after each answer, so this is sent every time. For the <b>daily tips</b>, once a day: how much you spent in each category this month and in the last 3 months, your income this month, what is left to spend, and the notes or shops you used most this month, but no account names. Your account balances are never sent.</li>
             <li><b>Privacy:</b> on the free key, Google may read and keep what is sent, to improve its products. Don't say passwords, card numbers or anything private.</li>
             <li><b>Your key stays on this phone.</b> It is not in your backups. Don't share it with anyone. You can delete it any time in Google AI Studio.</li>
             <li>No internet? The app's own reader works without it.</li>
@@ -3516,32 +3609,129 @@ Text: ${text}`;
           catch (e) { b.disabled = false; b.textContent = 'Save and test'; toast(e.message); }
         };
         $$('[data-on]', box).forEach(b => b.onclick = () => { if (b.dataset.on) localStorage.removeItem('geminiOff'); else localStorage.setItem('geminiOff', '1'); paint(); render(); });
+        const tp = q('#gm-tips'); if (tp) tp.onclick = () => { if (localStorage.getItem('geminiTipsOff') === '1') localStorage.removeItem('geminiTipsOff'); else localStorage.setItem('geminiTipsOff', '1'); paint(); render(); };
         const t = q('#gm-test'); if (t) t.onclick = async () => { t.disabled = true; t.textContent = 'Testing…'; try { await gemCall(gemKey(), { contents: [{ role: 'user', parts: [{ text: 'Reply with OK' }] }] }); toast('✅ It works'); } catch (e) { toast(e.message); } t.disabled = false; t.textContent = 'Test it'; };
         const del = q('#gm-del'); if (del) del.onclick = async () => { if (!await UI.confirm('Remove the key?', 'Say it goes back to the app\'s own reader. You can paste the key again later.', 'Remove', true)) return; localStorage.removeItem('geminiKey'); localStorage.removeItem('geminiOff'); paint(); render(); };
       };
       paint();
     } });
   }
+  // ---------- talk to the app: record a WAV for Gemini (no keyboard) ----------
+  async function recStart() {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } });
+    const ac = new (window.AudioContext || window.webkitAudioContext)(), src = ac.createMediaStreamSource(stream), node = ac.createScriptProcessor(4096, 1, 1), bufs = [];
+    node.onaudioprocess = (e) => bufs.push(new Float32Array(e.inputBuffer.getChannelData(0)));
+    src.connect(node); node.connect(ac.destination);
+    return {
+      started: Date.now(),
+      level: () => { const b = bufs[bufs.length - 1]; if (!b) return 0; let m = 0; for (let i = 0; i < b.length; i += 16) m = Math.max(m, Math.abs(b[i])); return m; },
+      async stop(keep = true) {
+        node.disconnect(); src.disconnect(); stream.getTracks().forEach(t => t.stop()); const rate = ac.sampleRate; await ac.close().catch(() => {});
+        if (!keep) return null;
+        const all = new Float32Array(bufs.reduce((n, b) => n + b.length, 0)); let o = 0; for (const b of bufs) { all.set(b, o); o += b.length; }
+        const R = 16000, n = Math.floor(all.length * R / rate), pcm = new Int16Array(n);
+        for (let i = 0; i < n; i++) { const v = Math.max(-1, Math.min(1, all[Math.floor(i * rate / R)])); pcm[i] = v < 0 ? v * 0x8000 : v * 0x7fff; }
+        const h = new DataView(new ArrayBuffer(44)), w = (p, s) => [...s].forEach((c, i) => h.setUint8(p + i, c.charCodeAt(0)));
+        w(0, 'RIFF'); h.setUint32(4, 36 + pcm.byteLength, true); w(8, 'WAVE'); w(12, 'fmt '); h.setUint32(16, 16, true); h.setUint16(20, 1, true); h.setUint16(22, 1, true);
+        h.setUint32(24, R, true); h.setUint32(28, R * 2, true); h.setUint16(32, 2, true); h.setUint16(34, 16, true); w(36, 'data'); h.setUint32(40, pcm.byteLength, true);
+        const bytes = new Uint8Array(44 + pcm.byteLength); bytes.set(new Uint8Array(h.buffer), 0); bytes.set(new Uint8Array(pcm.buffer), 44);
+        let bin = ''; for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+        return { data: btoa(bin), mime: 'audio/wav', secs: n / R };
+      },
+    };
+  }
+  const canRecord = () => !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && (window.AudioContext || window.webkitAudioContext));
   const canSpeak = () => !Native.on && !!(window.SpeechRecognition || window.webkitSpeechRecognition);
   function openVoice(type) {
     const d = D(), lastAcc = localStorage.getItem('lastAcc_' + (type || 'expense'));
     let accId = Store.account(lastAcc) && !Store.account(lastAcc).hidden ? lastAcc : (d.accounts.find(a => !a.hidden && !isPerson(a)) || {}).id;
     let list = [], text = localStorage.getItem('voiceDraft') || '';
-    sheet(`<div class="sheet-body voice"><h3>🎤 Say what you spent</h3>
-      <p class="muted small">Say one or many, in සිංහල or English. Tap the 🎤 on your keyboard and talk.</p>
+    // talking is the main way; typing is the small option (and the only one where the phone can't record)
+    let mode = canRecord() && !text && localStorage.getItem('voiceMode') !== 'type' ? 'talk' : 'type';
+    const bars = Array.from({ length: 28 }, () => '<i></i>').join('');
+    sheet(`<div class="sheet-body voice"><div class="vo-head"><h3>🎤 Say what you spent</h3><button class="add-x" id="vo-x" aria-label="Close">✕</button></div>
+      <p class="muted small vo-sub" id="vo-sub"></p>
+      <div class="vo-stage"><div class="vo-orb"><i></i><i></i><i></i><button class="vo-big" id="vo-talk" aria-label="Tap to talk">🎙️</button>
+          <div class="vo-sparks">${'<span>✨</span>'.repeat(6)}</div></div>
+        <b class="vo-lbl" id="vo-lbl"></b><small class="vo-hint" id="vo-hint"></small><div class="vo-wave" id="vo-wave">${bars}</div></div>
+      <div class="vo-heard card"><small>What you said</small><p id="vo-heard"></p></div>
       <div class="voice-box"><textarea class="input" id="vo-text" rows="5" placeholder="අද කෑමට 50ක් ගියා. බස් එකට 40ක් ගියා…" lang="si"></textarea>
         ${canSpeak() ? '<button class="voice-mic" id="vo-mic" aria-label="Speak">🎤</button>' : ''}</div>
-      <div id="vo-list"></div>
-      <p class="muted small voice-tip" id="vo-tip"></p></div>
-      <div class="ed-foot"><button class="save-big" id="vo-go"></button></div>`, { full: true, onMount: (el, close) => {
-      const q = (s) => el.querySelector(s), ta = q('#vo-text'), box = q('#vo-list'), go = q('#vo-go');
+      ${canRecord() ? '<button class="vo-back" id="vo-back"><i>🎙️</i><span>Back to talking</span></button>' : ''}
+      <div id="vo-list"></div></div>
+      <div class="ed-foot vo-foot"><div class="vo-two"><button class="btn" id="vo-again">🎙️ Talk again</button><button class="btn" id="vo-edit">⌨️ Edit text</button></div>
+        <button class="btn vo-cancel" id="vo-cancel">Cancel</button>
+        <button class="vo-typeb" id="vo-typeb">⌨️ <u>Type instead</u></button>
+        <button class="save-big" id="vo-go"></button>
+        <p class="muted small voice-tip" id="vo-tip"></p></div>`, { full: true, onMount: (el, close) => {
+      const q = (s) => el.querySelector(s), ta = q('#vo-text'), box = q('#vo-list'), go = q('#vo-go'), talk = q('#vo-talk');
       ta.value = text;
       const dateOf = (back) => isoDate(new Date(Date.now() - back * 864e5));
-      let by = '', busy = false;
+      let by = '', busy = false, st = 'idle', rec = null, raf = 0, ticket = 0, asking = false, gone = false;
       const local = (acc) => Voice.parse(text).map(p => {
         const t = p.income ? 'income' : (type === 'income' ? 'income' : 'expense'), g = voiceCategory(p, t);
         return { ...p, type: t, categoryId: g.id || null, ask: g.ask || null, accountId: acc, date: dateOf(p.back), on: !!g.id, nw: null };
       });
+      const fromGemini = (r, acc) => r.list.map(x => {
+        const words = (Voice.parse(x.text)[0] || { words: x.text.split(/\s+/) }).words, g = x.categoryId ? { id: x.categoryId } : voiceCategory({ words }, x.type);
+        return { ...x, words, categoryId: g.id || null, ask: g.ask || null, accountId: x.accountId || acc, date: dateOf(x.back), on: !!g.id, nw: null };
+      });
+      const setSt = (s) => { st = s; el.dataset.st = list.length && s === 'idle' ? 'list' : s; el.dataset.mode = mode; };
+      const stage = () => {   // the words under the big mic
+        const L = { idle: 'Tap to talk', rec: 'Listening… <em id="vo-time">0:00</em>', wait: 'Gemini is listening…' }[st] || '';
+        q('#vo-lbl').innerHTML = L;
+        q('#vo-hint').textContent = st === 'rec' ? 'Tap the mic to stop · up to 1 minute' : st === 'wait' ? 'Picking the categories you usually use'
+          : gemOn() ? 'e.g. “අද කෑමට 250ක් ගියා, PickMe 480ක්…”' : 'First turn on Smart voice (Gemini, free, about 2 minutes)';
+        q('#vo-sub').textContent = mode === 'type' ? (canSpeak() ? 'Type it, or tap the 🎤 in the box.' : 'Type it, or use your keyboard\'s 🎤.')
+          : st === 'rec' ? 'Talk now. Tap the mic again when you finish.' : st === 'wait' ? 'Got it. Making your entries…'
+          : list.length ? `${list.length} ${list.length > 1 ? 'entries' : 'entry'}${by === 'gemini' ? ' · ✨ by Gemini' : ''} · Total ${money(list.filter(x => x.on && x.type !== 'income').reduce((s, x) => s + x.amount, 0))}`
+          : 'Say everything at once, in සිංහල or English.';
+      };
+      // the live sound wave: the newest loudness on the right
+      const lv = new Array(28).fill(0);
+      const wave = () => {
+        if (!rec) return; raf = requestAnimationFrame(wave);
+        lv.shift(); lv.push(Math.min(1, rec.level() * 3.2));
+        const bs = q('#vo-wave').children; for (let i = 0; i < bs.length; i++) { const h = 6 + lv[i] * 50 * (0.75 + 0.25 * Math.sin(i * 1.7)); bs[i].style.height = h.toFixed(0) + 'px'; }
+        talk.style.setProperty('--lvl', lv[27].toFixed(2));
+        const s = Math.floor((Date.now() - rec.started) / 1000), t = q('#vo-time'); if (t) t.textContent = `0:${String(Math.min(s, 60)).padStart(2, '0')}`;
+        if (s >= 60) stopRec(true);
+      };
+      const stopRec = async (keep) => {
+        const r = rec; rec = null; cancelAnimationFrame(raf); talk.style.removeProperty('--lvl'); if (!r) return;
+        const a = await r.stop(keep); if (!a) { setSt('idle'); return paint(); }
+        if (a.secs < 0.8) { setSt('idle'); paint(); return toast('Too short. Tap, talk, then tap again'); }
+        const my = ++ticket; busy = true; setSt('wait'); paint();
+        try {
+          const res = await gemRead('', type, a);
+          if (my !== ticket) return;
+          text = res.heard; ta.value = text; localStorage.setItem('voiceDraft', text);
+          by = 'gemini'; list = fromGemini(res, voiceAccount(text) || accId);
+          if (!list.length) toast(text ? 'No amount heard. Say a number, like 500' : 'Nothing heard. Try again closer to the phone');
+        } catch (e) { if (my === ticket) toast(e.message); }
+        if (my !== ticket) return;
+        busy = false; setSt('idle'); paint();
+      };
+      const startRec = async () => {
+        if (!gemOn()) return openGemini(() => paint());
+        if (!navigator.onLine) return toast('No internet. Tap “Type instead” and use your keyboard\'s 🎤');
+        if (asking || rec) return; asking = true;   // the phone may be asking for the microphone
+        let got; try { got = await recStart(); } catch (e) { asking = false; if (gone) return; return toast(/denied|NotAllowed|Permission/i.test(e.name + e.message) ? 'Allow the microphone: phone Settings → Apps → Pocket Ledger → Permissions' : 'Could not use the microphone: ' + e.message); }
+        asking = false; if (gone || document.hidden) { got.stop(false); return; }   // closed while the phone was asking: never record unseen
+        rec = got;
+        list = []; lv.fill(0); setSt('rec'); paint(); raf = requestAnimationFrame(wave);
+      };
+      talk.onclick = () => { if (st === 'wait') return; if (rec) return stopRec(true); startRec(); };
+      q('#vo-cancel').onclick = () => { if (rec) return stopRec(false); ticket++; busy = false; setSt('idle'); paint(); };
+      q('#vo-again').onclick = () => { list = []; startRec(); };
+      const toMode = (m) => { mode = m; localStorage.setItem('voiceMode', m); setSt('idle'); paint(); if (m === 'type') setTimeout(() => ta.focus(), 150); };
+      q('#vo-typeb').onclick = () => toMode('type');
+      q('#vo-edit').onclick = () => toMode('type');
+      if (q('#vo-back')) q('#vo-back').onclick = () => { list = []; toMode('talk'); };
+      q('#vo-x').onclick = close;
+      el.closest('.sheet-wrap')._onClose = () => { gone = true; ticket++; document.removeEventListener('visibilitychange', away); if (rec) stopRec(false); };
+      const away = () => { if (document.hidden && rec) { stopRec(false); toast('Recording stopped because you left the app'); } };
+      document.addEventListener('visibilitychange', away);
       const make = async () => {
         text = ta.value.trim(); localStorage.setItem('voiceDraft', text);
         if (!text) return toast('Say or type what you spent first');
@@ -3550,17 +3740,14 @@ Text: ${text}`;
         if (gemOn() && navigator.onLine) {
           busy = true; go.disabled = true; go.textContent = '✨ Gemini is reading…';
           try {
-            list = (await gemRead(text, type)).map(x => {
-              const words = (Voice.parse(x.text)[0] || { words: x.text.split(/\s+/) }).words, g = x.categoryId ? { id: x.categoryId } : voiceCategory({ words }, x.type);
-              return { ...x, words, categoryId: g.id || null, ask: g.ask || null, accountId: x.accountId || acc, date: dateOf(x.back), on: !!g.id, nw: null };
-            });
+            list = fromGemini(await gemRead(text, type), acc);
             by = 'gemini';
           } catch (e) { toast(e.message + ' · used the app\'s reader'); list = []; }
           busy = false; go.disabled = false;
         }
         if (by === 'app') list = local(acc);
-        if (!list.length) { paint(); return toast('No amount found. Say a number, like 500'); }
-        paint();
+        setSt('idle'); paint();
+        if (!list.length) toast('No amount found. Say a number, like 500');
       };
       const nwOf = (x) => x.nw || (x.type === 'expense' && x.categoryId ? catNw(x.categoryId) : null);
       const row = (x, i) => `<div class="card scan-item ${x.on ? 'on' : ''} ${x.categoryId ? '' : 'vo-need'}">
@@ -3572,11 +3759,13 @@ Text: ${text}`;
               <button class="chip sc-chip" data-day="${i}">📅 ${esc(dayLabel(x.date))}</button></div>
             <p class="muted small scan-sms">“${esc(x.text)}”</p></div></div>`;
       const paint = () => {
+        setSt(st); stage();
         const on = list.filter(x => x.on), acc = Store.account(list[0] ? list[0].accountId : accId);
         ta.classList.toggle('made', !!list.length);
+        q('#vo-heard').textContent = text;
         box.innerHTML = list.length ? `<div class="scan-head"><b>${list.length} ${list.length > 1 ? 'entries' : 'entry'} found <small class="vo-by">${by === 'gemini' ? '✨ by Gemini' : ''}</small></b><span class="small">Total <b>${money(on.reduce((s, x) => s + (x.type === 'income' ? 0 : x.amount), 0))}</b></span></div>${list.map(row).join('')}` : '';
-        q('#vo-tip').innerHTML = `Paid from <button class="link-btn" id="vo-acc">${acc ? accName(acc) : 'Pick account'}</button>${list.length ? '' : ' · No 🎤 for සිංහල on your keyboard? Gboard → Settings → Languages → add සිංහල.'}${list.length || gemKey() ? '' : '<br><button class="link-btn" id="vo-gem">✨ Understand Sinhala better with Gemini (free)</button>'}`;
-        const vg = q('#vo-gem'); if (vg) vg.onclick = () => openGemini();
+        q('#vo-tip').innerHTML = `Paid from <button class="link-btn" id="vo-acc">${acc ? accName(acc) : 'Pick account'}</button>${list.length || mode === 'talk' ? '' : ' · No 🎤 for සිංහල on your keyboard? Gboard → Settings → Languages → add සිංහල.'}${list.length || gemKey() ? '' : '<br><button class="link-btn" id="vo-gem">✨ Talk without the keyboard: turn on Gemini (free)</button>'}`;
+        const vg = q('#vo-gem'); if (vg) vg.onclick = () => openGemini(() => paint());
         q('#vo-acc').onclick = () => pickAccount('Which account?', null, (id) => { accId = id; list.forEach(x => { x.accountId = id; }); paint(); });
         if (!busy) {
           go.textContent = !list.length ? (gemOn() ? '✨ Make entries with Gemini' : '✨ Make entries') : on.length ? `＋ Add ${on.length} ${on.length > 1 ? 'entries' : 'entry'}` : 'Tick what you want to add';
@@ -3620,7 +3809,7 @@ Text: ${text}`;
           } });
       };
       paint();
-      if (!text) setTimeout(() => ta.focus(), 250);
+      if (mode === 'type' && !text) setTimeout(() => ta.focus(), 250);
     } });
   }
   function openEditor(tx, presetDate, presetAccount, draft, type) {
@@ -3646,11 +3835,11 @@ Text: ${text}`;
 
     sheet(`<div class="add">
       <div class="add-top"><button class="add-x" id="ed-close" aria-label="Close">✕</button>
-        <div class="add-seg">${['expense', 'income', 'transfer'].map(t => `<button data-type="${t}">${t[0].toUpperCase() + t.slice(1)}</button>`).join('')}</div></div>
+        <div class="add-seg">${['expense', 'income', 'transfer'].map(t => `<button data-type="${t}">${t[0].toUpperCase() + t.slice(1)}</button>`).join('')}</div>
+        ${editing || draft ? '' : '<button class="ai-orb" id="ed-voice" aria-label="Say it: add by voice"><b>🎙️</b><s>✨</s></button>'}</div>
       <button class="add-amt" id="ed-amtbox" aria-label="Amount"><small>${esc(d.settings.currency)}</small><b id="ed-amt">0</b><em id="ed-eq"></em></button>
       <div class="add-mid">
         ${draft && draft.banner ? `<div class="sms-banner">${esc(draft.banner)}</div>` : draft ? `<div class="sms-banner">📩 Filled from your bank SMS${draft.dupe ? ' · <b>looks already added!</b>' : ''} — check it${draft.type === 'transfer' || draft.categoryId ? '' : ', pick a category'}, tap Save</div>` : ''}
-        ${editing || draft ? '' : '<button class="voice-bar" id="ed-voice"><i>🎤</i><span><b>Say it or type it</b><small>“අද කෑමට 50ක් ගියා…” · many at once</small></span></button>'}
         <div id="ed-hist"></div><div id="ed-cats"></div><div id="ed-accs"></div><div id="ed-date"></div><div id="ed-nw"></div><div id="ed-fee"></div><div id="ed-extra"></div>
         ${editing ? `<div class="add-two">${tx.type === 'expense' && !tx.feeOf ? `<button class="add-b" id="ed-sub">🔁 ${subOf(tx) ? 'Subscription' : 'It repeats'}</button>` : ''}${tx.type === 'expense' && !tx.feeOf && shopFor(tx) ? `<button class="add-b" id="ed-shop">🛍️ All ${esc(shopFor(tx).name.slice(0, 14))}</button>` : ''}
           <button class="add-b" id="ed-dup">⧉ Duplicate</button><button class="add-b del" id="ed-del">🗑 Delete</button></div>` : ''}

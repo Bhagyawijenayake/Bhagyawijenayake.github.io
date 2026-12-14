@@ -858,10 +858,6 @@ html.sheet-open, html.sheet-open body { overflow: hidden; } .sheet-backdrop { to
 .tp .bp-card.tp-why { margin-top: 14px; }
 
 /* Say it (v67) */
-.voice-bar { display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; margin: 0 0 8px; padding: 8px 12px; border-radius: 16px;
-  background: color-mix(in srgb, var(--accent) 10%, var(--bg2)); border: 1.5px solid color-mix(in srgb, var(--accent) 55%, transparent); color: var(--text); }
-.voice-bar i { flex: none; width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; font-style: normal; font-size: 17px; background: var(--accent); box-shadow: 0 2px 6px color-mix(in srgb, var(--accent) 40%, transparent); }
-.voice-bar span { display: flex; flex-direction: column; min-width: 0; } .voice-bar b { font-size: 14.5px; } .voice-bar small { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .voice-box { position: relative; margin: 8px 0 10px; }
 .voice-box textarea { width: 100%; min-height: 120px; resize: vertical; font: inherit; font-size: 16px; line-height: 1.6; padding-right: 54px; border: 1.5px solid color-mix(in srgb, var(--accent) 55%, transparent); }
 .voice-mic { position: absolute; right: 8px; bottom: 10px; width: 42px; height: 42px; border-radius: 50%; background: var(--accent); color: #fff; font-size: 19px; display: grid; place-items: center; }
@@ -877,5 +873,67 @@ html.sheet-open, html.sheet-open body { overflow: hidden; } .sheet-backdrop { to
 .gem-steps, .gem-notes { padding-left: 22px; margin: 0; } .gem-steps li, .gem-notes li { margin: 0 0 9px; line-height: 1.45; font-size: 14.5px; }
 .gem-open { display: block; text-align: center; text-decoration: none; margin: 10px 0 12px; color: #fff; }
 .gem-key { display: flex; gap: 8px; margin: 0 0 10px; } .gem-key .input { flex: 1; min-width: 0; font-family: monospace; font-size: 14px; } .gem-key .btn { flex: none; padding: 10px 12px; }
-/* one slim line, so the Add screen still fits without scrolling */
-.voice-bar { margin: 0; min-height: 40px; padding: 4px 12px 4px 5px; gap: 8px; } .voice-bar i { width: 28px; height: 28px; font-size: 14px; } .voice-bar span { flex-direction: row; align-items: baseline; gap: 8px; } .voice-bar b { flex: none; } .voice-bar small { flex: 1; min-width: 0; }
+
+/* Tap and talk (v68): the big mic is the main thing, typing is the small option */
+.vo-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; } .vo-head h3 { margin: 0; } .vo-head .add-x { width: 38px; height: 38px; font-size: 15px; }
+.vo-sub { margin: 6px 0 0; }
+.vo-stage, .vo-heard, .vo-two, .vo-cancel, .vo-typeb, .vo-back, .voice .voice-box { display: none; }
+.sheet[data-mode=talk]:not([data-st=list]) .vo-stage { display: flex; }
+.sheet[data-mode=talk][data-st=list] .vo-heard, .sheet[data-mode=type] .voice .voice-box { display: block; }
+.sheet[data-mode=talk][data-st=list] .vo-two, .sheet[data-mode=type] .vo-back { display: flex; }
+.sheet[data-st=rec] .vo-cancel, .sheet[data-st=wait] .vo-cancel, .sheet[data-mode=talk][data-st=idle] .vo-typeb { display: block; }
+.sheet[data-mode=talk]:not([data-st=list]) #vo-go, .sheet[data-st=rec] #vo-tip, .sheet[data-st=wait] #vo-tip { display: none; }
+.vo-stage { flex-direction: column; align-items: center; justify-content: center; min-height: 380px; height: calc(100% - 60px); text-align: center; }
+.vo-orb { --c: 200, 100, 60; position: relative; width: 150px; height: 150px; margin-bottom: 34px; }
+.vo-orb > i { position: absolute; inset: 0; border-radius: 50%; background: rgba(var(--c), .3); animation: vo-ring 2.4s ease-out infinite; }
+.vo-orb > i:nth-child(2) { animation-delay: .8s; } .vo-orb > i:nth-child(3) { animation-delay: 1.6s; }
+@keyframes vo-ring { from { transform: scale(1); opacity: .9; } to { transform: scale(2.1); opacity: 0; } }
+.vo-big { --lvl: 0; position: relative; z-index: 2; width: 150px; height: 150px; border-radius: 50%; display: grid; place-items: center; font-size: 64px; color: #fff;
+  background: radial-gradient(circle at 35% 30%, #e9976a, #c8643c 70%); box-shadow: 0 12px 30px rgba(200, 100, 60, .4), inset 0 -6px 14px rgba(0, 0, 0, .12);
+  transform: scale(calc(1 + var(--lvl) * .08)); transition: transform .08s, background .2s; }
+.vo-big:active { transform: scale(.96); }
+.sheet[data-st=rec] .vo-orb { --c: 220, 80, 70; } .sheet[data-st=rec] .vo-orb > i { animation-duration: 1.5s; }
+.sheet[data-st=rec] .vo-big { background: radial-gradient(circle at 35% 30%, #ef7a6a, #c43d3d 70%); box-shadow: 0 12px 34px rgba(196, 61, 61, .45); }
+.sheet[data-st=wait] .vo-orb > i { display: none; } .sheet[data-st=wait] .vo-big { font-size: 0; animation: vo-breathe 1.2s ease-in-out infinite; } .sheet[data-st=wait] .vo-big::after { content: '✨'; font-size: 60px; }
+@keyframes vo-breathe { 50% { transform: scale(1.06); } }
+.vo-sparks { display: none; position: absolute; inset: -40px; z-index: 3; pointer-events: none; animation: vo-spin 4s linear infinite; }
+.sheet[data-st=wait] .vo-sparks { display: block; }
+.vo-sparks span { position: absolute; left: 50%; top: 50%; font-size: 24px; margin: -15px 0 0 -13px; animation: vo-twinkle 1.2s ease-in-out infinite; }
+.vo-sparks span:nth-child(1) { transform: rotate(0deg) translate(105px) rotate(0deg); } .vo-sparks span:nth-child(2) { transform: rotate(60deg) translate(105px) rotate(-60deg); animation-delay: .2s; }
+.vo-sparks span:nth-child(3) { transform: rotate(120deg) translate(105px) rotate(-120deg); animation-delay: .4s; } .vo-sparks span:nth-child(4) { transform: rotate(180deg) translate(105px) rotate(-180deg); animation-delay: .6s; }
+.vo-sparks span:nth-child(5) { transform: rotate(240deg) translate(105px) rotate(-240deg); animation-delay: .8s; } .vo-sparks span:nth-child(6) { transform: rotate(300deg) translate(105px) rotate(-300deg); animation-delay: 1s; }
+@keyframes vo-spin { to { transform: rotate(360deg); } } @keyframes vo-twinkle { 50% { opacity: .35; } }
+.vo-lbl { font-size: 22px; font-weight: 800; } .vo-lbl em { font-style: normal; color: #c43d3d; font-variant-numeric: tabular-nums; }
+.vo-hint { display: block; margin-top: 4px; padding: 0 20px; color: var(--muted); font-size: 14px; line-height: 1.4; }
+.vo-wave { display: flex; align-items: center; gap: 5px; height: 60px; margin-top: 22px; visibility: hidden; } .sheet[data-st=rec] .vo-wave { visibility: visible; }
+.vo-wave i { display: block; width: 6px; height: 6px; border-radius: 3px; background: #d0573f; transition: height .07s; }
+.vo-heard { margin: 12px 0 4px; padding: 10px 12px; } .vo-heard small { display: block; font-size: 12px; color: var(--muted); } .vo-heard p { margin: 2px 0 0; line-height: 1.6; font-size: 14.5px; }
+.vo-back { flex-direction: column; align-items: center; gap: 4px; margin: 4px auto 12px; font-size: 13px; color: var(--muted); }
+.vo-back i { width: 60px; height: 60px; border-radius: 50%; display: grid; place-items: center; font-style: normal; font-size: 28px; background: radial-gradient(circle at 35% 30%, #e9976a, #c8643c 70%); box-shadow: 0 6px 16px rgba(200, 100, 60, .35); }
+.vo-foot { display: flex; flex-direction: column; gap: 8px; } .vo-foot .voice-tip { margin: 0; text-align: center; }
+.vo-two { gap: 10px; } .vo-two .btn { flex: 1; margin: 0; }
+.vo-cancel { align-self: center; min-width: 120px; margin: 0; } .vo-typeb { align-self: center; padding: 6px 10px; font-size: 15px; color: var(--muted); } .vo-typeb u { text-decoration: none; font-weight: 700; color: var(--text); border-bottom: 1.5px dotted var(--muted); }
+/* the AI mic in the Add screen's top row */
+.ai-orb { flex: none; position: relative; width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; font-size: 21px; color: #fff;
+  background: conic-gradient(from 200deg, #7b5cff, #c85cff, #ff7a59, #ffb347, #7b5cff); box-shadow: 0 6px 18px rgba(140, 90, 255, .38), 0 0 0 3px var(--bg2); }
+.ai-orb::after { content: ''; position: absolute; inset: 4px; border-radius: 50%; background: radial-gradient(circle at 35% 30%, rgba(255, 255, 255, .35), rgba(255, 255, 255, 0) 60%); }
+.ai-orb b { z-index: 1; filter: drop-shadow(0 1px 2px rgba(0, 0, 0, .25)); } .ai-orb s { position: absolute; z-index: 2; right: -3px; top: -5px; text-decoration: none; font-size: 12px; }
+.add[data-type=transfer] .ai-orb { visibility: hidden; }
+.gem-sees { margin: 16px 0 4px; padding: 10px 12px; border-radius: 14px; background: var(--bg3); } .gem-sees summary { font-weight: 700; cursor: pointer; } .gem-sees summary small { font-weight: 500; color: var(--muted); margin-left: 4px; }
+.gem-sees ul { list-style: none; padding: 0; margin: 6px 0 0; } .gem-sees li { padding: 7px 0; border-top: 1px solid var(--line); font-size: 14px; line-height: 1.35; }
+.gem-sees li span { color: var(--muted); font-size: 12.5px; } .gem-sees li small { display: block; color: var(--muted); font-size: 12.5px; overflow-wrap: anywhere; }
+/* Home: a smaller top card and one Gemini tip at a time, so the 4 latest entries still fit (v68) */
+.hh-main { padding: 11px 16px 10px; } .hh-big { display: inline; font-size: 30px; line-height: 1.1; } .hh-main > span { display: inline; margin: 0 0 0 6px; font-size: 14px; font-weight: 700; }
+.hh-main small { font-size: 12px; line-height: 1.35; } .hh-bar { margin: 8px 0 4px; height: 6px; } .hh-next { min-height: 42px; padding: 6px 16px; font-size: 13.5px; }
+.home-acc { flex-basis: 140px; gap: 4px; padding: 8px 12px; border-radius: 16px; justify-content: flex-start; } .home-acc > span { font-size: 12.5px; } .home-acc > b { font-size: 16px; } .home-acc .acc-badge, .home-acc > span > :first-child { width: 28px; height: 28px; font-size: 12px; }
+.home-accs { align-items: flex-start; }
+.home-tip { display: flex; gap: 10px; align-items: center; width: 100%; margin: 8px 0 0; padding: 8px 12px; text-align: left; border-radius: 16px; color: var(--text);
+  background: linear-gradient(var(--bg2), var(--bg2)) padding-box, linear-gradient(120deg, #7b5cff, #c85cff, #ff7a59, #ffb347) border-box; border: 1.5px solid transparent; }
+.home-tip > i { flex: none; width: 32px; height: 32px; border-radius: 10px; display: grid; place-items: center; font-style: normal; font-size: 17px; background: var(--bg3); }
+.home-tip p { flex: 1; margin: 0; font-size: 12.5px; line-height: 1.35; } .home-tip p b { font-weight: 800; }
+.home-tip s { text-decoration: none; margin-right: 4px; font-size: 11px; font-weight: 800; background: linear-gradient(90deg, #7b5cff, #ff7a59); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.tip-dots { flex: none; display: flex; flex-direction: column; gap: 3px; } .tip-dots u { width: 5px; height: 5px; border-radius: 3px; background: var(--line); } .tip-dots u.on { height: 12px; background: #a77bff; }
+.home-tip + .home-lbl, .home-hero + .home-lbl { margin-top: 10px; }
+.gem-tips { margin: 10px 0 0; } .gem-tips .chip { flex: none; min-width: 56px; }
+.home-acc > span > span { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; overflow-wrap: normal; } .home-acc small { overflow: hidden; text-overflow: ellipsis; }
+.sheet[data-mode=type][data-st=list] .vo-back { display: none; }
