@@ -1,8 +1,8 @@
 {
   "test": {
-    "versionCode": 70,
-    "versionName": "70",
-    "url": "https://github.com/Bhagyawijenayake/Bhagyawijenayake.github.io/releases/download/android-v70/Pocket-Ledger-TEST.apk",
-    "notes": "Cleaner icons, a tidy top bar and the + button in the middle. Voice cards are kept if you go back, typos in names are fixed, and you can create a missing account. Ask can compare, find top shops, say if you can afford something, and write a WhatsApp reminder. Pin questions to Home, a Sunday check-in, and hold Home to arrange it."
+    "versionCode": 71,
+    "versionName": "71",
+    "url": "https://github.com/Bhagyawijenayake/Bhagyawijenayake.github.io/releases/download/android-v71/Pocket-Ledger-TEST.apk",
+    "notes": "Fix: the Income and Transfer tabs on the Add screen work again. Plus everything in version 70."
   }
 }

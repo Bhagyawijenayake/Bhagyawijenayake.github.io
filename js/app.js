@@ -1,7 +1,7 @@
 // Main app: screens (Home / Stats / Accounts / More) and the transaction editor.
 (() => {
   const { esc, $, $$, money, short, MONTHS, pad, isoDate, today, parseDate, dayLabel, splitEmoji, colorFor, toast, sheet } = UI;
-  const APP_VERSION = 70;   // bump together with CACHE in sw.js
+  const APP_VERSION = 71;   // bump together with CACHE in sw.js
   const now = new Date();
   const S = {
     tab: 'trans', y: now.getFullYear(), m: now.getMonth(),
@@ -4561,8 +4561,8 @@ ${audio ? 'Their voice recording is attached.' : 'Question: ' + question}`;
     if (st.categoryId) { const top = Store.topCategory(st.categoryId); topId = top && top.id; subId = st.categoryId !== topId ? st.categoryId : null; subRow = !subId; }
     const lastAcc = (t) => localStorage.getItem('lastAcc_' + t);
     const firstAcc = (skip) => { const ord = (a) => ((d.groups.find(g => g.id === a.groupId) || {}).order || 0) * 1000 + (a.order || 0); return (d.accounts.filter(a => !a.hidden && a.id !== skip).sort((a, b) => ord(a) - ord(b))[0] || {}).id; };
-    const usual = (t) => t === 'transfer' ? (Store.account(lastAcc(t)) ? lastAcc(t) : '') : usualAcc(t) || '';
-    if (!st.accountId && !(draft && draft.accAsk)) st.accountId = presetAccount || usual(st.type) || firstAcc();
+    const usualFor = (t) => t === 'transfer' ? (Store.account(lastAcc(t)) ? lastAcc(t) : '') : usualAcc(t) || '';
+    if (!st.accountId && !(draft && draft.accAsk)) st.accountId = presetAccount || usualFor(st.type) || firstAcc();
     let nwTouched = !!(tx && tx.nw), nwChoice = tx && tx.nw || null;
     if (draft && draft.nw) { nwTouched = true; nwChoice = draft.nw; }
     const oldFee = st.type === 'transfer' && editing ? Store.feeTx(tx) : null;
@@ -4790,7 +4790,7 @@ ${audio ? 'Their voice recording is attached.' : 'Question: ' + question}`;
       $$('[data-type]', el).forEach(b => b.onclick = () => {
         if (st.type === b.dataset.type) return;
         st.type = b.dataset.type; topId = null; subId = null; subRow = false; catTouched = false;
-        if (!editing && usual(st.type)) st.accountId = usual(st.type);
+        if (!editing && usualFor(st.type)) st.accountId = usualFor(st.type);
         paintAll();
       });
       $$('[data-k]', el).forEach(b => b.onclick = () => {
