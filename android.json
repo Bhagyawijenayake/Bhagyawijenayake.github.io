@@ -1,8 +1,8 @@
 {
   "test": {
-    "versionCode": 68,
-    "versionName": "68",
-    "url": "https://github.com/Bhagyawijenayake/Bhagyawijenayake.github.io/releases/download/android-v68/Pocket-Ledger-TEST.apk",
-    "notes": "Tap and talk: just press the big mic and say what you spent, Gemini makes the entries. New AI mic on the Add screen. Daily Gemini tips on Home."
+    "versionCode": 69,
+    "versionName": "69",
+    "url": "https://github.com/Bhagyawijenayake/Bhagyawijenayake.github.io/releases/download/android-v69/Pocket-Ledger-TEST.apk",
+    "notes": "Pocket Ledger is now MoneyTalk. Voice understands salary, shops, transfers, loans, splits and friends who paid for you; tap a card to edit it. New ✨ Ask: ask about your spending. Daily tips that never repeat, and a cheering line on Accounts."
   }
 }

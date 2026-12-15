@@ -1,4 +1,4 @@
-/* Pocket Ledger — read bank SMS text and turn it into a draft transaction.
+/* MoneyTalk — read bank SMS text and turn it into a draft transaction.
    Nothing is sent anywhere: the text is only read on this phone. */
 const Sms = (() => {
   const num = (s) => parseFloat(String(s).replace(/,/g, ''));

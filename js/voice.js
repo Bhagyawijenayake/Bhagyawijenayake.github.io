@@ -1,4 +1,4 @@
-/* Pocket Ledger — "Say it": turn one spoken or typed sentence (Sinhala, Singlish or English) into entries.
+/* MoneyTalk — "Say it": turn one spoken or typed sentence (Sinhala, Singlish or English) into entries.
    "අද කෑමට 50ක් ගියා. බස් එකට 40ක් ගියා." → [{ amount: 50, text: 'අද කෑමට …' }, { amount: 40, … }]
    Only reading the words lives here. Picking the category is in app.js (it needs the categories). */
 const Voice = (() => {
@@ -44,7 +44,8 @@ const Voice = (() => {
   function amountOf(tok) {
     const t = tok.replace(/^(rs\.?|රු\.?|රුපියල්)/i, '');
     let m = /^(\d+(?:\.\d+)?)(k|දාහ\S*|දහස\S*)?/i.exec(t);
-    if (m && m[0].length) { let n = parseFloat(m[1]); if (m[2]) n *= 1000; return n > 0 ? Math.round(n * 100) / 100 : null; }
+    // Singlish "500k" is the Sinhala "500ක්" (500), but "5k" and "1.5k" are thousands
+    if (m && m[0].length) { let n = parseFloat(m[1]); if (m[2] && !(/^k$/i.test(m[2]) && n >= 100 && !m[1].includes('.'))) n *= 1000; return n > 0 ? Math.round(n * 100) / 100 : null; }
     return wordNumber(t);
   }
 
@@ -53,7 +54,7 @@ const Voice = (() => {
   const dayOf = (tok) => { for (const [re, n] of DAYS) if (re.test(tok)) return n; return null; };
 
   // money came in, not went out
-  const INCOME = /^(පඩිය|පඩි|පඩියත්|salary|සැලරි|ලැබුණා|ලැබුනා|ලැබුණු|bonus|බෝනස්|income|received)/i;
+  const INCOME = /^(පඩිය|පඩි|පඩියත්|padi|padiya|pagi|pagiya|salary|සැලරි|ලැබුණා|ලැබුනා|ලැබුණු|bonus|බෝනස්|income|received)/i;
   // words that say nothing about the category
   const STOP = new Set(['අද', 'ඊයේ', 'පෙරේදා', 'ගියා', 'ගියේ', 'දුන්නා', 'දුන්න', 'ගත්තා', 'ගත්ත', 'දැම්මා', 'කළා', 'කලා', 'ගෙව්වා', 'ගැහුවා', 'යැව්වා', 'වලට', 'වියදම්', 'වුණා', 'උනා', 'එකක්', 'එකට',
     'එකේ', 'එකේදී', 'එක', 'එකෙන්', 'ක්', 'කට', 'රුපියල්', 'රු', 'විදියට', 'විදිහට', 'වගේ', 'සහ', 'හා', 'ඒ', 'මම', 'මට', 'යන්න', 'ආවා', 'ගිහින්', 'තමයි', 'නේ', 'ද', 'වල',

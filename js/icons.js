@@ -1,4 +1,4 @@
-/* Pocket Ledger — one consistent set of line icons (24×24, round strokes).
+/* MoneyTalk — one consistent set of line icons (24×24, round strokes).
    Category names keep their emoji in the data (Money Manager needs it);
    the app just shows these icons instead. */
 const Icons = (() => {

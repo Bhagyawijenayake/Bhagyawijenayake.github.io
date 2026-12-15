@@ -1,6 +1,6 @@
 // Offline cache: the app works without internet after the first visit.
 importScripts('js/emoji.js');   // the list of icon pictures
-const CACHE = 'pocket-ledger-v68', PICS = 'pl-pics-1';
+const CACHE = 'pocket-ledger-v69', PICS = 'pl-pics-1';
 const FILES = ['./', 'index.html', 'styles.css', 'manifest.webmanifest', 'js/store.js', 'js/importer.js', 'js/drive.js', 'js/tidy.js', 'js/sms.js', 'js/templates.js', 'js/emoji.js', 'js/icons.js', 'js/ui.js', 'js/native.js', 'js/voice.js', 'js/app.js',
   'vendor/sql-wasm.js', 'vendor/sql-wasm.wasm', 'icons/icon-192.png', 'icons/icon-512.png'];
 
@@ -57,7 +57,7 @@ async function reminderCheck() {
   const sent = await c.match('/__reminder_sent');
   const key = day + ' ' + passed;
   if (sent && (await sent.text()) === key) return;              // already reminded for this time today
-  await self.registration.showNotification('Pocket Ledger', { body: "Time to add today's spending 💰", icon: 'icons/icon-192.png', badge: 'icons/icon-192.png', tag: 'daily-reminder' });
+  await self.registration.showNotification('MoneyTalk', { body: "Time to add today's spending 💰", icon: 'icons/icon-192.png', badge: 'icons/icon-192.png', tag: 'daily-reminder' });
   await c.put('/__reminder_sent', new Response(key));
 }
 self.addEventListener('periodicsync', (e) => { if (e.tag === 'daily-reminder') e.waitUntil(reminderCheck()); });

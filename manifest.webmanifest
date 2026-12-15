@@ -1,7 +1,7 @@
 {
-  "name": "Pocket Ledger",
-  "short_name": "Ledger",
-  "description": "Personal money manager: track income, expenses and accounts.",
+  "name": "MoneyTalk",
+  "short_name": "MoneyTalk",
+  "description": "Talk to your money: track spending, income and accounts by voice, in Sinhala or English.",
   "id": "./",
   "start_url": "./",
   "categories": [

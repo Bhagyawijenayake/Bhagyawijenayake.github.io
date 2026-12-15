@@ -14,4 +14,4 @@ http.createServer((req, res) => {
     res.writeHead(200, { 'Content-Type': types[path.extname(f)] || 'application/octet-stream', 'Cache-Control': 'no-cache' });
     res.end(buf);
   });
-}).listen(port, '0.0.0.0', () => console.log(`Pocket Ledger running at http://localhost:${port}`));
+}).listen(port, '0.0.0.0', () => console.log(`MoneyTalk running at http://localhost:${port}`));

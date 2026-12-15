@@ -1,4 +1,4 @@
-/* Pocket Ledger — extra powers when running as the Android app (Capacitor).
+/* MoneyTalk — extra powers when running as the Android app (Capacitor).
    On the website every function here quietly does nothing, so the same code runs in both places. */
 const Native = (() => {
   const C = window.Capacitor;
@@ -109,7 +109,7 @@ const Native = (() => {
       const list = [];
       r.days.forEach(d => r.times.forEach((t, i) => {
         const [hour, minute] = t.split(':').map(Number);
-        list.push({ id: RID + d * 10 + i, title: 'Pocket Ledger', body: "Time to add today's spending 💰",
+        list.push({ id: RID + d * 10 + i, title: 'MoneyTalk', body: "Time to add today's spending 💰",
           schedule: { on: { weekday: d + 1, hour, minute }, allowWhileIdle: true }, isExactNotification: false, smallIcon: 'ic_stat_ledger', iconColor: '#c0603f' });
       }));
       if (list.length) await ln.schedule({ notifications: list });
@@ -132,12 +132,12 @@ const Native = (() => {
   async function testNotification() {
     const ln = P('LocalNotifications');
     if (await notifState(true) !== 'granted') return false;
-    await ln.schedule({ notifications: [{ id: 8999, title: 'Pocket Ledger', body: 'This is how your reminder will look 💰', isExactNotification: false,
+    await ln.schedule({ notifications: [{ id: 8999, title: 'MoneyTalk', body: 'This is how your reminder will look 💰', isExactNotification: false,
       smallIcon: 'ic_stat_ledger', iconColor: '#c0603f' }] });
     return true;
   }
 
-  // ---- text shared to the app (Messages → Share → Pocket Ledger) ----
+  // ---- text shared to the app (Messages → Share → MoneyTalk) ----
   function onShared(cb) {
     const pn = P('PocketNative'); if (!pn) return;
     pn.takeShared().then(r => { if (r && r.text) cb(r.text); }).catch(() => {});

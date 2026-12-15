@@ -1,7 +1,7 @@
 // Main app: screens (Home / Stats / Accounts / More) and the transaction editor.
 (() => {
   const { esc, $, $$, money, short, MONTHS, pad, isoDate, today, parseDate, dayLabel, splitEmoji, colorFor, toast, sheet } = UI;
-  const APP_VERSION = 68;   // bump together with CACHE in sw.js
+  const APP_VERSION = 69;   // bump together with CACHE in sw.js
   const now = new Date();
   const S = {
     tab: 'trans', y: now.getFullYear(), m: now.getMonth(),
@@ -1207,7 +1207,7 @@
   async function startScan() {
     if (!Native.info.smsAllowed) {
       let ok = false; try { ok = await Native.askSms(); } catch (e) {}
-      if (!ok) return toast('Allow SMS in phone Settings → Apps → Pocket Ledger → Permissions');
+      if (!ok) return toast('Allow SMS in phone Settings → Apps → MoneyTalk → Permissions');
       if (S.tab === 'more') render();
     }
     openScan('scan');
@@ -1218,7 +1218,7 @@
       const box = el.querySelector('#smss');
       const paint = () => {
         const st = smsSt(), on = st.on && Native.info.smsAllowed;
-        box.innerHTML = `<p class="muted">When a bank SMS arrives (People's Bank, BOC, Commercial…), Pocket Ledger reads the amount, account and date
+        box.innerHTML = `<p class="muted">When a bank SMS arrives (People's Bank, BOC, Commercial…), MoneyTalk reads the amount, account and date
           and shows it under the 🔔 on Home, ready to add. Nothing is saved until you tap <b>Save</b>, and the SMS never leave your phone.</p>
           <p class="small">${on ? '✅ On' : 'Off'}</p>
           ${on ? `<button class="btn block" id="smss-help">🔔 No notification? Check it</button><button class="btn block" id="smss-back">🔍 Scan older messages</button>
@@ -1227,7 +1227,7 @@
         const bOn = box.querySelector('#smss-on');
         if (bOn) bOn.onclick = async () => {
           let ok = false; try { ok = await Native.askSms(); } catch (e) {}
-          if (!ok) return toast('Allow SMS in phone Settings → Apps → Pocket Ledger → Permissions');
+          if (!ok) return toast('Allow SMS in phone Settings → Apps → MoneyTalk → Permissions');
           const s2 = smsSt(); s2.on = true; if (!s2.since) s2.since = Date.now() - 7 * 864e5; smsSave(s2);
           await Native.notifState(true).catch(() => {});
           await checkSms(); paint(); render(); toast(smsNew.length ? `Found ${smsNew.length} bank SMS from the last week` : 'On ✓ New bank SMS will show up under the 🔔 on Home');
@@ -1406,7 +1406,7 @@
         $$('[data-no]', box).forEach(b => b.onclick = () => add(b.dataset.no, true));
         box.querySelector('#sub-find').onclick = () => { close(); setTimeout(openSubFind, 230); };
         box.querySelector('#sub-new').onclick = () => { close(); setTimeout(() => editSub(null), 230); };
-        const p = box.querySelector('#sub-perm'); if (p) p.onclick = async () => { perm = await Native.notifState(true); if (perm !== 'granted') toast('Allow it in phone Settings → Apps → Pocket Ledger → Notifications'); subNotify(); paint(); };
+        const p = box.querySelector('#sub-perm'); if (p) p.onclick = async () => { perm = await Native.notifState(true); if (perm !== 'granted') toast('Allow it in phone Settings → Apps → MoneyTalk → Notifications'); subNotify(); paint(); };
       };
       paint();
       if (Native.on) Native.notifState(false).then(p => { perm = p; paint(); });
@@ -1544,7 +1544,7 @@
       if (S.tab === 'trans') render();
       if (Native.on) { /* Android shows the notification itself */ }
       else if (window.Notification && Notification.permission === 'granted' && navigator.serviceWorker) {
-        navigator.serviceWorker.ready.then(reg => reg.showNotification('Pocket Ledger', { body: "Time to add today's spending 💰", icon: 'icons/icon-192.png', tag: 'daily-reminder' })).catch(() => {});
+        navigator.serviceWorker.ready.then(reg => reg.showNotification('MoneyTalk', { body: "Time to add today's spending 💰", icon: 'icons/icon-192.png', tag: 'daily-reminder' })).catch(() => {});
       } else toast("⏰ Time to add today's spending");
       scheduleReminder();
     }, next - now + 500);
@@ -1574,7 +1574,7 @@
     if (Notification.permission !== 'granted') { toast('Notifications are blocked — allow them in phone Settings'); return; }
     try {
       const reg = await navigator.serviceWorker.ready;
-      await reg.showNotification('Pocket Ledger', { body: "This is how your reminder will look 💰", icon: 'icons/icon-192.png', badge: 'icons/icon-192.png', tag: 'test-reminder' });
+      await reg.showNotification('MoneyTalk', { body: "This is how your reminder will look 💰", icon: 'icons/icon-192.png', badge: 'icons/icon-192.png', tag: 'test-reminder' });
       toast('Sent — check your notifications');
     } catch (er) { toast('Could not show a notification: ' + er.message); }
   }
@@ -1599,7 +1599,7 @@
             <b>🔔 Notifications</b>
             <p class="small" id="rem-perm">${perm === 'unsupported' ? '❌ Not supported on this phone/browser.'
               : perm === 'granted' ? '✅ Allowed' : perm === 'denied'
-              ? '🚫 Blocked. Turn them on in phone <b>Settings → Apps → Pocket Ledger → Notifications</b>.' : 'Not allowed yet.'}</p>
+              ? '🚫 Blocked. Turn them on in phone <b>Settings → Apps → MoneyTalk → Notifications</b>.' : 'Not allowed yet.'}</p>
             ${perm === 'default' || (Native.on && perm === 'denied') ? '<button class="btn primary block" id="rem-allow">🔔 Allow notifications</button>' : ''}
             <button class="btn block" id="rem-test">Send a test notification</button>
             <p class="muted small" id="rem-bg">Checking background reminders…</p>
@@ -2183,6 +2183,9 @@ ${rows.join('\n')}`;
     const c = tipsCache(); if (c && c.day === today() && c.key === gemKey().slice(-6)) return;
     if (localStorage.getItem('gemTipsTry') === today() + gemKey().slice(-6)) return;   // one try a day, also when it fails
     localStorage.setItem('gemTipsTry', today() + gemKey().slice(-6)); tipsBusy = true;
+    // tips of the last days: never the same tip again, and a topic can't come back for 7 days
+    let hist = []; try { hist = JSON.parse(localStorage.getItem('gemTipsHist') || '[]'); } catch (e) { hist = []; }
+    const week = new Set(hist.filter(h => daysFrom(h.d, today()) < 7).map(h => String(h.topic || '').toLowerCase()));
     const S2 = (t, extra) => Object.assign({ type: t }, extra || {});
     try {
       const j = await gemCall(gemKey(), {
@@ -2190,12 +2193,19 @@ ${rows.join('\n')}`;
 Each tip: one or two simple English sentences, at most 120 characters, about one category or the whole month. Make them different: for example one where spending went up compared with last month by the same day, one thing that is going well, and one small practical idea.
 Write money as "Rs 6,200". Put the most important number or words in **double stars**. Only use the numbers given, never invent any. Be kind, not preachy. No advice about investments, loans, tax or insurance.
 emoji: one emoji that fits the tip (for example 🍔 for food).
-
+topic: the category the tip is about, written exactly as in the list below, or "whole month".
+${hist.length ? `Tips you already gave on earlier days. Never repeat them or say the same thing in other words. Talk about other categories or other ideas. Topics used in the last 7 days, do not use them again: ${[...week].filter(Boolean).join(', ') || 'none'}.
+${hist.slice(-21).map(h => `- ${h.d}: [${h.topic || ''}] ${h.t}`).join('\n')}
+` : ''}
 ${tipFacts()}` }] }],
-        generationConfig: { temperature: 0.4, responseMimeType: 'application/json', responseSchema: S2('OBJECT', { properties: { tips: S2('ARRAY', { items: S2('OBJECT', { properties: { emoji: S2('STRING'), text: S2('STRING') }, required: ['emoji', 'text'] }) }) }, required: ['tips'] }) },
+        generationConfig: { temperature: 0.4, responseMimeType: 'application/json', responseSchema: S2('OBJECT', { properties: { tips: S2('ARRAY', { items: S2('OBJECT', { properties: { emoji: S2('STRING'), topic: S2('STRING'), text: S2('STRING') }, required: ['emoji', 'topic', 'text'] }) }) }, required: ['tips'] }) },
       });
       const raw = (((j.candidates || [])[0] || {}).content || {}).parts || [], ans = JSON.parse(raw.map(p => p.text || '').join(''));
-      const tips = (ans.tips || []).filter(t => t && t.text).slice(0, 3).map(t => ({ e: String(t.emoji || '✨').slice(0, 4), t: String(t.text).slice(0, 180) }));
+      const said = new Set(hist.map(h => String(h.t).toLowerCase().replace(/[^a-z0-9]/g, '')));
+      let all = (ans.tips || []).filter(t => t && t.text && !said.has(String(t.text).toLowerCase().replace(/[^a-z0-9]/g, '')));
+      const fresh = all.filter(t => !week.has(String(t.topic || '').toLowerCase())); if (fresh.length) all = fresh;
+      const tips = all.slice(0, 3).map(t => ({ e: String(t.emoji || '✨').slice(0, 4), t: String(t.text).slice(0, 180), topic: String(t.topic || '').slice(0, 40) }));
+      if (tips.length) localStorage.setItem('gemTipsHist', JSON.stringify([...hist, ...tips.map(t => ({ d: today(), t: t.t, topic: t.topic }))].slice(-30)));
       if (tips.length) { localStorage.setItem('gemTips', JSON.stringify({ day: today(), key: gemKey().slice(-6), tips })); localStorage.setItem('gemTipI', '0'); if (S.tab === 'trans' && S.page === 'home') render(); }
     } catch (e) { /* no tip today: the card just doesn't show */ }
     tipsBusy = false;
@@ -2215,7 +2225,7 @@ ${tipFacts()}` }] }],
     const [cy, cm] = curMonth(), own = ownMonth(), open = D().settings.monthOpen === monthKey(...monthOf(cy, cm, -1)), gone = daysFrom(mStart(cy, cm), today()), to = daysFrom(today(), mEnd(cy, cm)) + 1;
     if (own && s.inc && s.left >= 0) big[1] = open ? 'left until your salary comes' : 'left until salary day';
     return `<header class="top"><button class="top-mo" id="home-mo"><h1>${MONTH_FULL[cm]} <span>▼</span></h1>${oddMonth(cy, cm) ? `<small>${range(cy, cm)}</small>` : ''}</button>
-        ${bakLine()}<button class="icon-btn bell" id="bell" aria-label="To do${todo ? ', ' + todo : ''}">🔔${todo ? `<i>${todo}</i>` : ''}</button></header>
+        ${bakLine()}<button class="ask-pill" id="ask-open" aria-label="Ask about your money">✨ Ask</button><button class="icon-btn bell" id="bell" aria-label="To do${todo ? ', ' + todo : ''}">🔔${todo ? `<i>${todo}</i>` : ''}</button></header>
       <div class="home-hero ${big[2]}"><button class="hh-main" id="left-open"><b class="hh-big">${big[0]}</b><span>${big[1]}</span><small>${s.inc ? `Spent ${money(s.exp, false)} this month${cmp}` : `Add your income to see what is left${cmp}`}</small>${own ? `<em class="hh-bar"><i style="width:${Math.round(gone / (gone + to) * 100)}%"></i></em><small>${open ? 'Waiting for your salary' : `${to} day${to === 1 ? '' : 's'} left`}</small>` : ''}</button>
         ${nx && nx.n <= 31 ? `<button class="hh-next" id="next-sub">${subIcon(nx.s)}<span><b>${esc(nx.s.name)}</b> ${money(nx.s.amount, false)}</span><small>${nx.n < 0 ? 'was due ' : ''}${subWhen(nx.n)}</small></button>` : ''}</div>
       ${tipCard()}
@@ -2227,7 +2237,7 @@ ${tipFacts()}` }] }],
   function bindHome(root) {
     bindTxRows(root);
     const on = (id, fn) => { const b = $(id, root); if (b) b.onclick = fn; };
-    on('#bell', () => goPage('todo')); on('#bak-line', () => bakWaits() ? driveBackup(false) : openDrivePage()); on('#left-open', openLeft); on('#home-mo', () => openMyMonths()); on('#next-sub', openSubs);
+    on('#bell', () => goPage('todo')); on('#ask-open', () => openAsk()); on('#bak-line', () => bakWaits() ? driveBackup(false) : openDrivePage()); on('#left-open', openLeft); on('#home-mo', () => openMyMonths()); on('#next-sub', openSubs);
     on('#accs-all', () => { S.tab = 'accounts'; window.scrollTo(0, 0); render(); });
     on('#list-all', () => {   // opens on the month of the newest entry
       const l = newest()[0]; if (l) [S.y, S.m] = monthOfDate(l.date);
@@ -2424,14 +2434,14 @@ ${tipFacts()}` }] }],
     return `<div class="cal">${cells}</div>`;
   }
   function emptyState() {
-    return `${smsBanner()}<div class="welcome"><div class="welcome-ic">👛</div><h2>Welcome to Pocket Ledger</h2>
+    return `${smsBanner()}<div class="welcome"><div class="welcome-ic">👛</div><h2>Welcome to MoneyTalk</h2>
       <p class="muted">See where your money goes. Everything stays on this phone.</p>
       <button class="btn primary block" id="empty-new">＋ Add my first entry</button>
       <button class="btn block" id="empty-acc">🏦 Set up my accounts</button>
       <p class="muted small">Already have data?</p>
       <button class="btn block" id="empty-import">Import from Money Manager (.mmbak)</button>
       <button class="btn block" id="empty-drive">☁️ Restore from Google Drive</button>
-      <button class="btn block" id="empty-restore">Restore a Pocket Ledger backup file</button>
+      <button class="btn block" id="empty-restore">Restore a MoneyTalk backup file</button>
       <p class="muted small">In Money Manager: <b>More → Backup → Export</b>, then pick that file here.</p></div>`;
   }
 
@@ -2762,18 +2772,61 @@ ${tipFacts()}` }] }],
   }
 
   // ---------- ACCOUNTS ----------
+  // ---------- ACCOUNTS: a cheering line under the total. Worked out on this phone, no Gemini ----------
+  const MILES = [100000, 500000, 1000000, 2000000, 5000000, 10000000];
+  const kShort = (v) => v >= 1e6 ? (v / 1e6) + 'M' : (v / 1e3) + 'k';
+  function motive(nw, counted) {
+    const st = D().settings, t = today(), [y, m] = curMonth(), miles = st.miles || {};
+    const at = (day) => { let v = nw; for (const x of D().txs) if (x.date > day) {   // the total on a day = today's total minus what happened after it
+      if (x.type === 'transfer') { if (counted.has(x.accountId)) v += x.amount; if (counted.has(x.toAccountId)) v -= x.amount; }
+      else if (counted.has(x.accountId)) v -= x.type === 'expense' ? -x.amount : x.amount; } return v; };
+    const lines = [];
+    const fresh = MILES.filter(v => miles[v] && daysFrom(miles[v], t) <= 30).pop();
+    if (fresh) lines.push(['party', fresh === 1e6 ? '🎉 <b>You\'re a millionaire now!</b>' : `🎉 <b>You passed ${kShort(fresh)}!</b> First time ever.`, `First time over ${money(fresh, false)} · ${dayLabel(miles[fresh]).replace(/^\w+ · /, '')}`]);
+    else {
+      const d = nw - at(isoDate(new Date(parseDate(mStart(y, m)).getTime() - 864e5)));
+      if (d >= 1) lines.push(['up', `📈 <b>+${money(d, false)}</b> more than last month`]);
+      else if (d <= -1) lines.push(['down', `🌱 A bit down this month (−${money(-d, false)}). Big months happen. Next month is a fresh start.`]);
+    }
+    const extra = [], next = MILES.find(v => v > nw);
+    if (next && nw > 0) extra.push(`🎯 <b>${money(next - nw, false)} to go</b> until ${kShort(next)}. You're ${Math.floor(nw / next * 100)}% there.`);
+    let streak = 0;
+    for (let k = 1; k <= 24; k++) { const [yy, mm] = monthOf(y, m, k); let inc = 0, exp = 0, n = 0; for (const x of D().txs) if ((x.type === 'income' || x.type === 'expense') && inPeriod(x, yy, mm)) { n++; if (x.type === 'income') inc += x.amount; else exp += x.amount; } if (!n || inc <= exp) break; streak++; }
+    if (streak >= 2) extra.push(`💪 <b>${streak} months in a row</b> saving more than you spend.`);
+    const old = MILES.filter(v => miles[v] && v !== fresh).pop();
+    if (old) { const dd = parseDate(miles[old]); extra.push(`🏅 You crossed <b>${kShort(old)}</b> in ${MONTH_FULL[dd.getMonth()]} ${dd.getFullYear()}. Look how far you've come.`); }
+    if (extra.length) lines.push(['more', extra[daysFrom('2026-01-01', t) % extra.length]]);
+    return lines.map(([k, h, sm]) => `<div class="nw-mot ${k}"><span>${h}</span>${sm ? `<small>${esc(sm)}</small>` : ''}</div>`).join('');
+  }
+  // the first time the total passes a milestone: remember the day, and confetti once
+  async function milesCheck(nw) {
+    const st = D().settings, t = today();
+    if (!st.miles) {   // already past some before this version: one party for the biggest, the others just count
+      st.miles = {}; const past = MILES.filter(v => nw >= v); past.forEach(v => { st.miles[v] = ''; });
+      if (past.length) st.miles[past[past.length - 1]] = t;
+      await Store.save(); if (past.length) { render(); confetti(); } return;
+    }
+    const nu = MILES.filter(v => nw >= v && !(v in st.miles)); if (!nu.length) return;
+    for (const v of nu) st.miles[v] = t; await Store.save(); render(); confetti();
+  }
+  function confetti() {
+    const box = document.createElement('div'), cols = ['#e8563f', '#f2b33d', '#3bb273', '#7a5cf0', '#4aa3e8', '#f07ab0']; box.className = 'confetti';
+    box.innerHTML = Array.from({ length: 90 }, (_, i) => `<i style="left:${Math.random() * 100}%;background:${cols[i % 6]};animation-delay:${(Math.random() * .6).toFixed(2)}s;animation-duration:${(1.8 + Math.random() * 1.4).toFixed(2)}s;--r:${Math.round(Math.random() * 720 - 360)}deg"></i>`).join('');
+    document.body.appendChild(box); if (navigator.vibrate) navigator.vibrate([30, 60, 30]); setTimeout(() => box.remove(), 3800);
+  }
   function viewAccounts() {
     const bal = Store.balances();
     const accs = D().accounts.filter(a => !a.hidden || Math.abs(bal[a.id] || 0) > 0.004);
-    let assets = 0, liab = 0;
-    accs.forEach(a => { const v = bal[a.id] || 0; if (v >= 0) assets += v; else liab += v; });
+    let assets = 0, liab = 0; const counted = new Set();
+    accs.forEach(a => { if (a.noTotal) return; counted.add(a.id); const v = bal[a.id] || 0; if (v >= 0) assets += v; else liab += v; });
+    S.nwNow = assets + liab;
     const groups = [...D().groups].sort((a, b) => a.order - b.order).map(g => {
       const list = accs.filter(a => a.groupId === g.id).sort((a, b) => a.order - b.order);
       if (!list.length) return '';
       const gt = list.reduce((s, a) => s + (bal[a.id] || 0), 0);
       return `<section class="acc-group"><header><span>${esc(g.name)}</span><b class="${gt < 0 ? 'exp' : ''}">${money(gt, false)}</b></header>
         ${list.map(a => { const v = bal[a.id] || 0, p = isPerson(a);
-          const owe = !p ? '' : v > 0.004 ? '<small class="owe inc">owes you</small>' : v < -0.004 ? '<small class="owe exp">you owe</small>' : '<small class="owe">settled ✓</small>';
+          const owe = a.loan && !p ? `<small class="owe ${v < -0.004 ? 'exp' : ''}">${v < -0.004 ? 'you owe' : 'loan'}</small>` : a.noTotal && !p ? '<small class="owe">not in total</small>' : !p ? '' : v > 0.004 ? '<small class="owe inc">owes you</small>' : v < -0.004 ? '<small class="owe exp">you owe</small>' : '<small class="owe">settled ✓</small>';
           return `<button class="acc" data-acc="${esc(a.id)}">${accBadge(a)}<span class="acc-n">${esc(splitEmoji(a.name).emoji ? splitEmoji(a.name).label : a.name)}${owe || (accTail(a) ? `<small class="owe">${accTail(a)}</small>` : '')}</span>
           <b class="${v < 0 ? 'exp' : 'inc'}">${money(p ? Math.abs(v) : v, false)}</b></button>`; }).join('')}</section>`;
     }).join('');
@@ -2782,7 +2835,7 @@ ${tipFacts()}` }] }],
     const peopleCard = accs.some(isPerson) ? `<button class="owe-card" id="friends"><span>🤝 People owe you <b class="inc">${money(owedToMe, false)}</b></span><span>You owe <b class="exp">${money(iOwe, false)}</b> ›</span></button>` : '';
     return `<header class="top"><h1>Accounts</h1><button class="icon-btn" id="add-acc" aria-label="Add account">＋</button></header>
       <div class="networth"><label>Net worth</label><div class="nw-big">${money(assets + liab)}</div>
-        <div class="nw-row"><span>Assets <b class="inc">${money(assets, false)}</b></span><span>Liabilities <b class="exp">${money(Math.abs(liab), false)}</b></span></div></div>
+        <div class="nw-row"><span>Assets <b class="inc">${money(assets, false)}</b></span><span>Liabilities <b class="exp">${money(Math.abs(liab), false)}</b></span></div>${motive(assets + liab, counted)}</div>
       ${peopleCard}
       ${D().settings.logos == null && accs.some(a => a.logo == null && bankLogo(a)) ? `<div class="rem-banner logo-ask"><span class="rem-e">🏦</span><span class="rem-t"><b>Show real bank logos?</b><small>Loaded from each bank's own website</small></span>
         <button class="btn primary rem-add" id="logo-yes">Show</button><button class="rem-x" id="logo-no" aria-label="No thanks">✕</button></div>` : ''}
@@ -2790,6 +2843,7 @@ ${tipFacts()}` }] }],
   }
   function bindAccounts(root) {
     $$('[data-acc]', root).forEach(b => b.onclick = () => openAccount(b.dataset.acc));
+    milesCheck(S.nwNow || 0);
     $('#add-acc', root).onclick = newAccount; const fr = $('#friends', root); if (fr) fr.onclick = openFriends;
     [['yes', true], ['no', false]].forEach(([k, v]) => { const b = $('#logo-' + k, root); if (b) b.onclick = async () => { D().settings.logos = v; await Store.save(); render(); if (v) toast('Bank logos are on'); }; });
   }
@@ -2855,7 +2909,7 @@ ${tipFacts()}` }] }],
       f.click();
     });
   }
-  const KINDS = { cash: ['💵', 'Cash', /cash|wallet/i], bank: ['🏦', 'Bank', /bank/i], save: ['🐷', 'Savings', /sav/i], card: ['💳', 'Card', /card/i], person: ['🤝', 'Person', /people|lend|loan|debt|owe/i] };
+  const KINDS = { cash: ['💵', 'Cash', /cash|wallet/i], bank: ['🏦', 'Bank', /bank/i], save: ['🐷', 'Savings', /sav/i], card: ['💳', 'Card', /card/i], person: ['🤝', 'Person', /people|lend|loan|debt|owe/i], other: ['📦', 'Other', /other/i] };
   function newAccount() {
     sheet(`<div class="sheet-body"><h3>New account</h3><p class="muted small center">What kind is it?</p>
       <div class="kind-grid">${Object.entries(KINDS).map(([k, [e, l]]) => `<button class="kind" data-kind="${k}"><span>${e}</span>${l}</button>`).join('')}</div></div>`, { onMount: (el, close) => {
@@ -2900,19 +2954,24 @@ ${tipFacts()}` }] }],
     const a = id ? Store.account(id) : preset || { name: '', groupId: D().groups[0] && D().groups[0].id, hidden: false };
     const k = a.kind, off = (x) => x ? ' style="display:none"' : '';   // a new account only shows what fits its kind
     const groups = [...D().groups].sort((x, y) => x.order - y.order);
-    sheet(`<div class="sheet-body"><h3>${id ? 'Edit account' : k ? 'New ' + { cash: 'cash account', bank: 'bank account', save: 'savings account', card: 'card', person: 'person' }[k] : 'New account'}</h3>
+    sheet(`<div class="sheet-body"><h3>${id ? 'Edit account' : k ? 'New ' + { cash: 'cash account', bank: 'bank account', save: 'savings account', card: 'card', person: 'person', other: 'account' }[k] : 'New account'}</h3>
       <div class="ac-head"><button id="ac-pic" aria-label="Change the picture"></button><div><label class="lbl">Name</label><input class="input" id="ac-name" value="${esc(a.name)}" placeholder="${k === 'person' ? 'e.g. Kamal' : 'e.g. Peoples Bank'}"></div></div>
       <p class="muted small center">Tap the picture to change it</p>
+      ${k === 'other' && !id ? `<label class="lbl">Ideas</label><div class="chip-row wrap" id="ac-ideas">${[['📱', 'eZ Cash'], ['🪙', 'Gold'], ['📈', 'Shares'], ['🏠', 'Housing loan'], ['🚗', 'Vehicle loan'], ['💼', 'Office claims'], ['🎓', 'Kids fund'], ['🧧', 'Seettu']].map(([e, n]) => `<button class="chip" data-idea="${e}">${e} ${n}</button>`).join('')}</div>` : ''}
       <label class="lbl">Group</label><div class="chip-row wrap" id="ac-groups">${groups.map(g => `<button class="chip ${g.id === a.groupId ? 'sel' : ''}" data-g="${esc(g.id)}">${esc(g.name)}</button>`).join('')}
         <button class="chip" data-g="_new">＋ New group</button></div>
-      <div${off(/cash|card|person/.test(k))}><label class="lbl">Account number <span class="lbl-hint">optional · last 4 digits is enough</span></label>
+      <div${off(/cash|card|person|other/.test(k))}><label class="lbl">Account number <span class="lbl-hint">optional · last 4 digits is enough</span></label>
       <input class="input" id="ac-no" inputmode="numeric" value="${esc(a.acctNo || '')}" placeholder="e.g. 4567 — helps match bank SMS"></div>
-      <div${off(/cash|person/.test(k))}><label class="lbl">Card number <span class="lbl-hint">optional · last 4 digits of your debit card</span></label>
+      <div${off(/cash|person|other/.test(k))}><label class="lbl">Card number <span class="lbl-hint">optional · last 4 digits of your debit card</span></label>
       <input class="input" id="ac-card" inputmode="numeric" value="${esc(a.cardNo || '')}" placeholder="e.g. 1234 — card SMS then pick this account"></div>
       <label class="check"${off(k && k !== 'save' && k !== 'bank')}><input type="checkbox" id="ac-sav" ${isSavings(a) ? 'checked' : ''}> 🐷 This is a savings account
         <small class="muted">Money you move here counts as saved in Stats</small></label>
       <label class="check"${off(k)}><input type="checkbox" id="ac-person" ${a.person ? 'checked' : ''}> 🤝 This is a person I lend to / borrow from
         <small class="muted">＋ balance = they owe you · − balance = you owe them</small></label>
+      <label class="check"${off(!(k === 'other' || id))}><input type="checkbox" id="ac-total" ${a.noTotal ? '' : 'checked'}> Count in my total
+        <small class="muted">Turn off for money that isn't really yours to spend</small></label>
+      <label class="check"${off(!(k === 'other' || a.loan))}><input type="checkbox" id="ac-loan" ${a.loan ? 'checked' : ''}> This is money I owe (a loan)
+        <small class="muted">A − balance shows as “you owe”</small></label>
       ${id ? `<label class="check"><input type="checkbox" id="ac-hidden" ${a.hidden ? 'checked' : ''}> Hide this account when its balance is 0</label>` : ''}
       <div class="row-btns"><button class="btn ghost" data-a="no">Cancel</button><button class="btn primary" data-a="yes">Save</button></div></div>`, {
       onMount: (el, close) => {
@@ -2924,6 +2983,7 @@ ${tipFacts()}` }] }],
           box.onclick = () => pickAccPic(t, (v) => { logo = v; paintPic(); });
         };
         nameIn.addEventListener('change', paintPic); who.addEventListener('change', paintPic); paintPic();
+        $$('[data-idea]', el).forEach(b => b.onclick = () => { nameIn.value = b.textContent.replace(/^\S+\s/, ''); logo = 'e:' + b.dataset.idea; el.querySelector('#ac-loan').checked = /loan/i.test(nameIn.value); paintPic(); });
         $$('[data-g]', el).forEach(b => b.onclick = async () => {
           if (b.dataset.g === '_new') {
             const n = await UI.prompt('New group name'); if (!n) return;
@@ -2944,7 +3004,7 @@ ${tipFacts()}` }] }],
             if (same && !no && k !== 'cash') return toast(`You already have "${name}". Add the last 4 digits or change the name`);
             if (same && no) name += ' ••' + no;
           }
-          await Store.upsertAccount({ ...(id ? { id } : {}), name, groupId: gid, hidden: h ? h.checked : false, person: el.querySelector('#ac-person').checked, savings: el.querySelector('#ac-sav').checked, acctNo: el.querySelector('#ac-no').value.replace(/[^0-9*]/g, ''), cardNo: cards.join(', '), ...(logo ? { logo } : {}) });
+          await Store.upsertAccount({ ...(id ? { id } : {}), name, groupId: gid, hidden: h ? h.checked : false, person: el.querySelector('#ac-person').checked, savings: el.querySelector('#ac-sav').checked, acctNo: el.querySelector('#ac-no').value.replace(/[^0-9*]/g, ''), cardNo: cards.join(', '), noTotal: !el.querySelector('#ac-total').checked, loan: el.querySelector('#ac-loan').checked, ...(k === 'other' ? { kind: 'other' } : {}), ...(logo ? { logo } : {}) });
           close(); toast('Saved'); render();
         };
       }
@@ -3027,7 +3087,7 @@ ${tipFacts()}` }] }],
           const i = Drive.info(), on = Drive.connected();
           so.innerHTML = on ? `<button class="btn ghost small-btn" id="dp-out">Sign out</button>` : '';
           body.innerHTML = `<h1 class="drive-h">Google Drive automated backup</h1>
-            <p class="muted">When you open Pocket Ledger for the first time in the day, it can back up your data to <b>your own</b> Google Drive automatically.
+            <p class="muted">When you open MoneyTalk for the first time in the day, it can back up your data to <b>your own</b> Google Drive automatically.
               Up to ${Drive.KEEP} backups are kept; older ones are moved to Drive's trash as new backups are made.</p>
             <div class="drive-info">
               <div><span>Last backup</span><b class="acc-blue">${esc(on ? fmtWhen(i.lastBackup) : '—')}</b></div>
@@ -3040,7 +3100,7 @@ ${tipFacts()}` }] }],
               <label><input type="radio" name="dp-f" value="daily" ${Drive.freq() === 'daily' ? 'checked' : ''}> Daily</label>
               <label><input type="radio" name="dp-f" value="weekly" ${Drive.freq() === 'weekly' ? 'checked' : ''}> Weekly</label></div>
             <label class="check"><input type="checkbox" id="dp-wifi" ${Drive.wifiOnly() ? 'checked' : ''}> Automatic backup only on Wi-Fi</label>`
-            : `<p class="muted">Sign in with your Google account to start. Pocket Ledger can only see the backup files it creates — nothing else in your Drive.</p>`}`;
+            : `<p class="muted">Sign in with your Google account to start. MoneyTalk can only see the backup files it creates — nothing else in your Drive.</p>`}`;
           act.innerHTML = !Drive.configured() ? '' : on
             ? `<button class="btn outline" id="dp-restore">Restore</button><button class="btn primary" id="dp-backup">Backup</button>`
             : `<button class="btn primary block" id="dp-in"><span class="g-logo">G</span> Sign in with Google</button>`;
@@ -3081,7 +3141,7 @@ ${tipFacts()}` }] }],
         $$('[data-f]', el).forEach(b => b.onclick = async () => {
           try {
             const data = await Drive.download(b.dataset.f);
-            if (!data || !Array.isArray(data.txs)) throw new Error('Not a Pocket Ledger backup');
+            if (!data || !Array.isArray(data.txs)) throw new Error('Not a MoneyTalk backup');
             if (!await UI.confirm('Restore this backup?', `It has ${data.txs.length} transactions. The ${D().txs.length} transactions on this phone will be replaced.`, 'Restore', true)) return;
             await Store.replace(data); close(); goPage('home'); toast('Restored from Google Drive ✓');
           } catch (err) { toast('Restore failed: ' + err.message); }
@@ -3148,7 +3208,7 @@ ${tipFacts()}` }] }],
   function bindMore(root) {
     const msc = $("#m-scan", root); if (msc) msc.onclick = startScan;
     $('#m-month', root).onclick = () => openMyMonths();
-    const mno = $('#m-nosms', root); if (mno) mno.onclick = () => sheet(`<div class="sheet-body"><h3>🔍 Scan messages</h3><p>This is the website version of Pocket Ledger, and a website can't read SMS, also when it is installed as an app.</p>
+    const mno = $('#m-nosms', root); if (mno) mno.onclick = () => sheet(`<div class="sheet-body"><h3>🔍 Scan messages</h3><p>This is the website version of MoneyTalk, and a website can't read SMS, also when it is installed as an app.</p>
       <p>The Android version can. The two apps don't share entries: make a backup here, then restore it there.</p><p class="muted">Here you can still copy one SMS: tap <b>＋</b>, then <b>More</b>, then <b>Fill from a bank SMS</b>.</p>
       <div class="row-btns"><button class="btn primary" data-a="ok">OK</button></div></div>`, { onMount: (el, close) => { el.querySelector('[data-a=ok]').onclick = close; } });
     const mdr = $("#m-drive", root); if (mdr) mdr.onclick = openDrivePage;
@@ -3511,19 +3571,35 @@ ${tipFacts()}` }] }],
   function gemProfile(cats) {
     return gemHabits(cats).map(h => `c${h.i} | ${h.notes.map(([k, n]) => `${k} ×${n}`).join(', ') || '-'} | usually ${h.usual}`).join('\n');
   }
-  // → { heard, list: [{ amount, type, categoryId, accountId, back, note, text }] }. audio = { data (base64), mime } when they talked to the app
+  // what each voice entry can be. Lending and paying back are transfers with the person's account, never spending or income
+  const VKINDS = ['expense', 'income', 'transfer', 'lend', 'borrow', 'paid_back_to_me', 'i_paid_back', 'paid_for_me'];
+  // → { heard, list: [raw entries, see vBuild] }. audio = { data (base64), mime } when they talked to the app
   async function gemRead(text, type, audio) {
     const d = D(), cats = gemCats();
     const accs = d.accounts.filter(a => !a.hidden);
     const cName = (c) => (c.parentId ? splitEmoji(Store.category(c.parentId).name).label + ' > ' : '') + splitEmoji(c.name).label;
     const log = (d.settings.voiceLog || []).filter(x => Store.category(x.c)).slice(-25), prof = gemProfile(cats);
-    const prompt = `You turn what a Sri Lankan person said about their money into entries for their money app. They may speak Sinhala, Singlish or English, with no full stops.
-Make one entry for each amount of money. Amounts are in rupees. "50ක්", "රුපියල් 500", "පන්සීයක්" (500), "දාහක්" (1000) are amounts.
-type: "expense" for money spent or given, "income" for money received (පඩිය, ලැබුණා, salary).
-categoryId: pick the best id from the list below. Prefer the most specific subcategory (for example a person's name like Amma). Empty string if none fits.
-accountId: only if they said which account paid ("cash වලින්", "card එකෙන්", a bank name), else empty string.
+    const prompt = `You turn what a Sri Lankan person said about their money into entries for their money app. They may speak Sinhala, Singlish (Sinhala written in English letters) or English, often mixed, with no full stops.
+Make one entry for each amount of money. Amounts are in rupees: "50ක්", "රුපියල් 500", "පන්සීයක්" (500), "දාහක්" (1000). In Singlish "500k" or "500ක" means 500 rupees (the Sinhala ක්), not 500,000. Only "5k", "1.5k", "දාහ", "thousand" or "lakh" make thousands.
+kind, one of:
+- expense: money spent or given away for good (shops, food, bills, taxi, a gift to someone).
+- income: money earned or received for good. Salary: "පඩිය ආවා", "පඩි වැටුණා", "padi watuna", "padi awa", "salary came". Also bonus, a gift to them.
+- transfer: money moved between two of THEIR OWN accounts, like "ComBank එකෙන් cash ගත්තා" (ATM, from ComBank to Cash). Fill accountId (from) and toAccountId (to).
+- lend: they lent money to a person ("Nimal ta 3000 ණයට දුන්නා", "lent Nimal 3000").
+- borrow: a person lent money to them ("Nimal මට 5000ක් ණයට දුන්නා").
+- paid_back_to_me: a person paid back money they owed them ("Kasun 2000 return kala", "Kasun 2000 ආපහු දුන්නා").
+- i_paid_back: they paid back money they owed a person ("Tharindu ta 500 dunna" after Tharindu paid for them, "paid Tharindu back").
+- paid_for_me: someone else paid for something of theirs, and they will pay that person later. "mama tharindu ta 500k denna tiyenawa transport walata, office wage ewa" = Tharindu paid 500 for their transport (office), they owe Tharindu: kind paid_for_me, person Tharindu, the category of what was bought (Transport), note "office".
+person: the person's name for lend, borrow, paid_back_to_me, i_paid_back and paid_for_me, in English letters (තරිඳු → Tharindu). Else "".
+accountId: only if they said which of THEIR accounts was used ("cash වලින්", "card එකෙන්", "ComBank එකෙන්", "from Sampath"). For lend and i_paid_back it is where the money left; for income, borrow and paid_back_to_me where it went in. Else "". Never guess.
+A shop, app or company (Keells, Cargills, Arpico, Food City, PickMe, Uber, Daraz, Dialog) is NOT an account, even with "එකෙන්": put it in shop. "Keells එකෙන් 2500ක බඩු ගත්තා" = shop "Keells", note "බඩු".
+toAccountId: only for transfer: the account the money went to.
+categoryId: for expense, income and paid_for_me, the best id from the list below. Prefer the most specific subcategory (for example a person's name like Amma). "" if none fits or for the other kinds.
+note: a short note in their own words, without the amount, the shop and filler words like "මේ ඔක්කොම කරේ", "ඇඩ් කරන්න".
 daysAgo: 0 today, 1 for ඊයේ (yesterday), 2 for පෙරේදා.
-note: a short note in their own words, without the amount and filler words like "මේ ඔක්කොම කරේ", "ඇඩ් කරන්න".
+splitWith and friendPays: when a friend pays part of an expense ("Nimal pays half", "Nimal half denawa", "බාගයක් නිමල් දෙනවා"): splitWith = the friend's name, friendPays = the friend's part in rupees (half the amount for half). amount is always the whole bill. Else "" and 0.
+pay: when one bill was paid with two of their accounts ("Supermarket 15000, 10000 cash 5000 card"): one {accountId, amount} for each, adding up to the amount. Else [].
+question and options: only when you really can't tell what kind of entry it is or which category ("Sunil 5000 දුන්නා" could be a gift, a loan or paid back; "Dialog 1500" could be a bill or a reload): a short simple English question and 2 to 4 options, each with a 1 to 3 word label, its kind and its categoryId. Else question "" and options [].
 said: the exact part of the text this entry came from.
 Ignore anything that is not an amount of money, such as greetings or "add these".
 
@@ -3531,27 +3607,38 @@ Categories (id | name | type):
 ${cats.map(c => `c${cats.indexOf(c)} | ${cName(c)} | ${c.type}`).join('\n')}
 
 Accounts (id | name):
-${accs.map((a, i) => `a${i} | ${accLabel(a)}`).join('\n')}
+${accs.map((a, i) => `a${i} | ${accLabel(a)}${isWho(a) ? ' (a person)' : ''}`).join('\n')}
 ${prof ? `\nWhat this person usually spends on, from their past entries (category id | their usual notes or shops ×times | usual amount in rupees). Use it to pick the category they would pick:\n${prof}\n` : ''}
 ${log.length ? `\nWhat this person chose before in this voice screen (note → category):\n${log.map(x => `${x.n} → c${cats.findIndex(c => c.id === x.c)}`).join('\n')}\n` : ''}
 heard: ${audio ? 'write down exactly what they said, in the script they used (Sinhala in Sinhala letters, English in English), with amounts as digits.' : 'copy the text below.'}
 ${audio ? 'Their voice recording is attached.' : 'Text: ' + text}`;
     const S = (t, extra) => Object.assign({ type: t }, extra || {});
+    const opt = S('OBJECT', { properties: { label: S('STRING'), kind: S('STRING', { enum: VKINDS }), categoryId: S('STRING') }, required: ['label', 'kind', 'categoryId'] });
     const j = await gemCall(gemKey(), {
       contents: [{ role: 'user', parts: [{ text: prompt }, ...(audio ? [{ inlineData: { mimeType: audio.mime, data: audio.data } }] : [])] }],
       generationConfig: { temperature: 0, responseMimeType: 'application/json', responseSchema: S('OBJECT', { properties: { heard: S('STRING'), entries: S('ARRAY', { items: S('OBJECT', { properties: {
-        amount: S('NUMBER'), type: S('STRING', { enum: ['expense', 'income'] }), categoryId: S('STRING'), accountId: S('STRING'), daysAgo: S('INTEGER'), note: S('STRING'), said: S('STRING') },
-        required: ['amount', 'type', 'categoryId', 'accountId', 'daysAgo', 'note', 'said'] }) }) }, required: ['heard', 'entries'] }) },
-    }, audio ? 60000 : 25000);
+        amount: S('NUMBER'), kind: S('STRING', { enum: VKINDS }), categoryId: S('STRING'), accountId: S('STRING'), toAccountId: S('STRING'), person: S('STRING'), shop: S('STRING'), note: S('STRING'), daysAgo: S('INTEGER'),
+        splitWith: S('STRING'), friendPays: S('NUMBER'), pay: S('ARRAY', { items: S('OBJECT', { properties: { accountId: S('STRING'), amount: S('NUMBER') }, required: ['accountId', 'amount'] }) }),
+        question: S('STRING'), options: S('ARRAY', { items: opt }), said: S('STRING') },
+        required: ['amount', 'kind', 'categoryId', 'accountId', 'toAccountId', 'person', 'shop', 'note', 'daysAgo', 'splitWith', 'friendPays', 'pay', 'question', 'options', 'said'] }) }) }, required: ['heard', 'entries'] }) },
+    }, audio ? 60000 : 30000);
     const raw = (((j.candidates || [])[0] || {}).content || {}).parts || [];
     let ans; try { ans = JSON.parse(raw.map(p => p.text || '').join('')); } catch (e) { throw new Error('Gemini gave an answer the app could not read'); }
     const list = Array.isArray(ans) ? ans : ans && ans.entries, heard = String(ans && ans.heard || text || '').trim();
     if (!Array.isArray(list)) throw new Error('Gemini gave an answer the app could not read');
     const pick = (l, id, p) => { const m = new RegExp('^' + p + '(\\d+)$').exec(String(id || '').trim()); return m ? l[+m[1]] : null; };
+    const cat = (id, kind) => { const c = pick(cats, id, 'c'), t = kind === 'income' ? 'income' : 'expense'; return c && c.type === t ? c.id : null; };
+    const acc = (id) => { const a = pick(accs, id, 'a'); return a ? a.id : null; };
+    const kindOf = (k) => VKINDS.includes(k) ? k : 'expense';
     return { heard, list: list.filter(x => +x.amount > 0).map(x => {
-      const t = x.type === 'income' ? 'income' : 'expense', c = pick(cats, x.categoryId, 'c'), a = pick(accs, x.accountId, 'a');
-      return { amount: Math.round(+x.amount * 100) / 100, type: t, categoryId: c && c.type === t ? c.id : null, accountId: a ? a.id : null,
-        back: Math.max(0, Math.min(60, +x.daysAgo || 0)), note: String(x.note || '').slice(0, 60), text: String(x.said || x.note || '') };
+      const kind = kindOf(x.kind), amount = Math.round(+x.amount * 100) / 100;
+      const pay = (x.pay || []).map(p => ({ accountId: acc(p.accountId), amount: Math.round(+p.amount * 100) / 100 })).filter(p => p.amount > 0);
+      return { amount, kind, categoryId: cat(x.categoryId, kind), accountId: acc(x.accountId), toAccountId: acc(x.toAccountId), person: String(x.person || '').trim(),
+        shop: String(x.shop || '').trim().slice(0, 30), note: String(x.note || '').slice(0, 60), back: Math.max(0, Math.min(60, +x.daysAgo || 0)),
+        splitWith: String(x.splitWith || '').trim(), friendPays: Math.max(0, Math.min(amount, +x.friendPays || 0)),
+        pay: pay.length > 1 && Math.abs(pay.reduce((s, p) => s + p.amount, 0) - amount) < 0.01 ? pay : [],
+        question: String(x.question || '').trim(), options: (x.options || []).filter(o => o && o.label).slice(0, 4).map(o => ({ label: String(o.label).slice(0, 24), kind: kindOf(o.kind), categoryId: cat(o.categoryId, kindOf(o.kind)) })),
+        text: String(x.said || x.note || '') };
     }) };
   }
   // the same summary that goes with each Gemini request, in plain words
@@ -3582,7 +3669,7 @@ ${audio ? 'Their voice recording is attached.' : 'Text: ' + text}`;
             <li><b>Sign in</b> with your Google account (the same one as Gmail is fine). The first time, tick the box to accept Google's terms and tap <b>Continue</b>.</li>
             <li>Tap <b>Create API key</b>. If it asks for a project, pick the one it shows, or tap <b>Create project</b> first.</li>
             <li>Your key appears. It is a long code, often starting with <b>AIza</b>. Tap the <b>copy</b> button next to it (📋).</li>
-            <li>Come back to Pocket Ledger and tap <b>Paste my key</b>, or long-press the box below and choose Paste.</li>
+            <li>Come back to MoneyTalk and tap <b>Paste my key</b>, or long-press the box below and choose Paste.</li>
             <li>Tap <b>Save and test</b>. When you see ✅, you're done.</li>
           </ol>
           <a class="btn primary block gem-open" href="${GEMINI_KEY_PAGE}" target="_blank" rel="noopener">🔑 Open Google AI Studio</a>
@@ -3594,6 +3681,7 @@ ${audio ? 'Their voice recording is attached.' : 'Text: ' + text}`;
           <ul class="gem-notes">
             <li><b>Free:</b> the free key is enough for many entries a day. If you reach the limit, the app uses its own reader until the next day.</li>
             <li><b>What is sent:</b> what you said (your typed sentence, or your voice recording when you use <b>Tap and talk</b>), your category and account names (with the last digits when you have two at one bank), the notes and categories of your last 25 voice entries, and a short summary of your usual spending from the last 6 months: for each category, the notes or shops you use most and the usual amount. Gemini forgets it after each answer, so this is sent every time. For the <b>daily tips</b>, once a day: how much you spent in each category this month and in the last 3 months, your income this month, what is left to spend, and the notes or shops you used most this month, but no account names. Your account balances are never sent.</li>
+            <li><b>✨ Ask:</b> your question (typed, or your voice recording), with your category and account names. Never your entries, amounts or balances: the app finds and adds them up itself.</li>
             <li><b>Privacy:</b> on the free key, Google may read and keep what is sent, to improve its products. Don't say passwords, card numbers or anything private.</li>
             <li><b>Your key stays on this phone.</b> It is not in your backups. Don't share it with anyone. You can delete it any time in Google AI Studio.</li>
             <li>No internet? The app's own reader works without it.</li>
@@ -3642,20 +3730,107 @@ ${audio ? 'Their voice recording is attached.' : 'Text: ' + text}`;
   }
   const canRecord = () => !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && (window.AudioContext || window.webkitAudioContext));
   const canSpeak = () => !Native.on && !!(window.SpeechRecognition || window.webkitSpeechRecognition);
+  // ---------- one voice entry: what Gemini (or the app's own reader) found → a card you can check ----------
+  // the person someone talked about: their account in the app, or null (the card offers to make it)
+  // a person: marked as one, or an account like "Amma Lending"
+  const isWho = (a) => isPerson(a) || (!!a && /\b(lending|lent|borrow\w*|owes?)\b/i.test(a.name));
+  function personAcc(name) {
+    const n = Voice.flat(Voice.roman(String(name || ''))); if (n.length < 2) return null;
+    const nm = (a) => Voice.flat(Voice.roman(splitEmoji(a.name).label.replace(/\(.*?\)|\b(lending|lent|loan|borrow\w*|owes?)\b/gi, ''))), ppl = D().accounts.filter(isWho);
+    const a = ppl.find(x => nm(x) === n) || ppl.find(x => !x.hidden && Math.min(n.length, nm(x).length) >= 3 && (nm(x).startsWith(n) || n.startsWith(nm(x))));
+    return a ? a.id : null;
+  }
+  async function addPerson(name) {
+    name = String(name || '').replace(/\s+/g, ' ').trim(); if (!name) return null;
+    name = name[0].toUpperCase() + name.slice(1);
+    const old = D().accounts.find(a => isPerson(a) && accLabel(a).toLowerCase() === name.toLowerCase()); if (old) return old.id;
+    const gs = [...D().groups].sort((x, y) => x.order - y.order), g = gs.find(x => KINDS.person[2].test(x.name)) || gs.find(x => /other/i.test(x.name)) || gs[gs.length - 1];
+    const a = { name, groupId: g && g.id, hidden: false, person: true, savings: false }; await Store.upsertAccount(a); return a.id;
+  }
+  // when you don't say the account: the one you used last time for the same shop, else the same category
+  function accGuess(type, shop, note, categoryId) {
+    const ok = (id) => { const a = Store.account(id); return a && !a.hidden && !isWho(a); }, key = (s) => shopOf(s).toLowerCase().replace(/\s+/g, ' ').trim();
+    const k = key(shop || note); let byCat = null;
+    for (const t of [...D().txs].sort(sortTx)) {
+      if (t.type !== type || t.feeOf || t.splitOf || !ok(t.accountId)) continue;
+      if (k.length >= 3 && t.note && key(t.note) === k) return { id: t.accountId, why: shopOf(shop || note) };
+      if (!byCat && categoryId && (t.categoryId === categoryId)) byCat = t.accountId;
+    }
+    return byCat ? { id: byCat, why: categoryId ? catLabel(categoryId).replace(/^\S+\s/, '') : '' } : null;
+  }
+  // my side of a transfer with a person: the account I used with them last time
+  function accWith(pid) {
+    const ok = (id) => { const a = Store.account(id); return a && !a.hidden && !isWho(a); };
+    for (const t of [...D().txs].sort(sortTx)) if (t.type === 'transfer') { const o = t.toAccountId === pid ? t.accountId : t.accountId === pid ? t.toAccountId : null; if (o && ok(o)) return o; }
+    const l = localStorage.getItem('lastAcc_expense'); return ok(l) ? l : null;
+  }
+  // raw = { amount, kind, categoryId, accountId, toAccountId, person, shop, note, back, splitWith, friendPays, pay, question, options, text, ask, words }
+  function vBuild(raw) {
+    const r = { ...raw }, dateOf = (back) => isoDate(new Date(Date.now() - (back || 0) * 864e5));
+    const words = r.words || (Voice.parse(r.text || '')[0] || { words: String(r.text || '').split(/\s+/) }).words;
+    const x = { raw: r, kind: r.kind, amount: r.amount, date: r.date || dateOf(r.back), note: r.note || '', shop: r.shop || '', text: r.text || '', words, nw: null, q: null, who: '', whoId: null, sp: null, pays: [], accHow: '', toHow: '' };
+    if (r.question && r.options && r.options.length > 1) x.q = { text: r.question, opts: r.options };
+    const K = r.kind, mine = (said) => said && !isPerson(Store.account(said)) ? said : null;
+    if (['lend', 'borrow', 'paid_back_to_me', 'i_paid_back'].includes(K)) {
+      x.type = 'transfer'; x.who = r.person; x.whoId = personAcc(r.person);
+      let my = mine(r.accountId); x.accHow = my ? 'said' : '';
+      if (!my && x.whoId) { my = accWith(x.whoId); x.accHow = my ? 'auto' : ''; }
+      const out = K === 'lend' || K === 'i_paid_back';   // money leaves me
+      x.mySide = my; x.accountId = out ? my : x.whoId; x.toAccountId = out ? x.whoId : my; x.out = out;
+    } else if (K === 'transfer') {
+      x.type = 'transfer'; x.accountId = r.accountId; x.toAccountId = r.toAccountId; x.accHow = r.accountId ? 'said' : ''; x.toHow = r.toAccountId ? 'said' : '';
+    } else {
+      x.type = K === 'income' ? 'income' : 'expense'; x.categoryId = r.categoryId || null; x.ask = r.ask || null;
+      if (!x.categoryId && !x.ask && !x.q) { const g = voiceCategory({ words }, x.type); x.categoryId = g.id || null; x.ask = g.ask || null; }
+      if (K === 'paid_for_me') { x.who = r.person; x.whoId = personAcc(r.person); if (x.whoId) x.sp = { who: [x.whoId], by: x.whoId, how: 'all', val: {}, pct: {} }; x.accountId = x.whoId; }
+      else {
+        if (r.pay && r.pay.length > 1) x.pays = r.pay.map(p => ({ ...p, how: p.accountId ? 'said' : '' }));
+        x.accountId = mine(r.accountId); x.accHow = x.accountId ? 'said' : '';
+        if (!x.accountId) { const g = accGuess(x.type, r.shop, r.note, x.categoryId); if (g) { x.accountId = g.id; x.accHow = 'auto'; x.accWhy = g.why; } }
+        if (r.splitWith && r.friendPays > 0 && x.type === 'expense') { x.who = r.splitWith; x.whoId = personAcc(r.splitWith); x.split = true; if (x.whoId) x.sp = vHalf(x.whoId, r.amount, r.friendPays); }
+      }
+    }
+    x.on = vReady(x) && !x.q;
+    return x;
+  }
+  const vHalf = (id, total, theirs) => Math.abs(theirs * 2 - total) < 0.01 ? { who: [id], by: '', how: 'half', val: {}, pct: {} } : { who: [id], by: '', how: 'amount', val: { [id]: theirs }, pct: {} };
+  // everything needed to add it: else the card stays orange
+  function vReady(x) {
+    if (!(x.amount > 0) || x.q || (x.who && !x.whoId)) return false;
+    if (x.type === 'transfer') return !!(Store.account(x.accountId) && Store.account(x.toAccountId) && x.accountId !== x.toAccountId);
+    if (!x.categoryId) return false;
+    if (x.pays.length) return x.pays.every(p => Store.account(p.accountId));
+    return !!(x.sp && x.sp.by ? Store.account(x.sp.by) : Store.account(x.accountId));
+  }
+  // one card → what is saved: [{ tx, parts }] (parts = a friend's share of a split)
+  function vTxs(x, k) {
+    const base = { type: x.type, date: x.date, time: Date.now() + k * 5, note: (x.shop && !x.note.includes(x.shop) ? x.shop + (x.note ? ' · ' + x.note : '') : x.note).trim() };
+    if (x.type === 'transfer') return [{ tx: { ...base, id: Store.uid(), amount: x.amount, accountId: x.accountId, toAccountId: x.toAccountId } }];
+    const nw = x.type === 'expense' ? (x.nw || catNw(x.categoryId)) : null;
+    const one = (amount, acc, extra) => ({ ...base, id: Store.uid(), amount, accountId: acc, categoryId: x.categoryId, ...(nw ? { nw } : {}), ...(x.tags && x.tags.length ? { tags: x.tags } : {}), ...(extra || {}) });
+    if (x.pays.length > 1) return x.pays.map((p, i) => ({ tx: one(p.amount, p.accountId, { time: base.time + i }) }));
+    if (x.sp && x.type === 'expense') {
+      const c = splitCalc(x.sp, x.amount), by = x.sp.by;
+      const out = one(c.me, by || x.accountId, { split: { how: x.sp.how, ...(by ? { by, who: x.sp.who, val: c.val } : {}), ...(x.sp.how === 'percent' ? { pct: x.sp.pct } : {}) } });
+      const parts = by ? [] : x.sp.who.filter(id => c.val[id] > 0).map(id => ({ type: 'transfer', amount: c.val[id], date: out.date, time: out.time, accountId: out.accountId, toAccountId: id, note: out.note }));
+      return [{ tx: out, parts }];
+    }
+    return [{ tx: one(x.amount, x.accountId) }];
+  }
   function openVoice(type) {
-    const d = D(), lastAcc = localStorage.getItem('lastAcc_' + (type || 'expense'));
-    let accId = Store.account(lastAcc) && !Store.account(lastAcc).hidden ? lastAcc : (d.accounts.find(a => !a.hidden && !isPerson(a)) || {}).id;
     let list = [], text = localStorage.getItem('voiceDraft') || '';
     // talking is the main way; typing is the small option (and the only one where the phone can't record)
     let mode = canRecord() && !text && localStorage.getItem('voiceMode') !== 'type' ? 'talk' : 'type';
     const bars = Array.from({ length: 28 }, () => '<i></i>').join('');
-    sheet(`<div class="sheet-body voice"><div class="vo-head"><h3>🎤 Say what you spent</h3><button class="add-x" id="vo-x" aria-label="Close">✕</button></div>
+    sheet(`<div class="sheet-body voice"><div class="vo-head"><h3 id="vo-h">🎤 Say it</h3><button class="add-x" id="vo-x" aria-label="Close">✕</button></div>
       <p class="muted small vo-sub" id="vo-sub"></p>
       <div class="vo-stage"><div class="vo-orb"><i></i><i></i><i></i><button class="vo-big" id="vo-talk" aria-label="Tap to talk">🎙️</button>
           <div class="vo-sparks">${'<span>✨</span>'.repeat(6)}</div></div>
-        <b class="vo-lbl" id="vo-lbl"></b><small class="vo-hint" id="vo-hint"></small><div class="vo-wave" id="vo-wave">${bars}</div></div>
+        <b class="vo-lbl" id="vo-lbl"></b><small class="vo-hint" id="vo-hint"></small><div class="vo-wave" id="vo-wave">${bars}</div>
+        <button class="vo-stop" id="vo-stop"><i></i>Stop</button></div>
       <div class="vo-heard card"><small>What you said</small><p id="vo-heard"></p></div>
-      <div class="voice-box"><textarea class="input" id="vo-text" rows="5" placeholder="අද කෑමට 50ක් ගියා. බස් එකට 40ක් ගියා…" lang="si"></textarea>
+      <div class="voice-box"><textarea class="input" id="vo-text" rows="5" placeholder="Example: අද කෑමට 500ක් ගියා. PickMe 900. Nimal ta 2000 ණයට දුන්නා…" lang="si"></textarea>
+        <button class="vo-clear" id="vo-clear" aria-label="Clear everything">✕</button>
         ${canSpeak() ? '<button class="voice-mic" id="vo-mic" aria-label="Speak">🎤</button>' : ''}</div>
       ${canRecord() ? '<button class="vo-back" id="vo-back"><i>🎙️</i><span>Back to talking</span></button>' : ''}
       <div id="vo-list"></div></div>
@@ -3666,26 +3841,23 @@ ${audio ? 'Their voice recording is attached.' : 'Text: ' + text}`;
         <p class="muted small voice-tip" id="vo-tip"></p></div>`, { full: true, onMount: (el, close) => {
       const q = (s) => el.querySelector(s), ta = q('#vo-text'), box = q('#vo-list'), go = q('#vo-go'), talk = q('#vo-talk');
       ta.value = text;
-      const dateOf = (back) => isoDate(new Date(Date.now() - back * 864e5));
       let by = '', busy = false, st = 'idle', rec = null, raf = 0, ticket = 0, asking = false, gone = false;
-      const local = (acc) => Voice.parse(text).map(p => {
-        const t = p.income ? 'income' : (type === 'income' ? 'income' : 'expense'), g = voiceCategory(p, t);
-        return { ...p, type: t, categoryId: g.id || null, ask: g.ask || null, accountId: acc, date: dateOf(p.back), on: !!g.id, nw: null };
-      });
-      const fromGemini = (r, acc) => r.list.map(x => {
-        const words = (Voice.parse(x.text)[0] || { words: x.text.split(/\s+/) }).words, g = x.categoryId ? { id: x.categoryId } : voiceCategory({ words }, x.type);
-        return { ...x, words, categoryId: g.id || null, ask: g.ask || null, accountId: x.accountId || acc, date: dateOf(x.back), on: !!g.id, nw: null };
+      const local = () => Voice.parse(text).map(p => {
+        const t = p.income ? 'income' : (type === 'income' ? 'income' : 'expense'), g = voiceCategory(p, t), said = voiceAccount(p.text || text);
+        const shop = SHOPS.find(s => p.words.some(w => Voice.flat(Voice.roman(w)).startsWith(Voice.flat(s[2])) && Voice.flat(s[2]).length >= 3));
+        return vBuild({ amount: p.amount, kind: t, categoryId: g.id || null, ask: g.ask || null, accountId: said, back: p.back, note: p.note, shop: shop ? shop[2] : '', text: p.text, words: p.words });
       });
       const setSt = (s) => { st = s; el.dataset.st = list.length && s === 'idle' ? 'list' : s; el.dataset.mode = mode; };
       const stage = () => {   // the words under the big mic
         const L = { idle: 'Tap to talk', rec: 'Listening… <em id="vo-time">0:00</em>', wait: 'Gemini is listening…' }[st] || '';
         q('#vo-lbl').innerHTML = L;
-        q('#vo-hint').textContent = st === 'rec' ? 'Tap the mic to stop · up to 1 minute' : st === 'wait' ? 'Picking the categories you usually use'
-          : gemOn() ? 'e.g. “අද කෑමට 250ක් ගියා, PickMe 480ක්…”' : 'First turn on Smart voice (Gemini, free, about 2 minutes)';
-        q('#vo-sub').textContent = mode === 'type' ? (canSpeak() ? 'Type it, or tap the 🎤 in the box.' : 'Type it, or use your keyboard\'s 🎤.')
-          : st === 'rec' ? 'Talk now. Tap the mic again when you finish.' : st === 'wait' ? 'Got it. Making your entries…'
-          : list.length ? `${list.length} ${list.length > 1 ? 'entries' : 'entry'}${by === 'gemini' ? ' · ✨ by Gemini' : ''} · Total ${money(list.filter(x => x.on && x.type !== 'income').reduce((s, x) => s + x.amount, 0))}`
-          : 'Say everything at once, in සිංහල or English.';
+        q('#vo-hint').textContent = st === 'rec' ? 'Say everything at once · up to 1 minute' : st === 'wait' ? 'Picking the categories and accounts you usually use'
+          : gemOn() ? 'e.g. “padi watuna 150000, Keells එකෙන් 2500ක බඩු, PickMe 900…”' : 'First turn on Smart voice (Gemini, free, about 2 minutes)';
+        q('#vo-h').textContent = list.length ? `${list.length} ${list.length > 1 ? 'entries' : 'entry'}${by === 'gemini' ? ' ✨' : ''}` : mode === 'type' ? '⌨️ Type it' : '🎤 Say it';
+        q('#vo-sub').textContent = mode === 'type' && !list.length ? (canSpeak() ? 'Type it, or tap the 🎤 in the box.' : 'Type it, or use your keyboard\'s 🎤.')
+          : st === 'rec' ? 'Talk now. Tap Stop when you finish.' : st === 'wait' ? 'Got it. Making your entries…'
+          : list.length ? 'Tap a card to change anything. ✕ removes it.'
+          : 'Say everything at once, in සිංහල, Singlish or English.';
       };
       // the live sound wave: the newest loudness on the right
       const lv = new Array(28).fill(0);
@@ -3697,16 +3869,17 @@ ${audio ? 'Their voice recording is attached.' : 'Text: ' + text}`;
         const s = Math.floor((Date.now() - rec.started) / 1000), t = q('#vo-time'); if (t) t.textContent = `0:${String(Math.min(s, 60)).padStart(2, '0')}`;
         if (s >= 60) stopRec(true);
       };
+      const fromGemini = (res) => res.list.map(vBuild);
       const stopRec = async (keep) => {
         const r = rec; rec = null; cancelAnimationFrame(raf); talk.style.removeProperty('--lvl'); if (!r) return;
         const a = await r.stop(keep); if (!a) { setSt('idle'); return paint(); }
-        if (a.secs < 0.8) { setSt('idle'); paint(); return toast('Too short. Tap, talk, then tap again'); }
+        if (a.secs < 0.8) { setSt('idle'); paint(); return toast('Too short. Tap, talk, then tap Stop'); }
         const my = ++ticket; busy = true; setSt('wait'); paint();
         try {
           const res = await gemRead('', type, a);
           if (my !== ticket) return;
           text = res.heard; ta.value = text; localStorage.setItem('voiceDraft', text);
-          by = 'gemini'; list = fromGemini(res, voiceAccount(text) || accId);
+          by = 'gemini'; list = fromGemini(res);
           if (!list.length) toast(text ? 'No amount heard. Say a number, like 500' : 'Nothing heard. Try again closer to the phone');
         } catch (e) { if (my === ticket) toast(e.message); }
         if (my !== ticket) return;
@@ -3716,68 +3889,143 @@ ${audio ? 'Their voice recording is attached.' : 'Text: ' + text}`;
         if (!gemOn()) return openGemini(() => paint());
         if (!navigator.onLine) return toast('No internet. Tap “Type instead” and use your keyboard\'s 🎤');
         if (asking || rec) return; asking = true;   // the phone may be asking for the microphone
-        let got; try { got = await recStart(); } catch (e) { asking = false; if (gone) return; return toast(/denied|NotAllowed|Permission/i.test(e.name + e.message) ? 'Allow the microphone: phone Settings → Apps → Pocket Ledger → Permissions' : 'Could not use the microphone: ' + e.message); }
+        let got; try { got = await recStart(); } catch (e) { asking = false; if (gone) return; return toast(/denied|NotAllowed|Permission/i.test(e.name + e.message) ? 'Allow the microphone: phone Settings → Apps → MoneyTalk → Permissions' : 'Could not use the microphone: ' + e.message); }
         asking = false; if (gone || document.hidden) { got.stop(false); return; }   // closed while the phone was asking: never record unseen
         rec = got;
         list = []; lv.fill(0); setSt('rec'); paint(); raf = requestAnimationFrame(wave);
       };
       talk.onclick = () => { if (st === 'wait') return; if (rec) return stopRec(true); startRec(); };
+      q('#vo-stop').onclick = () => { if (rec) stopRec(true); };
       q('#vo-cancel').onclick = () => { if (rec) return stopRec(false); ticket++; busy = false; setSt('idle'); paint(); };
       q('#vo-again').onclick = () => { list = []; startRec(); };
       const toMode = (m) => { mode = m; localStorage.setItem('voiceMode', m); setSt('idle'); paint(); if (m === 'type') setTimeout(() => ta.focus(), 150); };
       q('#vo-typeb').onclick = () => toMode('type');
-      q('#vo-edit').onclick = () => toMode('type');
+      q('#vo-edit').onclick = () => { list = []; toMode('type'); };
       if (q('#vo-back')) q('#vo-back').onclick = () => { list = []; toMode('talk'); };
       q('#vo-x').onclick = close;
+      q('#vo-clear').onclick = () => { ta.value = ''; text = ''; list = []; localStorage.removeItem('voiceDraft'); setSt('idle'); paint(); ta.focus(); };
       el.closest('.sheet-wrap')._onClose = () => { gone = true; ticket++; document.removeEventListener('visibilitychange', away); if (rec) stopRec(false); };
       const away = () => { if (document.hidden && rec) { stopRec(false); toast('Recording stopped because you left the app'); } };
       document.addEventListener('visibilitychange', away);
       const make = async () => {
         text = ta.value.trim(); localStorage.setItem('voiceDraft', text);
         if (!text) return toast('Say or type what you spent first');
-        const acc = voiceAccount(text) || accId;
         by = 'app';
         if (gemOn() && navigator.onLine) {
           busy = true; go.disabled = true; go.textContent = '✨ Gemini is reading…';
-          try {
-            list = fromGemini(await gemRead(text, type), acc);
-            by = 'gemini';
-          } catch (e) { toast(e.message + ' · used the app\'s reader'); list = []; }
+          try { list = fromGemini(await gemRead(text, type)); by = 'gemini'; } catch (e) { toast(e.message + ' · used the app\'s reader'); list = []; }
           busy = false; go.disabled = false;
         }
-        if (by === 'app') list = local(acc);
+        if (by === 'app') list = local();
         setSt('idle'); paint();
         if (!list.length) toast('No amount found. Say a number, like 500');
       };
       const nwOf = (x) => x.nw || (x.type === 'expense' && x.categoryId ? catNw(x.categoryId) : null);
-      const row = (x, i) => `<div class="card scan-item ${x.on ? 'on' : ''} ${x.categoryId ? '' : 'vo-need'}">
+      const bal = () => Store.balances();
+      const accChip = (i, key, acc, how, label, why) => { const a = Store.account(acc);
+        return `<button class="chip sc-chip ${a ? (how === 'auto' ? 'vo-auto' : '') : 'need'}" data-acc="${i}" data-k="${key}">${a ? (how === 'auto' ? '✨ ' : '') + accName(a) : '⚠️ ' + label}${a && how === 'auto' && why ? ` <small>· last used${why ? ' for ' + esc(why.slice(0, 16)) : ''}</small>` : ''}</button>`; };
+      const owes = (id, add) => { const b = bal()[id] || 0, n = (v) => v > 0.004 ? `owes you ${money(v, false)}` : v < -0.004 ? `you owe ${money(-v, false)}` : 'settled';
+        return `<span class="chip vo-who">👤 ${esc(accLabel(Store.account(id)))}: ${n(b)} → <b>${n(b + add)}</b></span>`; };
+      const title = (x) => {
+        if (x.type === 'transfer') { const a = Store.account(x.accountId), b = Store.account(x.toAccountId), nm = (y, w) => y ? esc(accLabel(y)) : w ? esc(w) : '?';
+          return `${nm(a, x.out ? '' : x.who)} → ${nm(b, x.out ? x.who : '')}`; }
+        return x.categoryId ? esc(catLabel(x.categoryId)) : x.q ? '❓ ' + esc(x.who || x.raw.person || x.shop || x.note || 'Which one?') : 'Which category?';
+      };
+      const KIND_TAG = { expense: ['EXPENSE', 't-exp'], income: ['INCOME', 't-inc'], transfer: ['TRANSFER', 't-tr'] };
+      const row = (x, i) => {
+        const tg = KIND_TAG[x.type], sign = x.type === 'income' ? '+' : x.type === 'transfer' ? '' : '−', ready = vReady(x);
+        let chips = '';
+        if (x.type !== 'transfer' && !x.categoryId && !x.q) chips += `<button class="chip sc-chip need" data-cat="${i}">Pick category</button>`;
+        if (x.shop) chips += `<span class="chip">🏪 ${esc(x.shop)}</span>`;
+        if (x.note && x.note !== x.shop) chips += `<span class="chip">📝 ${esc(x.note)}</span>`;
+        if (x.type === 'transfer') {
+          if (x.who && x.whoId) chips += accChip(i, x.out ? 'from' : 'to', x.mySide, x.accHow, x.out ? 'From which account?' : 'Into which account?') + owes(x.whoId, x.out ? x.amount : -x.amount);
+          else if (!x.who) chips += accChip(i, 'from', x.accountId, x.accHow, 'From which account?') + accChip(i, 'to', x.toAccountId, x.toHow, 'To which account?');
+        } else if (x.sp && x.sp.by) chips += `<span class="chip vo-who">👤 Paid by ${esc(accLabel(Store.account(x.sp.by)))}</span>`;
+        else if (x.pays.length) chips += `<span class="chip">💳 ${x.pays.length} ways to pay</span>`;
+        else if (x.q) chips += '';
+        else if (!x.who || x.whoId) chips += accChip(i, 'acc', x.accountId, x.accHow, x.type === 'income' ? 'Into which account?' : 'Paid from?', x.accWhy);
+        if (x.type === 'expense' && x.categoryId) chips += `<button class="chip sc-chip vo-nw ${nwOf(x) ? 'vo-' + nwOf(x) : ''}" data-nw="${i}">${nwOf(x) === 'need' ? '✅ Need' : nwOf(x) === 'want' ? '🎈 Want' : 'Need or want?'}</button>`;
+        chips += `<button class="chip sc-chip" data-day="${i}">📅 ${esc(dayLabel(x.date))}</button>`;
+        let more = '';
+        if (x.sp && !x.sp.by) { const c = splitCalc(x.sp, x.amount), id = x.sp.who[0];
+          more += `<div class="vo-split"><div><span>You paid${Store.account(x.accountId) ? ' (' + esc(accLabel(Store.account(x.accountId))) + ')' : ''}</span><b>${money(x.amount, false)}</b></div><div><span>Your share → spending</span><b class="exp">${money(c.me, false)}</b></div><div><span>👤 ${esc(accLabel(Store.account(id)))} owes you</span><b class="inc">${money(c.val[id], false)}</b></div></div>`; }
+        if (x.sp && x.sp.by) { const b = bal()[x.sp.by] || 0;
+          more += `<div class="vo-split"><div><span>Paid from ${esc(accLabel(Store.account(x.sp.by)))}'s account</span><b class="exp">${money(b, false)} → ${money(b - x.amount, false)}</b></div><div><span>You will owe ${esc(accLabel(Store.account(x.sp.by)))}</span><b>${money(x.amount, false)}</b></div></div>`; }
+        if (x.pays.length) { const s = x.pays.reduce((a, p) => a + p.amount, 0);
+          more += `<div class="vo-split">${x.pays.map((p, k) => `<div>${accChip(i, 'pay' + k, p.accountId, p.how, 'Which account?')}<b>${money(p.amount, false)}</b></div>`).join('')}<div class="${Math.abs(s - x.amount) < 0.01 ? 'inc' : 'exp'}"><span>${Math.abs(s - x.amount) < 0.01 ? 'Adds up to the bill ✓' : 'Does not add up to the bill'}</span><b>${money(s, false)}</b></div></div>`; }
+        if (x.who && !x.whoId) more += `<div class="vo-ask"><p><b>No account called “${esc(x.who)}” yet.</b><br><small>It keeps track of what you and ${esc(x.who)} owe each other.</small></p><div class="vo-qb"><button class="on" data-mkp="${i}">＋ Create “${esc(x.who)}”</button><button data-pkp="${i}">Pick another</button></div></div>`;
+        if (x.q) more += `<div class="vo-ask"><p><b>${esc(x.q.text)}</b></p><div class="vo-qb">${x.q.opts.map((o, k) => `<button data-opt="${i}" data-k="${k}">${esc(o.label)}</button>`).join('')}</div></div>`;
+        else if (!x.categoryId && x.ask && x.ask.length && x.type !== 'transfer') more += `<div class="vo-ask"><p><b>Which one?</b> <small>It is remembered next time.</small></p><div class="vo-qb">${x.ask.map(c => `<button data-quick="${esc(c)}" data-i="${i}">${esc(catLabel(c))}</button>`).join('')}</div></div>`;
+        return `<div class="card scan-item vo-card ${x.on ? 'on' : ''} ${ready ? '' : 'vo-need'}">
           <button class="scan-tick" data-tick="${i}" role="checkbox" aria-checked="${!!x.on}" aria-label="Add this one"><i>${x.on ? '✓' : ''}</i></button>
-          <div class="scan-main"><div class="sms-top"><b class="scan-t">${x.categoryId ? esc(catLabel(x.categoryId)) : 'Which category?'}</b><b class="scan-a ${x.type === 'income' ? 'inc' : 'exp'}">${x.type === 'income' ? '+' : '−'}${money(x.amount, false)}</b></div>
-            ${!x.categoryId && x.ask && x.ask.length ? `<div class="scan-ask"><p>Which one? It is remembered next time.</p>${x.ask.map(c => `<button data-quick="${esc(c)}" data-i="${i}">${esc(catLabel(c))}</button>`).join('')}</div>` : ''}
-            <div class="chip-row wrap"><button class="chip sc-chip ${x.categoryId ? '' : 'need'}" data-cat="${i}">${x.categoryId ? esc(catLabel(x.categoryId)) : 'Pick category'}</button>
-              ${x.type === 'expense' && x.categoryId ? `<button class="chip sc-chip vo-nw ${nwOf(x) ? 'vo-' + nwOf(x) : ''}" data-nw="${i}">${nwOf(x) === 'need' ? '✅ Need' : nwOf(x) === 'want' ? '🎈 Want' : 'Need or want?'}</button>` : ''}
-              <button class="chip sc-chip" data-day="${i}">📅 ${esc(dayLabel(x.date))}</button></div>
-            <p class="muted small scan-sms">“${esc(x.text)}”</p></div></div>`;
+          <div class="scan-main"><div class="sms-top vo-top" data-open="${i}"><b class="scan-t">${title(x)}</b><s class="vo-tag ${tg[1]}">${tg[0]}</s><b class="scan-a ${x.type === 'income' ? 'inc' : x.type === 'transfer' ? 'tr' : 'exp'}">${sign}${money(x.amount, false)}</b></div>
+            <div class="chip-row wrap">${chips}</div>${more}
+            <p class="muted small scan-sms" data-open="${i}">“${esc(x.text)}” <u>Edit ›</u></p></div>
+          <button class="vo-rm" data-rm="${i}" aria-label="Remove">✕</button></div>`;
+      };
+      // a card → the full Add screen; Done brings the changes back here
+      const openCard = (i) => {
+        const x = list[i]; if (!x) return;
+        const sp = x.sp ? { ...JSON.parse(JSON.stringify(x.sp)), total: x.amount } : null;
+        openEditor(null, null, null, { type: x.type, amount: x.amount, date: x.date, note: (x.shop && !x.note.includes(x.shop) ? x.shop + (x.note ? ' · ' + x.note : '') : x.note), categoryId: x.categoryId || '', accountId: x.pays.length ? x.pays[0].accountId : x.accountId || '', toAccountId: x.toAccountId || '', nw: nwOf(x), sp, tags: x.tags,
+          accAsk: x.type !== 'transfer' && !Store.account(x.accountId) ? { ids: null } : null,
+          banner: `✨ From your voice · entry ${i + 1} of ${list.length}.${x.pays.length ? ' Paid with ' + x.pays.length + ' accounts: change those on the card.' : ''} Change anything, then tap Done.`,
+          hold: (o) => {
+            const same = Math.abs(o.amount - x.amount) < 0.01;
+            Object.assign(x, { type: o.type, amount: o.amount, date: o.date, categoryId: o.categoryId || null, nw: o.nw || null, tags: o.tags, ask: null, q: null, who: o.sp ? x.who : '', whoId: o.sp ? x.whoId : null });
+            const sh = shopOf(o.note); x.shop = o.note.includes(' · ') ? sh : (x.shop && o.note === x.shop ? x.shop : ''); x.note = x.shop ? o.note.split(' · ').slice(1).join(' · ') : o.note;
+            if (o.type === 'transfer') { x.accountId = o.accountId; x.toAccountId = o.toAccountId; x.accHow = x.toHow = 'said'; x.sp = null; x.pays = []; x.mySide = null; x.who = ''; x.whoId = null; }
+            else { x.sp = o.sp; if (!(x.pays.length && same && o.accountId === x.pays[0].accountId)) { x.pays = []; x.accountId = o.sp && o.sp.by ? o.sp.by : o.accountId; } x.accHow = 'said'; if (o.sp) { x.who = accLabel(Store.account(o.sp.who[0])); x.whoId = o.sp.who[0]; } }
+            x.on = vReady(x); x.picked = true; paint();
+          },
+          onRemove: () => { list.splice(i, 1); paint(); },
+        });
+      };
       const paint = () => {
         setSt(st); stage();
-        const on = list.filter(x => x.on), acc = Store.account(list[0] ? list[0].accountId : accId);
+        const on = list.filter(x => x.on);
         ta.classList.toggle('made', !!list.length);
         q('#vo-heard').textContent = text;
-        box.innerHTML = list.length ? `<div class="scan-head"><b>${list.length} ${list.length > 1 ? 'entries' : 'entry'} found <small class="vo-by">${by === 'gemini' ? '✨ by Gemini' : ''}</small></b><span class="small">Total <b>${money(on.reduce((s, x) => s + (x.type === 'income' ? 0 : x.amount), 0))}</b></span></div>${list.map(row).join('')}` : '';
-        q('#vo-tip').innerHTML = `Paid from <button class="link-btn" id="vo-acc">${acc ? accName(acc) : 'Pick account'}</button>${list.length || mode === 'talk' ? '' : ' · No 🎤 for සිංහල on your keyboard? Gboard → Settings → Languages → add සිංහල.'}${list.length || gemKey() ? '' : '<br><button class="link-btn" id="vo-gem">✨ Talk without the keyboard: turn on Gemini (free)</button>'}`;
+        q('#vo-clear').style.display = ta.value ? '' : 'none';
+        box.innerHTML = list.length ? `<div class="scan-head"><b>${list.length} ${list.length > 1 ? 'entries' : 'entry'} found <small class="vo-by">${by === 'gemini' ? '✨ by Gemini' : ''}</small></b><span class="small">Spent <b>${money(on.reduce((s, x) => s + (x.type === 'expense' ? x.amount : 0), 0))}</b></span></div>${list.map(row).join('')}` : '';
+        q('#vo-tip').innerHTML = list.length || mode === 'talk' ? (list.length ? '<span class="vo-legend"><i class="vo-auto">✨</i> = the account you used last time · <i class="need">⚠️</i> = pick one</span>' : '') : 'No 🎤 for සිංහල on your keyboard? Gboard → Settings → Languages → add සිංහල.';
+        if (!list.length && !gemKey()) q('#vo-tip').innerHTML += '<br><button class="link-btn" id="vo-gem">✨ Talk without the keyboard: turn on Gemini (free)</button>';
         const vg = q('#vo-gem'); if (vg) vg.onclick = () => openGemini(() => paint());
-        q('#vo-acc').onclick = () => pickAccount('Which account?', null, (id) => { accId = id; list.forEach(x => { x.accountId = id; }); paint(); });
         if (!busy) {
-          go.textContent = !list.length ? (gemOn() ? '✨ Make entries with Gemini' : '✨ Make entries') : on.length ? `＋ Add ${on.length} ${on.length > 1 ? 'entries' : 'entry'}` : 'Tick what you want to add';
+          const left = list.filter(x => !x.on && !vReady(x)).length;
+          go.textContent = !list.length ? (gemOn() ? '✨ Make entries with Gemini' : '✨ Make entries') : on.length ? `＋ Add ${on.length} ${on.length > 1 ? 'entries' : 'entry'}${left ? ` · ${left} to check` : ''}` : 'Tick what you want to add';
           go.disabled = !!list.length && !on.length;
         }
-        $$('[data-tick]', box).forEach(b => b.onclick = () => { const x = list[+b.dataset.tick]; if (!x.on && !x.categoryId) return toast('Pick a category first'); x.on = !x.on; paint(); });
-        $$('[data-quick]', box).forEach(b => b.onclick = () => { const x = list[+b.dataset.i]; x.categoryId = b.dataset.quick; x.on = true; x.picked = true; paint(); });
-        $$('[data-cat]', box).forEach(b => b.onclick = () => { const x = list[+b.dataset.cat]; pickCategory(x.type, (id) => { x.categoryId = id; x.on = true; x.picked = true; x.nw = null; paint(); }); });
+        const it = (b, k = 'i') => list[+b.dataset[k]];
+        $$('[data-tick]', box).forEach(b => b.onclick = () => { const x = list[+b.dataset.tick]; if (!x.on && !vReady(x)) return toast(x.q ? 'Answer the question first' : x.who && !x.whoId ? `Create “${x.who}” or pick another account first` : x.type !== 'transfer' && !x.categoryId ? 'Pick a category first' : 'Pick the account first'); x.on = !x.on; paint(); });
+        $$('[data-open]', box).forEach(b => b.onclick = () => openCard(+b.dataset.open));
+        $$('[data-rm]', box).forEach(b => b.onclick = () => { list.splice(+b.dataset.rm, 1); paint(); });
+        $$('[data-quick]', box).forEach(b => b.onclick = () => { const x = it(b); x.categoryId = b.dataset.quick; x.picked = true; if (!x.accountId && !x.sp) { const g = accGuess(x.type, x.shop, x.note, x.categoryId); if (g) { x.accountId = g.id; x.accHow = 'auto'; x.accWhy = g.why; } } x.on = vReady(x); paint(); });
+        $$('[data-opt]', box).forEach(b => b.onclick = () => { const i = +b.dataset.opt, x = list[i], o = x.q.opts[+b.dataset.k];
+          const y = vBuild({ ...x.raw, kind: o.kind, categoryId: o.categoryId, question: '', options: [], date: x.date }); y.picked = !!o.categoryId; y.on = vReady(y); list[i] = y; paint(); });
+        $$('[data-cat]', box).forEach(b => b.onclick = () => { const x = list[+b.dataset.cat]; pickCategory(x.type, (id) => { x.categoryId = id; x.picked = true; x.nw = null; x.ask = null; if (!x.accountId && !x.sp) { const g = accGuess(x.type, x.shop, x.note, id); if (g) { x.accountId = g.id; x.accHow = 'auto'; x.accWhy = g.why; } } x.on = vReady(x); paint(); }); });
         $$('[data-nw]', box).forEach(b => b.onclick = () => { const x = list[+b.dataset.nw]; x.nw = nwOf(x) === 'need' ? 'want' : 'need'; paint(); });
         $$('[data-day]', box).forEach(b => b.onclick = () => { const x = list[+b.dataset.day]; chooseDay(x.date, (v) => { x.date = v; paint(); }); });
+        // any account: the same full list as the Add screen
+        $$('[data-acc]', box).forEach(b => b.onclick = () => { const x = list[+b.dataset.acc], k = b.dataset.k;
+          const t = x.type === 'transfer' ? 'transfer' : x.type, cur = k === 'to' ? x.toAccountId : k === 'from' ? x.accountId : /^pay/.test(k) ? x.pays[+k.slice(3)].accountId : x.accountId;
+          const ttl = k === 'to' ? 'Where did the money go?' : k === 'from' ? 'From which account?' : x.type === 'income' ? 'Into which account?' : 'Paid from';
+          chooseAccount(ttl, { cur, type: t, to: k === 'to' }, (id) => {
+            if (/^pay/.test(k)) { const p = x.pays[+k.slice(3)]; p.accountId = id; p.how = 'said'; }
+            else if (x.who && x.whoId && x.type === 'transfer') { x.mySide = id; if (x.out) x.accountId = id; else x.toAccountId = id; x.accHow = 'said'; }
+            else if (k === 'to') { x.toAccountId = id; x.toHow = 'said'; }
+            else { x.accountId = id; x.accHow = 'said'; if (x.sp && x.sp.by) x.sp = null; }
+            x.on = vReady(x); paint();
+          });
+        });
+        // a person who is not in the app yet
+        $$('[data-mkp]', box).forEach(b => b.onclick = async () => { const i = +b.dataset.mkp, x = list[i], id = await addPerson(x.who); if (!id) return;
+          list = list.map(y => y.who && !y.whoId && y.who.toLowerCase() === x.who.toLowerCase() ? vBuild({ ...y.raw, date: y.date }) : y); toast(`Added ${accLabel(Store.account(id))} to your accounts`); paint(); });
+        $$('[data-pkp]', box).forEach(b => b.onclick = () => { const i = +b.dataset.pkp, x = list[i];
+          chooseAccount(`Who is ${x.who}?`, { type: 'transfer' }, (id) => { const y = vBuild({ ...x.raw, date: x.date, person: accLabel(Store.account(id)), splitWith: x.raw.splitWith ? accLabel(Store.account(id)) : '' }); if (!y.whoId) { y.whoId = id; } list[i] = y; paint(); }); });
       };
-      ta.oninput = () => { if (list.length) { list = []; paint(); } localStorage.setItem('voiceDraft', ta.value); };
+      ta.oninput = () => { if (list.length) { list = []; } localStorage.setItem('voiceDraft', ta.value); paint(); };
       const mic = q('#vo-mic');
       if (mic) mic.onclick = () => {   // the website in Chrome can listen itself; the Android app uses the keyboard's 🎤
         const R = window.SpeechRecognition || window.webkitSpeechRecognition, r = new R();
@@ -3790,26 +4038,166 @@ ${audio ? 'Their voice recording is attached.' : 'Text: ' + text}`;
       go.onclick = async () => {
         if (busy) return;
         if (!list.length) return make();
-        const items = list.filter(x => x.on && x.categoryId); if (!items.length) return;
+        const items = list.filter(x => x.on && vReady(x)); if (!items.length) return;
         go.disabled = true;
-        const out = items.map((x, k) => {
-          const t = { id: Store.uid(), type: x.type, amount: x.amount, date: x.date, time: Date.now() + k, note: x.note, accountId: x.accountId, categoryId: x.categoryId };
-          if (x.type === 'expense') { const v = nwOf(x); if (v) t.nw = v; }
-          return t;
-        });
-        try { await Store.addTxs(out); } catch (e) { go.disabled = false; return toast('Could not add them: ' + e.message); }
-        voiceLearn(items); await Store.save(); localStorage.removeItem('voiceDraft');
-        if (accId) localStorage.setItem('lastAcc_expense', items[0].accountId);
+        const plan = items.flatMap((x, k) => vTxs(x, k)), plain = plan.filter(p => !p.parts).map(p => p.tx), ids = plan.map(p => p.tx.id);
+        try { if (plain.length) await Store.addTxs(plain); for (const p of plan.filter(p => p.parts)) await Store.saveSplit(p.tx, p.parts); }
+        catch (e) { go.disabled = false; return toast('Could not add them: ' + e.message); }
+        voiceLearn(items.filter(x => x.categoryId)); await Store.save(); localStorage.removeItem('voiceDraft');
+        for (const x of items) { const a = x.type === 'transfer' ? null : x.sp && x.sp.by ? null : x.pays.length ? x.pays[0].accountId : x.accountId; if (a) localStorage.setItem('lastAcc_' + x.type, a); }
         close(); render(); subNotify(); if (Native.on && Drive.due(D())) driveBackup(true);
-        const sum = out.reduce((s, t) => s + (t.type === 'expense' ? t.amount : 0), 0);
-        sheet(`<div class="sheet-body"><h3>✅ ${out.length} ${out.length > 1 ? 'entries' : 'entry'} added</h3><p class="muted">${sum ? money(sum) + ' spent' : ''}</p>
+        const sum = plan.reduce((s, p) => s + (p.tx.type === 'expense' ? p.tx.amount : 0), 0);
+        sheet(`<div class="sheet-body"><h3>✅ ${items.length} ${items.length > 1 ? 'entries' : 'entry'} added</h3><p class="muted">${sum ? money(sum) + ' spent' : ''}</p>
           <div class="row-btns"><button class="btn" data-a="undo">Undo</button><button class="btn primary" data-a="ok">Done</button></div></div>`, { onMount: (e2, c2) => {
             e2.querySelector('[data-a=ok]').onclick = c2;
-            e2.querySelector('[data-a=undo]').onclick = async () => { await Store.removeTxs(new Set(out.map(t => t.id))); localStorage.setItem('voiceDraft', text); c2(); render(); toast('Undone'); };
+            e2.querySelector('[data-a=undo]').onclick = async () => { await Store.removeTxs(new Set(ids)); localStorage.setItem('voiceDraft', text); c2(); render(); toast('Undone'); };
           } });
       };
       paint();
       if (mode === 'type' && !text) setTimeout(() => ta.focus(), 250);
+    } });
+  }
+  // ---------- ASK: questions about your own entries ("last 7 days gift walata kiyada giye?") ----------
+  // Gemini only turns the question into a search (what, which categories, which days). The app finds and adds up the entries itself,
+  // so no entries, amounts or balances are sent. It opens empty every time; the last few questions are kept as "Recent" chips.
+  const askRecent = () => { try { return JSON.parse(localStorage.getItem('askRecent') || '[]'); } catch (e) { return []; } };
+  const askKeep = (qn) => { const l = [qn, ...askRecent().filter(x => x.toLowerCase() !== qn.toLowerCase())].slice(0, 5); localStorage.setItem('askRecent', JSON.stringify(l)); };
+  async function askRead(question, audio) {
+    const d = D(), cats = gemCats(), accs = d.accounts.filter(a => !a.hidden || isWho(a));
+    const cName = (c) => (c.parentId ? splitEmoji(Store.category(c.parentId).name).label + ' > ' : '') + splitEmoji(c.name).label;
+    const [y, m] = curMonth(), [py, pm] = monthOf(y, m, 1), t = today();
+    const prompt = `A person asks a question about their own entries in their money app, in Sinhala, Singlish or English, often mixed. Do not answer it. Turn it into a search the app runs itself.
+Today is ${UI.DAYS[new Date().getDay()]} ${t}. "This month" (මේ මාසේ) is ${mStart(y, m)} to ${mEnd(y, m)}. "Last month" (පහුගිය මාසේ) is ${mStart(py, pm)} to ${mEnd(py, pm)}. "Last 7 days" is ${isoDate(new Date(Date.now() - 6 * 864e5))} to ${t}. "This year" is ${t.slice(0, 4)}-01-01 to ${t}.
+what: spent (money they spent: "kiyada giye", "කීයද ගියේ", the usual one), earned (money that came in, like salary), owe (how much a person owes them, or they owe a person: "Nimal mata kiyada denna thiyenne"), biggest (their biggest expenses), count (how many times).
+categoryIds: the categories the question is about, from the list (a main category covers its subcategories). [] for all categories.
+personIds: for owe, the people it is about (accounts marked "a person"). [] for everyone.
+accountIds: only when they ask about one of their accounts ("card eken kiyada giye"). Else [].
+words: a shop, app or note word to look for in the notes, like "PickMe" or "Keells". Else "".
+from and to: dates YYYY-MM-DD. When no time is said: this month for spent, earned, biggest and count; for owe, from 2000-01-01 to today.
+title: a short English title of what is counted, like "Gifts · last 7 days" or "PickMe · this month".
+Only if you really can't tell what they mean: question = a short English question, options = 2 to 4 short answers (for example "This month", "Last 7 days", "This year"). Else question "" and options [].
+heard: ${audio ? 'write down exactly what they said, in the script they used.' : 'copy their question.'}
+
+Categories (id | name | type):
+${cats.map((c, i) => `c${i} | ${cName(c)} | ${c.type}`).join('\n')}
+
+Accounts (id | name):
+${accs.map((a, i) => `a${i} | ${accLabel(a)}${isWho(a) ? ' (a person)' : ''}`).join('\n')}
+
+${audio ? 'Their voice recording is attached.' : 'Question: ' + question}`;
+    const S = (tp, extra) => Object.assign({ type: tp }, extra || {}), SA = S('ARRAY', { items: S('STRING') });
+    const j = await gemCall(gemKey(), {
+      contents: [{ role: 'user', parts: [{ text: prompt }, ...(audio ? [{ inlineData: { mimeType: audio.mime, data: audio.data } }] : [])] }],
+      generationConfig: { temperature: 0, responseMimeType: 'application/json', responseSchema: S('OBJECT', { properties: {
+        heard: S('STRING'), what: S('STRING', { enum: ['spent', 'earned', 'owe', 'biggest', 'count'] }), categoryIds: SA, personIds: SA, accountIds: SA, words: S('STRING'),
+        from: S('STRING'), to: S('STRING'), title: S('STRING'), question: S('STRING'), options: SA },
+        required: ['heard', 'what', 'categoryIds', 'personIds', 'accountIds', 'words', 'from', 'to', 'title', 'question', 'options'] }) },
+    }, audio ? 45000 : 25000);
+    const raw = (((j.candidates || [])[0] || {}).content || {}).parts || [];
+    let a; try { a = JSON.parse(raw.map(p => p.text || '').join('')); } catch (e) { throw new Error('Gemini gave an answer the app could not read'); }
+    const ids = (l, list, p) => (l || []).map(id => { const mm = new RegExp('^' + p + '(\\d+)$').exec(String(id).trim()); return mm && list[+mm[1]] ? list[+mm[1]].id : null; }).filter(Boolean);
+    const day = (s, dflt) => /^\d{4}-\d\d-\d\d$/.test(s || '') ? s : dflt;
+    return { heard: String(a.heard || question || '').trim(), what: ['spent', 'earned', 'owe', 'biggest', 'count'].includes(a.what) ? a.what : 'spent',
+      cats: ids(a.categoryIds, cats, 'c'), people: ids(a.personIds, accs, 'a').filter(id => isWho(Store.account(id))), accs: ids(a.accountIds, accs, 'a').filter(id => !isWho(Store.account(id))),
+      words: String(a.words || '').trim(), from: day(a.from, mStart(y, m)), to: day(a.to, t), title: String(a.title || '').slice(0, 50),
+      question: String(a.question || '').trim(), options: (a.options || []).map(String).filter(Boolean).slice(0, 4) };
+  }
+  // the search, on this phone: entries, total, and the same number of days just before
+  function askRun(f) {
+    if (f.what === 'owe') {
+      const bal = Store.balances(), ppl = f.people.length ? f.people : D().accounts.filter(a => isWho(a) && Math.abs(bal[a.id] || 0) > 0.004).map(a => a.id);
+      return { owe: ppl.map(id => [id, bal[id] || 0]) };
+    }
+    const cats = new Set(f.cats), accs = new Set(f.accs), w = f.words ? Voice.flat(Voice.roman(f.words)) : '', type = f.what === 'earned' ? 'income' : 'expense';
+    const inCat = (id) => !cats.size || (!!id && (cats.has(id) || cats.has((Store.topCategory(id) || {}).id)));
+    const match = (t, from, to) => t.type === type && t.date >= from && t.date <= to && t.note !== 'Difference' && inCat(t.categoryId) && (!accs.size || accs.has(t.accountId))
+      && (!w || Voice.flat(Voice.roman(t.note || '')).includes(w));
+    const list = D().txs.filter(t => match(t, f.from, f.to)).sort(f.what === 'biggest' ? (a, b) => b.amount - a.amount : sortTx);
+    const total = cents(list.reduce((s, t) => s + t.amount, 0)), n = daysFrom(f.from, f.to) + 1;
+    let prev = null;
+    if (f.from > '2001' && n <= 400) { const pf = isoDate(new Date(parseDate(f.from).getTime() - n * 864e5)), pt = isoDate(new Date(parseDate(f.from).getTime() - 864e5)); prev = cents(D().txs.filter(t => match(t, pf, pt)).reduce((s, t) => s + t.amount, 0)); }
+    return { list, total, prev, days: n };
+  }
+  const ASK_TIMES = [['Today', 0, 0], ['Last 7 days', 6, 0], ['This month', 'm', 0], ['Last month', 'm', 1], ['Last 3 months', 'm3', 0], ['This year', 'y', 0], ['All time', 'all', 0]];
+  function askTime([, k, b]) {
+    const t = today(), [y, m] = curMonth();
+    if (k === 'm') { const [yy, mm] = monthOf(y, m, b); return [mStart(yy, mm), b ? mEnd(yy, mm) : t]; }
+    if (k === 'm3') { const [yy, mm] = monthOf(y, m, 2); return [mStart(yy, mm), t]; }
+    if (k === 'y') return [t.slice(0, 4) + '-01-01', t];
+    if (k === 'all') return ['2000-01-01', t];
+    return [isoDate(new Date(Date.now() - k * 864e5)), t];
+  }
+  const askWhen = (f) => { const s = (d) => `${+d.slice(8)} ${UI.MONTHS[+d.slice(5, 7) - 1]}`; return f.from <= '2001' ? 'All time' : f.from === f.to ? s(f.from) : `${s(f.from)} – ${s(f.to)}${f.from.slice(0, 4) !== f.to.slice(0, 4) ? ' ' + f.to.slice(0, 4) : ''}`; };
+  function openAsk(start) {
+    if (!gemOn()) { toast('Ask uses Gemini. Turn it on first (free)'); return openGemini(); }
+    let talks = [], rec = null, busy = false;
+    sheet(`<div class="sheet-body ask"><div class="vo-head"><h3>✨ Ask</h3><span class="ask-hb"><button class="ask-new" id="ak-new">＋ New</button><button class="add-x" id="ak-x" aria-label="Close">✕</button></span></div>
+      <div id="ak-box"></div></div>
+      <div class="ed-foot ask-foot"><div class="ask-in"><input class="input" id="ak-in" placeholder="Example: last 7 days gift walata kiyada giye?" autocomplete="off" enterkeyhint="send"><button class="ask-mic" id="ak-mic" aria-label="Ask by voice">🎙️</button><button class="ask-send" id="ak-send" aria-label="Ask">➤</button></div></div>`, { full: true, onMount: (el, close) => {
+      const q = (s) => el.querySelector(s), box = q('#ak-box'), inp = q('#ak-in'), mic = q('#ak-mic');
+      const nm = (id) => esc(accLabel(Store.account(id) || { name: '?' }));
+      const ans = (k, x) => {
+        const f = x.f, r = x.r, chips = `<div class="ask-fl">${f.what === 'owe' ? '' : `<button data-when="${k}">📅 ${esc(askWhen(f))}</button>`}<button data-cats="${k}">${f.cats.length ? f.cats.map(id => esc(catLabel(id))).join(', ') : f.what === 'owe' ? '👤 ' + (f.people.length ? f.people.map(nm).join(', ') : 'Everyone') : '🗂️ All categories'}</button>${f.words ? `<button data-words="${k}">🏪 ${esc(f.words)} ✕</button>` : ''}${f.accs.map(id => `<span>${nm(id)}</span>`).join('')}${f.what === 'earned' ? '<span>➕ Income</span>' : ''}</div>`;
+        if (r.owe) return chips + `<div class="ask-ans">${r.owe.length ? r.owe.map(([id, v]) => `<div class="ask-owe"><b class="${v >= 0 ? 'inc' : 'exp'}">${money(Math.abs(v))}</b><small>${Math.abs(v) < 0.005 ? `${nm(id)} · all settled ✓` : v > 0 ? `${nm(id)} owes you` : `You owe ${nm(id)}`}</small></div>`).join('') : '<small>Nobody owes anything ✓</small>'}</div>`;
+        const head = f.what === 'count' ? `${r.list.length} time${r.list.length === 1 ? '' : 's'}` : money(r.total);
+        const lbl = f.what === 'earned' ? 'came in' : f.what === 'count' ? `${money(r.total, false)} in all` : f.what === 'biggest' ? 'spent · biggest first' : 'spent';
+        const cmp = r.prev == null || f.what === 'count' ? '' : Math.abs(r.total - r.prev) < 0.5 ? ' · same as the ' + r.days + ' days before' : ` · <b class="${(r.total > r.prev) === (f.what === 'earned') ? 'inc' : 'exp'}">${money(Math.abs(r.total - r.prev), false)} ${r.total > r.prev ? 'more' : 'less'}</b> than the ${r.days} days before`;
+        const shown = r.list.slice(0, x.all ? 200 : 6);
+        return chips + `<div class="ask-ans"><small>${esc(f.title || '')}</small><b class="${f.what === 'earned' ? 'inc' : 'exp'}">${head}</b><small>${r.list.length} entr${r.list.length === 1 ? 'y' : 'ies'} · ${lbl}${cmp}</small></div>`
+          + (shown.length ? `<section class="day ask-list">${shown.map(t => txRow(t)).join('')}</section>${r.list.length > shown.length ? `<button class="link-btn ask-all" data-all="${k}">Show all ${r.list.length}</button>` : ''}` : '<p class="muted small center">No entries match.</p>');
+      };
+      const paint = () => {
+        q('#ak-new').style.visibility = talks.length ? '' : 'hidden';
+        if (!talks.length) {
+          const rc = askRecent();
+          box.innerHTML = `<p class="muted small">Ask anything about your own entries, in සිංහල, Singlish or English.</p>
+            <div class="ask-orb"><button id="ak-big" class="${rec ? 'rec' : ''}" aria-label="Tap and ask">${rec ? '■' : '🎙️'}</button><b>${rec ? 'Listening… tap to stop' : busy ? '✨ Thinking…' : 'Tap and ask'}</b></div>
+            ${rc.length ? `<label class="lbl">Recent</label><div class="chip-row wrap">${rc.map(x => `<button class="chip" data-q="${esc(x)}">🕘 ${esc(x)}</button>`).join('')}</div>` : ''}
+            <label class="lbl">Try</label>${['මේ මාසේ කෑමට කීයද ගියේ?', 'How much did PickMe cost last month?', 'last 7 days gift walata kiyada giye?', 'biggest expenses this month?'].map(x => `<button class="ask-sug" data-q="${esc(x)}">💬 ${esc(x)}</button>`).join('')}
+            <p class="ask-priv">🔒 Gemini sees only your question, with your category and account names. Your entries and balances are counted on this phone and never sent.</p>`;
+        } else box.innerHTML = talks.map((x, k) => `<div class="ask-q">${esc(x.q)}</div>${x.wait ? '<div class="ask-ans wait"><small>✨ Thinking…</small></div>' : x.err ? `<p class="muted small">${esc(x.err)}</p>`
+          : x.f.question && x.f.options.length && !x.r ? `<div class="vo-ask"><p><b>${esc(x.f.question)}</b></p><div class="vo-qb">${x.f.options.map((o, j) => `<button data-opt="${k}" data-j="${j}">${esc(o)}</button>`).join('')}</div></div>` : ans(k, x)}`).join('')
+          + (rec || busy ? `<div class="ask-q wait">${rec ? '🎙️ Listening… tap ■ to stop' : '✨ Thinking…'}</div>` : '');
+        mic.textContent = rec ? '■' : '🎙️'; mic.classList.toggle('rec', !!rec);
+        const big = q('#ak-big'); if (big) big.onclick = talk;
+        $$('[data-q]', box).forEach(b => b.onclick = () => ask(b.dataset.q));
+        $$('[data-opt]', box).forEach(b => b.onclick = () => { const x = talks[+b.dataset.opt]; ask(`${x.q} (${x.f.options[+b.dataset.j]})`, null, true); });
+        $$('[data-all]', box).forEach(b => b.onclick = () => { talks[+b.dataset.all].all = true; paint(); });
+        $$('[data-words]', box).forEach(b => b.onclick = () => { const x = talks[+b.dataset.words]; x.f.words = ''; x.r = askRun(x.f); paint(); });
+        $$('[data-when]', box).forEach(b => b.onclick = () => { const x = talks[+b.dataset.when];
+          pickList('Which time?', `<div class="chip-row wrap">${ASK_TIMES.map((tm, j) => `<button class="chip" data-pick="${j}">${tm[0]}</button>`).join('')}</div>`, (j) => { const [a2, b2] = askTime(ASK_TIMES[+j]); x.f.from = a2; x.f.to = b2; x.f.title = ''; x.r = askRun(x.f); paint(); }); });
+        $$('[data-cats]', box).forEach(b => b.onclick = () => { const x = talks[+b.dataset.cats]; if (x.f.what === 'owe') return;
+          pickCategory(x.f.what === 'earned' ? 'income' : 'expense', (id) => { x.f.cats = id === 'turn' ? [] : [id]; x.f.title = ''; x.r = askRun(x.f); paint(); }, '🗂️ All categories'); });
+        bindTxRows(box);
+        box.scrollTop = box.scrollHeight; const sb = el.closest('.sheet'); if (talks.length && sb) sb.scrollTop = sb.scrollHeight;
+      };
+      async function ask(text, audio, again) {
+        text = String(text || '').trim(); if (!text && !audio) return toast('Type or say a question first');
+        if (busy) return; if (!navigator.onLine) return toast('No internet. Ask needs Gemini');
+        busy = true; inp.value = '';
+        const x = { q: text || '🎙️ …', wait: true }; talks.push(x); paint();
+        try {
+          const f = await askRead(text, audio); x.q = f.heard || text; x.f = f; x.wait = false;
+          if (!again) askKeep(x.q);
+          if (!(f.question && f.options.length)) x.r = askRun(f);
+        } catch (e) { x.wait = false; x.err = e.message; }
+        busy = false; paint();
+      }
+      async function talk() {
+        if (busy) return;
+        if (rec) { const r = rec; rec = null; const a = await r.stop(true); if (!a || a.secs < 0.8) { paint(); return toast('Too short. Tap, ask, then tap ■'); } return ask('', a); }
+        if (!canRecord()) return toast('This phone can\'t record here. Type your question');
+        try { rec = await recStart(); } catch (e) { return toast(/denied|NotAllowed|Permission/i.test(e.name + e.message) ? 'Allow the microphone: phone Settings → Apps → MoneyTalk → Permissions' : 'Could not use the microphone'); }
+        paint(); setTimeout(() => { if (rec) talk(); }, 30000);
+      }
+      mic.onclick = talk;
+      q('#ak-send').onclick = () => ask(inp.value);
+      inp.onkeydown = (e) => { if (e.key === 'Enter') ask(inp.value); };
+      q('#ak-new').onclick = () => { talks = []; paint(); inp.focus(); };
+      q('#ak-x').onclick = close;
+      el.closest('.sheet-wrap')._onClose = () => { if (rec) { rec.stop(false); rec = null; } };
+      paint();
+      if (start) ask(start);
     } });
   }
   function openEditor(tx, presetDate, presetAccount, draft, type) {
@@ -3820,7 +4208,7 @@ ${audio ? 'Their voice recording is attached.' : 'Text: ' + text}`;
     if (st.type === 'adjust') return editAdjust(tx);
     if (draft) for (const k of ['type', 'amount', 'date', 'accountId', 'toAccountId', 'note', 'categoryId']) if (draft[k] != null && draft[k] !== '') st[k] = draft[k];
     st.note = st.note || '';
-    let sp = splitState(tx); if (sp) { st.amount = sp.total; if (sp.by) st.accountId = ''; }   // the screen shows the whole payment
+    let sp = splitState(tx) || (draft && draft.sp ? JSON.parse(JSON.stringify(draft.sp)) : null); if (sp) { st.amount = sp.total; if (sp.by) st.accountId = ''; }   // the screen shows the whole payment
     let expr = editing || draft ? (+st.amount ? String(+(+st.amount).toFixed(2)) : '') : '';
     let tags = [...(tx && tx.tags || draft && draft.tags || [])];
     let topId = null, subId = null, subRow = false, catTouched = !!st.categoryId, repeat = false;
@@ -3829,6 +4217,7 @@ ${audio ? 'Their voice recording is attached.' : 'Text: ' + text}`;
     const firstAcc = (skip) => { const ord = (a) => ((d.groups.find(g => g.id === a.groupId) || {}).order || 0) * 1000 + (a.order || 0); return (d.accounts.filter(a => !a.hidden && a.id !== skip).sort((a, b) => ord(a) - ord(b))[0] || {}).id; };
     if (!st.accountId && !(draft && draft.accAsk)) st.accountId = presetAccount || (Store.account(lastAcc(st.type)) ? lastAcc(st.type) : '') || firstAcc();
     let nwTouched = !!(tx && tx.nw), nwChoice = tx && tx.nw || null;
+    if (draft && draft.nw) { nwTouched = true; nwChoice = draft.nw; }
     const oldFee = st.type === 'transfer' && editing ? Store.feeTx(tx) : null;
     let feeAmt = oldFee ? oldFee.amount : (draft && draft.fee) || 0;
     let feeTouched = !!(oldFee || (draft && (draft.fee || draft.feeKnown)) || editing), feeGuess = null;
@@ -3840,12 +4229,12 @@ ${audio ? 'Their voice recording is attached.' : 'Text: ' + text}`;
       <button class="add-amt" id="ed-amtbox" aria-label="Amount"><small>${esc(d.settings.currency)}</small><b id="ed-amt">0</b><em id="ed-eq"></em></button>
       <div class="add-mid">
         ${draft && draft.banner ? `<div class="sms-banner">${esc(draft.banner)}</div>` : draft ? `<div class="sms-banner">📩 Filled from your bank SMS${draft.dupe ? ' · <b>looks already added!</b>' : ''} — check it${draft.type === 'transfer' || draft.categoryId ? '' : ', pick a category'}, tap Save</div>` : ''}
-        <div id="ed-hist"></div><div id="ed-cats"></div><div id="ed-accs"></div><div id="ed-date"></div><div id="ed-nw"></div><div id="ed-fee"></div><div id="ed-extra"></div>
+        <div id="ed-hist"></div><div id="ed-cats"></div><div id="ed-accs"></div><div id="ed-date"></div><div id="ed-nw"></div><div id="ed-fee"></div><div id="ed-extra"></div>${draft && draft.onRemove ? '<div class="add-two"><button class="add-b del" id="ed-rm">🗑 Remove</button></div>' : ''}
         ${editing ? `<div class="add-two">${tx.type === 'expense' && !tx.feeOf ? `<button class="add-b" id="ed-sub">🔁 ${subOf(tx) ? 'Subscription' : 'It repeats'}</button>` : ''}${tx.type === 'expense' && !tx.feeOf && shopFor(tx) ? `<button class="add-b" id="ed-shop">🛍️ All ${esc(shopFor(tx).name.slice(0, 14))}</button>` : ''}
           <button class="add-b" id="ed-dup">⧉ Duplicate</button><button class="add-b del" id="ed-del">🗑 Delete</button></div>` : ''}
       </div>
       <div class="add-pad">${['1', '2', '3', '⌫', '4', '5', '6', '+', '7', '8', '9', '−', '.', '0', '00', '='].map((k, i) => `<button data-k="${k}" class="${i % 4 === 3 ? 'op' : ''}">${k}</button>`).join('')}</div>
-      <div class="add-foot">${editing || draft ? '' : '<button class="add-again" id="ed-again">Save &amp;<br>add another</button>'}<button class="save-big" id="ed-save">✓ Save</button></div>
+      <div class="add-foot">${editing || draft ? '' : '<button class="add-again" id="ed-again">Save &amp;<br>add another</button>'}<button class="save-big" id="ed-save">${draft && draft.hold ? '✓ Done' : '✓ Save'}</button></div>
     </div>`, { full: true, onMount: (el, close) => {
       const q = (s) => el.querySelector(s), box = q('.add'), isNew = !editing && (!draft || !!draft.fx);
       const evalExpr = () => Math.round((expr.replace(/−/g, '-').match(/[+-]?[0-9.]+/g) || []).reduce((s, p) => s + (parseFloat(p) || 0), 0) * 100) / 100;
@@ -3983,6 +4372,11 @@ ${audio ? 'Their voice recording is attached.' : 'Text: ' + text}`;
         if (cut && splitBad(sp, amount)) { toast(splitBad(sp, amount)); goSplit(); return; }
         if (!by && !Store.account(st.accountId)) { toast('Choose an account'); return; }
         if (st.type === 'transfer' && (!st.toAccountId || st.toAccountId === st.accountId)) { toast(st.toAccountId ? 'Choose two different accounts' : 'Pick where the money went (To)'); return; }
+        if (draft && draft.hold) {   // a voice card: the changes go back to the card, nothing is saved yet
+          const v = st.type === 'expense' ? (nwTouched ? nwChoice : catNw(cur())) : null;
+          draft.hold({ type: st.type, amount, date: st.date, note: st.note.trim(), categoryId: st.type === 'transfer' ? null : cur(), accountId: by || st.accountId, toAccountId: st.type === 'transfer' ? st.toAccountId : null, nw: v, tags: st.type !== 'transfer' ? tags : [], sp: cut ? JSON.parse(JSON.stringify(sp)) : null });
+          close(); return;
+        }
         const smsAt = draft && draft.tm ? new Date(st.date + 'T' + draft.tm).getTime() : 0;
         const out = {
           id: dup ? undefined : st.id, type: st.type, amount: cut ? cut.me : amount, date: st.date, note: st.note.trim(),
@@ -4066,6 +4460,7 @@ ${audio ? 'Their voice recording is attached.' : 'Text: ' + text}`;
       let saving = false; const once = (mode) => async () => { if (saving) return; saving = true; try { await save(mode); } finally { saving = false; } };   // a double tap saves once
       q('#ed-save').onclick = once(); if (q('#ed-again')) q('#ed-again').onclick = once('again');
       q('#ed-close').onclick = close;
+      if (q('#ed-rm')) q('#ed-rm').onclick = () => { close(); draft.onRemove(); };
       if (q('#ed-voice')) q('#ed-voice').onclick = () => { close(); setTimeout(() => openVoice(st.type === 'income' ? 'income' : 'expense'), 60); };
       // phone Back button: a number pad you opened by hand closes first
       el.closest('.sheet-wrap')._back = () => { if (padOpen && !isNew) { setPad(false); return true; } return false; };
@@ -4178,7 +4573,7 @@ ${audio ? 'Their voice recording is attached.' : 'Text: ' + text}`;
     if (!f) return;
     try {
       let data = null; const text = await f.text(); try { data = JSON.parse(text); } catch (_) { /* not a .json: said below */ }
-      if (!data || !Array.isArray(data.txs) || !Array.isArray(data.accounts)) throw new Error(text.startsWith('SQLite format 3') ? 'this is a Money Manager backup. Use “Pick Money Manager backup” for it.' : 'this is not a Pocket Ledger backup (.json).');
+      if (!data || !Array.isArray(data.txs) || !Array.isArray(data.accounts)) throw new Error(text.startsWith('SQLite format 3') ? 'this is a Money Manager backup. Use “Pick Money Manager backup” for it.' : 'this is not a MoneyTalk backup (.json).');
       if (!await UI.confirm('Restore this backup?', `It has ${data.txs.length} transactions. Current data will be replaced.`, 'Restore')) return;
       await Store.replace(data); render(); toast('Backup restored ✓');
     } catch (err) { toast('Restore failed: ' + err.message); }
@@ -4214,7 +4609,7 @@ ${audio ? 'Their voice recording is attached.' : 'Text: ' + text}`;
   }
   sharedSms();
   window.addEventListener('hashchange', sharedSms);
-  // Android app: Messages → Share → Pocket Ledger, and new bank SMS
+  // Android app: Messages → Share → MoneyTalk, and new bank SMS
   Native.onShared(t => { document.querySelectorAll('#sheet-root .sheet-wrap').forEach(w => w.remove()); setTimeout(() => fromSms(t), 400); });
   Native.onResume(() => checkSms());
   Native.onSmsTap(() => checkSms().then(() => { if (smsCan.length && !smsFresh().length && !document.querySelector('.sheet-wrap.open')) { S.tab = 'trans'; return goPage('todo'); } if (!smsSt().on && !document.querySelector('.sheet-wrap.open')) return startScan(); if (smsNew.length && !document.querySelector('.sheet-wrap.open')) openSmsInbox(); }));
