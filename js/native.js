@@ -129,6 +129,17 @@ const Native = (() => {
       return 'ok';
     } catch (e) { console.warn('subscriptions', e); return 'unsupported'; }
   }
+  // one notification by its id (null cancels it), e.g. the Sunday check-in (id 9300)
+  async function setOne(id, x) {
+    const ln = P('LocalNotifications'); if (!ln) return 'unsupported';
+    try {
+      if (((await ln.getPending()).notifications || []).some(n => n.id === id)) await ln.cancel({ notifications: [{ id }] });
+      if (!x || !(x.at > new Date())) return 'off';
+      if (await notifState(false) !== 'granted') return 'denied';
+      await ln.schedule({ notifications: [{ id, title: x.title, body: x.body, schedule: { at: x.at, allowWhileIdle: true }, isExactNotification: false, smallIcon: 'ic_stat_ledger', iconColor: '#c0603f' }] });
+      return 'ok';
+    } catch (e) { console.warn('notification', e); return 'unsupported'; }
+  }
   async function testNotification() {
     const ln = P('LocalNotifications');
     if (await notifState(true) !== 'granted') return false;
@@ -184,6 +195,6 @@ const Native = (() => {
     const pn = P('PocketNative'); if (pn) pn.setBarColor({ color }).catch(() => {});
   }
 
-  return { getPic, onBack, on, ready, get info() { return info; }, saveFile, saveDoc, driveToken, driveClear, safetyCopy, lastCopy, onPause, notifState, setReminders, setSubs, testNotification,
+  return { getPic, onBack, on, ready, get info() { return info; }, saveFile, saveDoc, driveToken, driveClear, safetyCopy, lastCopy, onPause, notifState, setReminders, setSubs, setOne, testNotification,
     shareText: (text) => P('Share').share({ text }), onShared, onSmsTap, onResume, askSms, smsHealth, openPhone, readSms, statusBar, checkUpdate, installUpdate };
 })();

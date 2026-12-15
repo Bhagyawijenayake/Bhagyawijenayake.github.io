@@ -1,7 +1,7 @@
 // Main app: screens (Home / Stats / Accounts / More) and the transaction editor.
 (() => {
   const { esc, $, $$, money, short, MONTHS, pad, isoDate, today, parseDate, dayLabel, splitEmoji, colorFor, toast, sheet } = UI;
-  const APP_VERSION = 69;   // bump together with CACHE in sw.js
+  const APP_VERSION = 70;   // bump together with CACHE in sw.js
   const now = new Date();
   const S = {
     tab: 'trans', y: now.getFullYear(), m: now.getMonth(),
@@ -84,6 +84,7 @@
   const accTail = (a) => { const l = [...new Set([a.acctNo, a.cardNo].map(x => (String(x || '').match(/\d{3,4}(?=\D*$)/) || [''])[0]).filter(x => x && !a.name.includes(x)))]; return l.map(x => '•• ' + x).join('  '); };
   const signed = (tx) => tx.type === 'income' ? tx.amount : tx.type === 'expense' ? -tx.amount : tx.type === 'adjust' ? tx.amount : 0;
   const amtClass = (tx) => tx.type === 'income' || (tx.type === 'adjust' && tx.amount >= 0) ? 'inc' : tx.type === 'transfer' ? 'tr' : 'exp';
+  const IC = (n, size = 18, cls = '') => UIcons.ui(n, size, cls);   // a line icon for buttons and menus
   const sortTx = (a, b) => b.date.localeCompare(a.date) || (b.time || 0) - (a.time || 0);
   // ---------- MONTHS: a month can start on salary day ----------
   // settings.monthDay: 1-28, 31 = the last day. A start after the 15th gets the name of the next month (26 Nov to 25 Dec = December).
@@ -1376,6 +1377,7 @@
         if (at > new Date()) items.push({ at, title: `🔁 ${s.name} is due tomorrow`, body: `About ${s.fx || money(s.amount)}${a ? ' from ' + a.name : ''}. Check there is enough money.` });
       }
     }
+    weekNotify();
     return Native.setSubs(items.sort((a, b) => a.at - b.at).slice(0, 60));
   }
   const subHidden = () => { try { return JSON.parse(localStorage.getItem('subHide') || '[]'); } catch (e) { return []; } };
@@ -2214,7 +2216,7 @@ ${tipFacts()}` }] }],
     const c = tipsOn() && tipsCache(); if (!c || !c.tips || !c.tips.length || daysFrom(c.day, today()) > 2) return '';
     const i = (+localStorage.getItem('gemTipI') || 0) % c.tips.length, t = c.tips[i];
     const txt = esc(t.t).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>');
-    return `<button class="home-tip" id="home-tip" aria-label="Next tip"><i>${esc(t.e)}</i><p><s>✨ GEMINI</s>${txt}</p>
+    return `<button class="home-tip" id="home-tip" aria-label="Next tip"><i>${esc(t.e)}</i><p><s>${IC('sparkles', 12)} GEMINI</s>${txt}</p>
       ${c.tips.length > 1 ? `<span class="tip-dots">${c.tips.map((_, k) => `<u class="${k === i ? 'on' : ''}"></u>`).join('')}</span>` : ''}</button>`;
   }
   function viewHome() {
@@ -2224,15 +2226,93 @@ ${tipFacts()}` }] }],
     const no = (a) => lastNo(a) && !a.name.includes(lastNo(a)) ? '•• ' + lastNo(a) : ((D().groups.find(g => g.id === a.groupId) || {}).name || '').replace(/^accounts?$/i, '');
     const [cy, cm] = curMonth(), own = ownMonth(), open = D().settings.monthOpen === monthKey(...monthOf(cy, cm, -1)), gone = daysFrom(mStart(cy, cm), today()), to = daysFrom(today(), mEnd(cy, cm)) + 1;
     if (own && s.inc && s.left >= 0) big[1] = open ? 'left until your salary comes' : 'left until salary day';
-    return `<header class="top"><button class="top-mo" id="home-mo"><h1>${MONTH_FULL[cm]} <span>▼</span></h1>${oddMonth(cy, cm) ? `<small>${range(cy, cm)}</small>` : ''}</button>
-        ${bakLine()}<button class="ask-pill" id="ask-open" aria-label="Ask about your money">✨ Ask</button><button class="icon-btn bell" id="bell" aria-label="To do${todo ? ', ' + todo : ''}">🔔${todo ? `<i>${todo}</i>` : ''}</button></header>
-      <div class="home-hero ${big[2]}"><button class="hh-main" id="left-open"><b class="hh-big">${big[0]}</b><span>${big[1]}</span><small>${s.inc ? `Spent ${money(s.exp, false)} this month${cmp}` : `Add your income to see what is left${cmp}`}</small>${own ? `<em class="hh-bar"><i style="width:${Math.round(gone / (gone + to) * 100)}%"></i></em><small>${open ? 'Waiting for your salary' : `${to} day${to === 1 ? '' : 's'} left`}</small>` : ''}</button>
+    const head = `<header class="top"><button class="top-mo" id="home-mo"><h1>${MONTH_FULL[cm]}<span class="mo-dd">${IC('chevron-down', 20)}</span></h1>${oddMonth(cy, cm) ? `<small>${range(cy, cm)}</small>` : ''}</button>
+        <span class="top-r">${bakLine()}<button class="ask-pill" id="ask-open" aria-label="Ask about your money">${IC('sparkles', 16)}Ask</button><button class="icon-btn bell" id="bell" aria-label="To do${todo ? ', ' + todo : ''}">${IC('bell', 20)}${todo ? `<i>${todo}</i>` : ''}</button></span></header>`;
+    const heroHtml = `<div class="home-hero ${big[2]}"><button class="hh-main" id="left-open"><b class="hh-big">${big[0]}</b><span>${big[1]}</span><small>${s.inc ? `Spent ${money(s.exp, false)} this month${cmp}` : `Add your income to see what is left${cmp}`}</small>${own ? `<em class="hh-bar"><i style="width:${Math.round(gone / (gone + to) * 100)}%"></i></em><small>${open ? 'Waiting for your salary' : `${to} day${to === 1 ? '' : 's'} left`}</small>` : ''}</button>
         ${nx && nx.n <= 31 ? `<button class="hh-next" id="next-sub">${subIcon(nx.s)}<span><b>${esc(nx.s.name)}</b> ${money(nx.s.amount, false)}</span><small>${nx.n < 0 ? 'was due ' : ''}${subWhen(nx.n)}</small></button>` : ''}</div>
-      ${tipCard()}
-      ${accs.length ? `<div class="home-lbl">Accounts <button id="accs-all">See all</button></div>
-      <div class="home-accs">${accs.map(a => `<button class="home-acc" data-hacc="${esc(a.id)}"><span>${accBadge(a)}<span>${esc(splitEmoji(a.name).emoji ? splitEmoji(a.name).label : a.name)}<small>${esc(no(a))}</small></span></span><b class="${(bal[a.id] || 0) < 0 ? 'exp' : ''}">${money(bal[a.id] || 0, false)}</b></button>`).join('')}</div>` : ''}
-      <div class="home-lbl">Latest <button id="list-all">See all</button></div>
-      ${latest.length ? `<section class="day home-latest">${latest.map(t => txRow(t)).join('')}</section>` : '<p class="empty-msg">No entries yet.</p>'}`;
+`;
+    const vp = vPending();
+    const B = {
+      hero: heroHtml,
+      tip: tipCard(),
+      accs: accs.length ? `<div class="home-lbl">Accounts <button id="accs-all">See all</button></div>
+      <div class="home-accs">${accs.map(a => `<button class="home-acc" data-hacc="${esc(a.id)}"><span>${accBadge(a)}<span>${esc(splitEmoji(a.name).emoji ? splitEmoji(a.name).label : a.name)}<small>${esc(no(a))}</small></span></span><b class="${(bal[a.id] || 0) < 0 ? 'exp' : ''}">${money(bal[a.id] || 0, false)}</b></button>`).join('')}</div>` : '',
+      latest: `<div class="home-lbl">Latest <button id="list-all">See all</button></div>
+      ${latest.length ? `<section class="day home-latest">${latest.map(t => txRow(t)).join('')}</section>` : '<p class="empty-msg">No entries yet.</p>'}`,
+      cards: yourCards(),
+    };
+    return head + (vp ? `<button class="home-vo" id="home-vo">${IC('mic', 18)}<span><b>${vp} voice entr${vp === 1 ? 'y' : 'ies'}</b> not added yet</span><u>Open</u></button>` : '')
+      + homeOrder().map(k => B[k] ? `<div class="hblk" data-blk="${k}">${B[k]}</div>` : '').join('');
+  }
+  // ---------- HOME BLOCKS: hold any block to change their order ----------
+  const HOME_BLOCKS = { hero: ['wallet', 'Top card', 'Left this month and the next bill'], tip: ['lightbulb', 'Tip of the day', 'One Gemini tip'], accs: ['landmark', 'Accounts', 'Your accounts, side by side'], latest: ['list', 'Latest entries', 'Your 4 newest entries'], cards: ['pin', 'Your cards', 'Week check-in and pinned questions'] };
+  const homeOrder = () => { let l = []; try { l = JSON.parse(localStorage.getItem('homeOrder') || '[]'); } catch (e) { l = []; } l = l.filter(k => HOME_BLOCKS[k]); for (const k of Object.keys(HOME_BLOCKS)) if (!l.includes(k)) l.push(k); return l; };
+  function arrangeHome() {
+    sheet(`<div class="sheet-body arr"><div class="vo-head"><h3>Arrange Home</h3><button class="add-x" data-a="ok" aria-label="Done">${IC('x', 20)}</button></div>
+      <p class="muted small">Drag a block by its handle to move it.</p><div class="arr-list" id="arr"></div>
+      <button class="link-btn" id="arr-reset">${IC('rotate-ccw', 14)} Back to the normal order</button>
+      ${localStorage.getItem('weekCardOff') === '1' ? `<button class="link-btn" id="arr-week">${IC('calendar-check', 14)} Show the week check-in again</button>` : ''}
+      <button class="btn primary block" data-a="ok">Done</button></div>`, { onMount: (el, close) => {
+      const box = el.querySelector('#arr');
+      const paint = (order) => { box.innerHTML = order.map(k => `<div class="arr-row" data-k="${k}"><span class="arr-h" aria-label="Drag">${IC('grip-vertical', 22)}</span><i>${IC(HOME_BLOCKS[k][0], 20)}</i><span><b>${HOME_BLOCKS[k][1]}</b><small>${HOME_BLOCKS[k][2]}</small></span></div>`).join(''); bind(); };
+      const save = () => { localStorage.setItem('homeOrder', JSON.stringify($$('.arr-row', box).map(r => r.dataset.k))); render(); };
+      function bind() {
+        $$('.arr-row', box).forEach(row => {
+          row.onpointerdown = (e) => {   // moving the row in the page loses the pointer, so the page listens
+            if (e.button > 0) return; e.preventDefault(); row.classList.add('lift'); if (navigator.vibrate) navigator.vibrate(10);
+            const move = (ev) => { let at = null; for (const r of box.children) { if (r === row) continue; const b = r.getBoundingClientRect(); if (ev.clientY < b.top + b.height / 2) { at = r; break; } } if (row.nextSibling !== at && at !== row) box.insertBefore(row, at); };
+            const up = () => { document.removeEventListener('pointermove', move); document.removeEventListener('pointerup', up); document.removeEventListener('pointercancel', up); row.classList.remove('lift'); save(); };
+            document.addEventListener('pointermove', move); document.addEventListener('pointerup', up); document.addEventListener('pointercancel', up);
+          };
+        });
+      }
+      paint(homeOrder());
+      el.querySelector('#arr-reset').onclick = () => { localStorage.removeItem('homeOrder'); paint(homeOrder()); render(); toast('Back to the normal order'); };
+      const wk = el.querySelector('#arr-week'); if (wk) wk.onclick = () => { localStorage.removeItem('weekCardOff'); wk.remove(); render(); weekNotify(); toast('The week check-in is back'); };
+      $$('[data-a=ok]', el).forEach(b => b.onclick = close);
+    } });
+  }
+  // hold a block for half a second → Arrange Home (a normal tap still works)
+  function holdToArrange(root) {
+    let t = 0, x0 = 0, y0 = 0, fired = false;
+    const stop = () => { clearTimeout(t); t = 0; };
+    $$('[data-blk]', root).forEach(b => {
+      b.addEventListener('pointerdown', (e) => { if (e.button > 0) return; fired = false; x0 = e.clientX; y0 = e.clientY; stop(); t = setTimeout(() => { fired = true; if (navigator.vibrate) navigator.vibrate(20); arrangeHome(); }, 550); });
+      b.addEventListener('pointermove', (e) => { if (t && Math.hypot(e.clientX - x0, e.clientY - y0) > 10) stop(); });
+      ['pointerup', 'pointercancel', 'pointerleave'].forEach(ev => b.addEventListener(ev, stop));
+      b.addEventListener('click', (e) => { if (fired) { e.stopPropagation(); e.preventDefault(); fired = false; } }, true);
+      b.addEventListener('contextmenu', (e) => e.preventDefault());
+    });
+  }
+  // ---------- YOUR CARDS: the week check-in and pinned Ask questions ----------
+  function weekNums() {
+    const t = today(), d = parseDate(t), dow = (d.getDay() + 6) % 7, mon = isoDate(new Date(d.getTime() - dow * 864e5));   // the week starts on Monday
+    const pMon = isoDate(new Date(parseDate(mon).getTime() - 7 * 864e5)), pTo = isoDate(new Date(parseDate(t).getTime() - 7 * 864e5));
+    const sp = (a, b) => D().txs.filter(x => x.type === 'expense' && x.date >= a && x.date <= b && x.note !== 'Difference').reduce((s, x) => s + x.amount, 0);
+    return { now: sp(mon, t), was: sp(pMon, pTo), day: dow, sunday: dow === 6 };
+  }
+  function weekLine(w) {
+    if (!w.was) return w.now ? 'The first week to compare' : 'Nothing spent yet this week';
+    const p = Math.round((w.now - w.was) / w.was * 100);
+    return Math.abs(p) < 3 ? 'About the same as last week' : p < 0 ? `${-p}% less than last week by today 👏` : `${p}% more than last week by today`;
+  }
+  function yourCards() {
+    const l = pins(), wkOn = localStorage.getItem('weekCardOff') !== '1';
+    if (!l.length && !wkOn) return '';
+    const card = (id, icon, ttl, big, sub, cls = '') => `<div class="ycard ${cls}"><button class="yc-main" data-yc="${id}"><small>${IC(icon, 14)}${esc(ttl)}</small><b>${big}</b>${sub ? `<span>${sub}</span>` : ''}</button><button class="yc-x" data-ycx="${id}" aria-label="Remove">${IC('x', 15)}</button></div>`;
+    let h = '';
+    if (wkOn) { const w = weekNums(); h += card('week', 'calendar-check', w.sunday ? 'Sunday check-in' : 'This week so far', money(w.now, false), esc(weekLine(w)).replace('👏', '👏'), 'wk'); }
+    for (const p of l) { const f = pinNow(p), r = askRun(f), hd = askHead(f, r); h += card(p.id, 'pin', p.title || p.q, hd.big, [hd.lbl, hd.sub].filter(Boolean).join(' · ')); }
+    return `<div class="home-lbl">Your cards</div><div class="ycards">${h}</div>`;
+  }
+  // a notification on Sunday evening with the week (Android app only)
+  function weekNotify() {
+    if (!Native.on || !Native.setOne) return;
+    if (localStorage.getItem('weekCardOff') === '1') return Native.setOne(9300, null);
+    const w = weekNums(), d = new Date(); d.setDate(d.getDate() + (7 - ((d.getDay() + 6) % 7) - 1)); d.setHours(19, 0, 0, 0);
+    if (d <= new Date()) d.setDate(d.getDate() + 7);
+    const same = w.day === 6 || d.getTime() - Date.now() < 7 * 864e5;
+    Native.setOne(9300, { at: d, title: 'Your week in MoneyTalk 📊', body: same && w.now ? `${money(w.now)} spent this week · ${weekLine(w).replace(' by today', '')}` : 'Tap to see how your week went' });
   }
   function bindHome(root) {
     bindTxRows(root);
@@ -2244,6 +2324,11 @@ ${tipFacts()}` }] }],
       goPage('list');
     });
     $$('[data-hacc]', root).forEach(b => b.onclick = () => openAccount(b.dataset.hacc));
+    on('#home-vo', () => openVoice());
+    $$('[data-yc]', root).forEach(b => b.onclick = () => { const id = b.dataset.yc; if (id === 'week') { const [a, c] = [isoDate(new Date(parseDate(today()).getTime() - ((parseDate(today()).getDay() + 6) % 7) * 864e5)), today()]; return openAsk(null, { q: 'This week', f: { what: 'spent', cats: [], people: [], accs: [], words: '', from: a, to: c, title: 'This week' } }); }
+      const p = pins().find(x => x.id === id); if (p) openAsk(null, p); });
+    $$('[data-ycx]', root).forEach(b => b.onclick = () => { const id = b.dataset.ycx; if (id === 'week') { localStorage.setItem('weekCardOff', '1'); weekNotify(); toast('Hidden. Hold any block on Home to bring it back'); } else { pinsSave(pins().filter(x => x.id !== id)); toast('Removed from Home'); } render(); });
+    holdToArrange(root);
     const tip = () => on('#home-tip', () => { localStorage.setItem('gemTipI', (+localStorage.getItem('gemTipI') || 0) + 1); const t = $('#home-tip', root); if (t) t.outerHTML = tipCard(); tip(); });
     tip();
     tipsLoad();
@@ -2268,7 +2353,9 @@ ${tipFacts()}` }] }],
     return { e: late ? '⚠️' : '☁️', t: late ? `No backup for ${n} days` : 'Back up to Google Drive', s: why, u: 'Back up', go: () => driveBackup(false), hide: () => bakHide('late', 1) };
   }
   // the small line next to the bell
-  const bakLine = () => { const l = Drive.connected() && Drive.info().lastBackup; return !l ? '' : bakWaits() ? '<button class="bak-line wait" id="bak-line">☁️ Back up now</button>' : `<button class="bak-line" id="bak-line"><i>✓</i> Backed up ${agoText(l)}</button>`; };
+  // a small cloud next to Ask: ✓ and how long ago ("1h"); the full time is in its label and on the Drive page
+  const agoShort = (ms) => { const m = Math.floor((Date.now() - ms) / 6e4), h = Math.floor(m / 60), d = Math.floor(h / 24); return m < 2 ? 'now' : m < 60 ? m + 'm' : h < 24 ? h + 'h' : d + 'd'; };
+  const bakLine = () => { const l = Drive.connected() && Drive.info().lastBackup; return !l ? '' : bakWaits() ? `<button class="bak-line wait" id="bak-line" aria-label="Back up now">${IC('cloud-upload', 18)}</button>` : `<button class="bak-line" id="bak-line" aria-label="Backed up ${agoText(l)}" title="Backed up ${agoText(l)}">${IC('cloud-check', 18)}<small>${agoShort(l)}</small></button>`; };
   // { e, t, s, u, go, hide, part, soft }: soft = only to know, not counted on the bell
   function todoList() {
     const out = [], n = smsFresh().length, nc = noCat().length, rem = dueReminder(), off = balOff(), names = shopAsk(), bals = Store.balances();
@@ -2300,7 +2387,7 @@ ${tipFacts()}` }] }],
   let todos = [];
   function viewTodo() {
     todos = todoList(); let part = '';
-    return `<header class="top"><h1>🔔 To do</h1><button class="icon-btn" id="todo-x" aria-label="Close">✕</button></header>
+    return `<header class="top"><h1>To do</h1><button class="icon-btn" id="todo-x" aria-label="Close">${IC('x', 20)}</button></header>
       ${todos.some(x => !x.soft) ? '' : '<div class="todo-ok">🎉<b>All done</b><small>Nothing needs you now.</small></div>'}
       ${todos.map((x, i) => {
         const h = x.part && x.part !== part ? `<div class="todo-lbl">${x.part}</div>` : ''; part = x.part;
@@ -2377,9 +2464,9 @@ ${tipFacts()}` }] }],
         ${S.searching ? `<input class="search-in" id="search" placeholder="Search notes, categories, accounts…" value="${esc(S.search)}">`
                       : monthNav(`${MONTHS[S.m]} ${S.y}`, oddMonth(S.y, S.m) ? range(S.y, S.m) : '')}
         <span class="top-btns">
-          ${S.searching ? '' : `<button class="icon-btn" id="cal-btn" aria-label="${S.homeMode === 'calendar' ? 'List' : 'Calendar'}">${S.homeMode === 'calendar' ? '📋' : '📅'}</button>`}
+          ${S.searching ? '' : `<button class="icon-btn" id="cal-btn" aria-label="${S.homeMode === 'calendar' ? 'List' : 'Calendar'}">${S.homeMode === 'calendar' ? IC('list', 19) : IC('calendar', 19)}</button>`}
           <button class="icon-btn filter-btn ${fc ? 'on' : ''}" id="filter-btn" aria-label="Filter"><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h16l-6 7.5V19l-4 1.5v-8z"/></svg>${fc ? `<i class="badge">${fc}</i>` : ''}</button>
-          <button class="icon-btn" id="search-btn" aria-label="Search">${S.searching ? '✕' : '🔍'}</button></span>
+          <button class="icon-btn" id="search-btn" aria-label="Search">${S.searching ? IC('x', 19) : IC('search', 19)}</button></span>
       </header>
       <button class="crumb" id="to-home">‹ Home</button>
       ${fc ? filterChips() : ''}
@@ -2742,7 +2829,7 @@ ${tipFacts()}` }] }],
   function openRecap(y, m) {
     const r = recapOf(y, m), d = r.exp - r.was, cat = r.cat && Store.category(r.cat[0]); recapSeen(y, m);
     const row = (icon, sm, t, v = '') => `<div class="big-row">${icon}<span><small>${sm}</small>${t}</span>${v ? `<b>${v}</b>` : ''}</div>`, e = (x) => Icons.tile('tag', 'menu-ic', 22, x);
-    sheet(`<div class="same cp"><div class="add-top"><h3>🎉 Your ${FULL[m]}</h3><button class="add-x" data-a="x" aria-label="Close">✕</button></div>
+    sheet(`<div class="same cp"><div class="add-top"><h3>🎉 Your ${FULL[m]}</h3><button class="add-x" data-a="x" aria-label="Close">${IC('x', 20)}</button></div>
       <div class="same-mid">
         <div class="cp-hero"><small>You spent</small><b>${money(r.exp, false)}</b><small>${!r.was ? `${r.n} ${r.n === 1 ? 'entry' : 'entries'}` : Math.abs(d) < 0.5 ? `the same as ${FULL[r.pm]}` : `${moreLess(d, 'expense')} than ${FULL[r.pm]}`}</small></div>
         ${cat ? row(e(splitEmoji(cat.name).emoji || Icons.emoji(Icons.forName(cat.name, 'expense'))), 'Biggest category', esc(splitEmoji(cat.name).label), money(r.cat[1], false)) : ''}
@@ -2809,11 +2896,6 @@ ${tipFacts()}` }] }],
     const nu = MILES.filter(v => nw >= v && !(v in st.miles)); if (!nu.length) return;
     for (const v of nu) st.miles[v] = t; await Store.save(); render(); confetti();
   }
-  function confetti() {
-    const box = document.createElement('div'), cols = ['#e8563f', '#f2b33d', '#3bb273', '#7a5cf0', '#4aa3e8', '#f07ab0']; box.className = 'confetti';
-    box.innerHTML = Array.from({ length: 90 }, (_, i) => `<i style="left:${Math.random() * 100}%;background:${cols[i % 6]};animation-delay:${(Math.random() * .6).toFixed(2)}s;animation-duration:${(1.8 + Math.random() * 1.4).toFixed(2)}s;--r:${Math.round(Math.random() * 720 - 360)}deg"></i>`).join('');
-    document.body.appendChild(box); if (navigator.vibrate) navigator.vibrate([30, 60, 30]); setTimeout(() => box.remove(), 3800);
-  }
   function viewAccounts() {
     const bal = Store.balances();
     const accs = D().accounts.filter(a => !a.hidden || Math.abs(bal[a.id] || 0) > 0.004);
@@ -2833,7 +2915,7 @@ ${tipFacts()}` }] }],
     let owedToMe = 0, iOwe = 0;
     accs.filter(isPerson).forEach(a => { const v = bal[a.id] || 0; if (v > 0) owedToMe += v; else iOwe -= v; });
     const peopleCard = accs.some(isPerson) ? `<button class="owe-card" id="friends"><span>🤝 People owe you <b class="inc">${money(owedToMe, false)}</b></span><span>You owe <b class="exp">${money(iOwe, false)}</b> ›</span></button>` : '';
-    return `<header class="top"><h1>Accounts</h1><button class="icon-btn" id="add-acc" aria-label="Add account">＋</button></header>
+    return `<header class="top"><h1>Accounts</h1><button class="icon-btn" id="add-acc" aria-label="Add account">${IC('plus', 22)}</button></header>
       <div class="networth"><label>Net worth</label><div class="nw-big">${money(assets + liab)}</div>
         <div class="nw-row"><span>Assets <b class="inc">${money(assets, false)}</b></span><span>Liabilities <b class="exp">${money(Math.abs(liab), false)}</b></span></div>${motive(assets + liab, counted)}</div>
       ${peopleCard}
@@ -2870,8 +2952,8 @@ ${tipFacts()}` }] }],
     const oweTxt = !isPerson(a) ? '' : bal > 0.004 ? `<p class="inc">${esc(a.name)} owes you ${money(bal)}</p>` : bal < -0.004 ? `<p class="exp">You owe ${esc(a.name)} ${money(-bal)}</p>` : '<p class="muted">All settled ✓</p>';
     sheet(`<div class="sheet-body">${accCard(a, bal)}${oweTxt}${(() => { const x = balDiff(id); return !x ? '' : Math.abs(x.diff) < 1 ? `<p class="muted small">✅ Matches the bank SMS of ${esc(dayLabel(x.day))}</p>` : `<button class="link-btn" data-a="bal">⚖️ ${money(Math.abs(x.diff), false)} different from the bank SMS ›</button>`; })()}
       ${isPerson(a) && Math.abs(bal) > 0.004 ? '<div class="fr-go"><button class="btn primary" data-a="settle">✓ Settle up</button><button class="btn" data-a="msg">💬 Message</button></div>' : ''}
-      <div class="chip-row">${isPerson(a) ? `<button class="chip" data-a="remind">🔔 ${friendDays(a) ? { 7: '1 week', 14: '2 weeks', 30: '1 month' }[friendDays(a)] || friendDays(a) + ' days' : 'Off'}</button>` : ''}<button class="chip" data-a="adjust">⚖️ Adjust balance</button><button class="chip" data-a="edit">✏️ Edit</button>
-      <button class="chip" data-a="add">＋ Add here</button></div></div>
+      <div class="chip-row wrap">${isPerson(a) ? `<button class="chip" data-a="remind">${IC('bell', 15)} ${friendDays(a) ? { 7: '1 week', 14: '2 weeks', 30: '1 month' }[friendDays(a)] || friendDays(a) + ' days' : 'Off'}</button>` : ''}<button class="chip" data-a="adjust">${IC('scale', 15)} Adjust balance</button><button class="chip" data-a="edit">${IC('pencil', 15)} Edit</button>
+      <button class="chip" data-a="add">${IC('plus', 15)} Add here</button></div></div>
       <div class="list sheet-list">${rows || '<p class="empty-msg">No transactions</p>'}</div>`, { full: true, onMount: (el, close) => {
         const later = (fn) => { close(); setTimeout(fn, 230); };
         $$('[data-tx]', el).forEach(b => b.onclick = () => later(() => openEditor(D().txs.find(t => t.id === b.dataset.tx))));
@@ -3028,28 +3110,28 @@ ${tipFacts()}` }] }],
         <button class="link-btn" id="m-replace">Replace everything with a backup instead of merging</button>
       </div>`;
     // bank SMS first. An Android phone without it (the website, also as an app) is told where it is
-    const sms = Native.info.sms ? `<button id="m-scan">${Icons.tile('search', 'menu-ic', 22, '🔍')}<span>Scan messages<small>Find bank SMS, tick them and add them together</small></span></button>
-        <button id="m-sms">${Icons.tile('chat', 'menu-ic', 22, '📩')}<span>Read new bank SMS<small>${smsSt().on && Native.info.smsAllowed ? 'On · new bank SMS show up under the 🔔' : 'Off · tap to turn on'}</small></span></button>`
-      : !Native.on && /android/i.test(navigator.userAgent) ? `<button id="m-nosms">${Icons.tile('search', 'menu-ic', 22, '🔍')}<span>Scan messages<small>Not in this app · tap to see why</small></span></button>` : '';
+    const sms = Native.info.sms ? `<button id="m-scan">${menuIc('search')}<span>Scan messages<small>Find bank SMS, tick them and add them together</small></span></button>
+        <button id="m-sms">${menuIc('message-square')}<span>Read new bank SMS<small>${smsSt().on && Native.info.smsAllowed ? 'On · new bank SMS show up under the 🔔' : 'Off · tap to turn on'}</small></span></button>`
+      : !Native.on && /android/i.test(navigator.userAgent) ? `<button id="m-nosms">${menuIc('search')}<span>Scan messages<small>Not in this app · tap to see why</small></span></button>` : '';
     return `<header class="top"><h1>More</h1></header>
       ${sms ? `<div class="menu" style="margin-bottom:12px">${sms}</div>` : ''}
       ${d.settings.lastSync ? syncCard : ''}
       <div class="menu">
-        <button id="m-drive">${Icons.tile('cloud', 'menu-ic')}<span>Google Drive backup<small>${esc(driveStatus())}</small></span></button>
-        <button id="m-export">${Icons.tile('download', 'menu-ic')}<span>Save backup file<small>${Native.on ? 'Keep a .json file on this phone, or send it' : 'Download all your data as a .json file'}</small></span></button>
-        <button id="m-restore">${Icons.tile('restore', 'menu-ic')}<span>Restore backup file<small>Load a .json backup made by this app</small></span></button>
-        ${Tidy.needed(d) ? `<button id="m-tidy">${Icons.tile('wand', 'menu-ic')}<span>Tidy up categories<small>Simpler, cleaner categories — see every change first</small></span></button>` : ''}
-        <button id="m-subs">${Icons.tile('ticket', 'menu-ic', 22, '🔁')}<span>Subscriptions<small>${subList().length ? `${subList().length} tracked · next: ${esc((() => { const n = subList().map(s => [subDue(s), s.name]).sort()[0]; return n[1] + ', ' + dayLabel(n[0]); })())}` : 'Monthly bills, with a reminder the day before'}</small></span></button>
-        <button id="m-budget">${Icons.tile('cash', 'menu-ic', 22, '🎯')}<span>Budget and savings<small>${planText(planOf())} · ${(n => n ? n + ' category budget' + (n > 1 ? 's' : '') : 'no category budgets')(budgetCats().length)}</small></span></button>
-        <button id="m-month">${Icons.tile('tag', 'menu-ic', 22, '📅')}<span>My months<small>Now: ${range(...curMonth())} · change the dates</small></span></button>
-        <button id="m-cats">${Icons.tile('tag', 'menu-ic')}<span>Categories<small>Add, rename or remove categories</small></span></button>
-        <div class="theme-row"><span class="theme-lbl">${Icons.tile('palette', 'menu-ic')}Look</span><div class="seg small theme-seg">${[['light', '☀️ Light'], ['dark', '🌙 Dark'], ['auto', '📱 Auto']].map(([v, l]) => `<button data-theme-pick="${v}" class="${(localStorage.getItem('theme') || 'light') === v ? 'on' : ''}">${l}</button>`).join('')}</div></div>
-        <div class="theme-row"><span class="theme-lbl">${Icons.tile('text', 'menu-ic', 20, '🔠')}Size</span><div class="seg small theme-seg">${[['compact', 'Compact'], ['comfy', 'Bigger']].map(([v, l]) => `<button data-size-pick="${v}" class="${(localStorage.getItem('size') || 'compact') === v ? 'on' : ''}">${l}</button>`).join('')}</div></div>
-        ${[['logos', '🏦', 'Bank logos'], ['shopPics', '🛍️', 'Shop logos']].map(([k, e, l]) => `<div class="theme-row"><span class="theme-lbl">${Icons.tile('cash', 'menu-ic', 20, e)}${l}</span><div class="seg small theme-seg"><button data-logo-set="${k}" data-v="1" class="${d.settings[k] ? 'on' : ''}">Show</button><button data-logo-set="${k}" data-v="" class="${d.settings[k] ? '' : 'on'}">Hide</button></div></div>`).join('')}
-        <button id="m-ai">${Icons.tile('wand', 'menu-ic', 22, '✨')}<span>Smart voice (Gemini)<small>${gemOn() ? 'On · Gemini reads what you say' : gemKey() ? 'Off · using the app\'s own reader' : 'Free · understands Sinhala better · tap to set up'}</small></span></button>
-        <button id="m-remind">${Icons.tile('ticket', 'menu-ic', 22, '⏰')}<span>Daily reminder<small>${esc(remSummary(remGet()))}</small></span></button>
-        <button id="m-cur">${Icons.tile('coin', 'menu-ic')}<span>Currency symbol<small>Now: ${esc(d.settings.currency)}</small></span></button>
-        <button id="m-wipe" class="danger-t">${Icons.tile('trash', 'menu-ic danger-ic')}<span>Erase all data<small>Start again from zero</small></span></button>
+        <button id="m-drive">${menuIc('cloud-upload')}<span>Google Drive backup<small>${esc(driveStatus())}</small></span></button>
+        <button id="m-export">${menuIc('share-2')}<span>Save backup file<small>${Native.on ? 'Keep a .json file on this phone, or send it' : 'Download all your data as a .json file'}</small></span></button>
+        <button id="m-restore">${menuIc('rotate-ccw')}<span>Restore backup file<small>Load a .json backup made by this app</small></span></button>
+        ${Tidy.needed(d) ? `<button id="m-tidy">${menuIc('wand-sparkles')}<span>Tidy up categories<small>Simpler, cleaner categories — see every change first</small></span></button>` : ''}
+        <button id="m-subs">${menuIc('repeat')}<span>Subscriptions<small>${subList().length ? `${subList().length} tracked · next: ${esc((() => { const n = subList().map(s => [subDue(s), s.name]).sort()[0]; return n[1] + ', ' + dayLabel(n[0]); })())}` : 'Monthly bills, with a reminder the day before'}</small></span></button>
+        <button id="m-budget">${menuIc('target')}<span>Budget and savings<small>${planText(planOf())} · ${(n => n ? n + ' category budget' + (n > 1 ? 's' : '') : 'no category budgets')(budgetCats().length)}</small></span></button>
+        <button id="m-month">${menuIc('calendar-days')}<span>My months<small>Now: ${range(...curMonth())} · change the dates</small></span></button>
+        <button id="m-cats">${menuIc('tag')}<span>Categories<small>Add, rename or remove categories</small></span></button>
+        <div class="theme-row"><span class="theme-lbl">${menuIc('sun')}Look</span><div class="seg small theme-seg">${[['light', IC('sun', 15) + ' Light'], ['dark', IC('moon', 15) + ' Dark'], ['auto', IC('smartphone', 15) + ' Auto']].map(([v, l]) => `<button data-theme-pick="${v}" class="${(localStorage.getItem('theme') || 'light') === v ? 'on' : ''}">${l}</button>`).join('')}</div></div>
+        <div class="theme-row"><span class="theme-lbl">${menuIc('type')}Size</span><div class="seg small theme-seg">${[['compact', 'Compact'], ['comfy', 'Bigger']].map(([v, l]) => `<button data-size-pick="${v}" class="${(localStorage.getItem('size') || 'compact') === v ? 'on' : ''}">${l}</button>`).join('')}</div></div>
+        ${[['logos', 'landmark', 'Bank logos'], ['shopPics', 'store', 'Shop logos']].map(([k, e, l]) => `<div class="theme-row"><span class="theme-lbl">${menuIc(e)}${l}</span><div class="seg small theme-seg"><button data-logo-set="${k}" data-v="1" class="${d.settings[k] ? 'on' : ''}">Show</button><button data-logo-set="${k}" data-v="" class="${d.settings[k] ? '' : 'on'}">Hide</button></div></div>`).join('')}
+        <button id="m-ai">${menuIc('sparkles')}<span>Smart voice (Gemini)<small>${gemOn() ? 'On · Gemini reads what you say' : gemKey() ? 'Off · using the app\'s own reader' : 'Free · understands Sinhala better · tap to set up'}</small></span></button>
+        <button id="m-remind">${menuIc('clock')}<span>Daily reminder<small>${esc(remSummary(remGet()))}</small></span></button>
+        <button id="m-cur">${menuIc('coins')}<span>Currency symbol<small>Now: ${esc(d.settings.currency)}</small></span></button>
+        <button id="m-wipe" class="danger-t">${menuIc('trash-2', 'danger-ic')}<span>Erase all data<small>Start again from zero</small></span></button>
       </div>
       ${d.settings.lastSync ? '' : syncCard}
       <p class="muted small center">${d.txs.length} transactions · ${d.accounts.length} accounts · ${d.categories.filter(c => !c.deleted).length} categories<br>Data is stored only on this phone. Save a backup file regularly.${Native.on ? '<br>Daily safety copies: Files → Documents → Pocket Ledger' : ''}</p>
@@ -3417,13 +3499,17 @@ ${tipFacts()}` }] }],
     return l.slice(0, n);
   }
   // pick an account from big rows. o: { cur, skip, ids: these first, type }
+  // a menu row's icon: a line icon in a soft tile
+  const menuIc = (k, cls = '') => `<span class="ico menu-ic li-tile ${cls}">${IC(k, 20)}</span>`;
   function chooseAccount(title, o, onPick) {
-    const d = D(), last = localStorage.getItem('lastAcc_' + o.type), n = new Map(), since = isoDate(new Date(Date.now() - 120 * 864e5));
+    const d = D(), last = o.type === 'transfer' ? localStorage.getItem('lastAcc_transfer') : usualAcc(o.type), n = new Map(), since = isoDate(new Date(Date.now() - 120 * 864e5));
     for (const t of d.txs) if (t.date >= since) { const id = o.to ? t.toAccountId : t.type === o.type && t.accountId; if (id) n.set(id, (n.get(id) || 0) + 1); }
     const grp = (a) => d.groups.find(g => g.id === a.groupId) || {}, rank = (a) => (o.ids && !o.ids.includes(a.id) ? 2 : 0) + (o.type !== 'transfer' && accLook(a).who ? 1 : 0);   // people go last for spending
     const accs = d.accounts.filter(a => (!a.hidden || a.id === o.cur) && a.id !== o.skip).sort((a, b) => rank(a) - rank(b) || (!o.to && (b.id === last) - (a.id === last)) || (n.get(b.id) || 0) - (n.get(a.id) || 0) || (grp(a).order || 0) - (grp(b).order || 0) || a.order - b.order);
-    sheet(`<div class="sheet-body"><h3>${esc(title)}</h3>${accs.map(a => `<button class="big-row ${a.id === o.cur ? 'on' : ''}" data-pick="${esc(a.id)}">${accBadge(a)}<span>${esc(splitEmoji(a.name).emoji ? splitEmoji(a.name).label : a.name)}<small>${[accTail(a) || esc(isPerson(a) ? 'person' : grp(a).name || ''), !o.to && a.id === last ? 'used last time' : ''].filter(Boolean).join(' · ')}</small></span>${a.id === o.cur ? '<u>✓</u>' : ''}</button>`).join('') || '<p class="empty-msg">No accounts yet.</p>'}</div>`, { onMount: (el, close) => {
+    sheet(`<div class="sheet-body"><h3>${esc(title)}</h3>${accs.map(a => `<button class="big-row ${a.id === o.cur ? 'on' : ''}" data-pick="${esc(a.id)}">${accBadge(a)}<span>${esc(splitEmoji(a.name).emoji ? splitEmoji(a.name).label : a.name)}<small>${[accTail(a) || esc(isPerson(a) ? 'person' : grp(a).name || ''), !o.to && a.id === last ? (o.type === 'transfer' ? 'used last time' : 'used most') : ''].filter(Boolean).join(' · ')}</small></span>${a.id === o.cur ? '<u>✓</u>' : ''}</button>`).join('') || '<p class="empty-msg">No accounts yet.</p>'}</div>`, { onMount: (el, close) => {
       $$('[data-pick]', el).forEach(b => b.onclick = () => { close(); onPick(b.dataset.pick); });
+      const nb = document.createElement('button'); nb.className = 'big-row acc-new'; nb.innerHTML = `<i class="badge">${IC('plus', 20)}</i><span>New account<small>${o.newName ? `Add “${esc(o.newName)}”` : 'Not in the list? Add it here'}</small></span>`;
+      el.querySelector('.sheet-body').appendChild(nb); nb.onclick = () => { close(); setTimeout(() => quickAccount(o.newName || '', onPick, o.person), 230); };
     } });
   }
   // Today, Yesterday or any day
@@ -3433,7 +3519,7 @@ ${tipFacts()}` }] }],
     sheet('<div class="sheet-body day-sheet"></div>', { onMount: (el, close) => {
       const box = el.querySelector('.day-sheet'), paint = () => {
         const first = new Date(y, m, 1).getDay(), days = new Date(y, m + 1, 0).getDate(), key = (d) => `${y}-${pad(m + 1)}-${pad(d)}`;
-        box.innerHTML = `<h3>📅 Which day?</h3><div class="day-two"><button data-day="${t}" class="${cur === t ? 'on' : ''}">Today<small>${short(t)}</small></button><button data-day="${yst}" class="${cur === yst ? 'on' : ''}">Yesterday<small>${short(yst)}</small></button></div>
+        box.innerHTML = `<h3>Which day?</h3><div class="day-two"><button data-day="${t}" class="${cur === t ? 'on' : ''}">Today<small>${short(t)}</small></button><button data-day="${yst}" class="${cur === yst ? 'on' : ''}">Yesterday<small>${short(yst)}</small></button></div>
           <div class="day-m"><button data-mv="-1" aria-label="Month before">‹</button><b>${MONTH_FULL[m]} ${y}</b><button data-mv="1" aria-label="Next month">›</button></div>
           <div class="day-cal">${UI.DAYS.map(x => `<i>${x[0]}</i>`).join('')}${'<span></span>'.repeat(first)}${Array.from({ length: days }, (_, i) => key(i + 1)).map((k, i) => `<button data-day="${k}" class="${k === cur ? 'on' : ''} ${k === t ? 'now' : ''} ${k > t ? 'later' : ''}">${i + 1}</button>`).join('')}</div>`;
         $$('[data-day]', box).forEach(b => b.onclick = () => { close(); onPick(b.dataset.day); });
@@ -3535,22 +3621,30 @@ ${tipFacts()}` }] }],
   const GEMINI_KEY_PAGE = 'https://aistudio.google.com/apikey';
   const gemKey = () => localStorage.getItem('geminiKey') || '';
   const gemOn = () => !!gemKey() && localStorage.getItem('geminiOff') !== '1';
+  // Gemini is sometimes busy ("overloaded", 503) or a model's free limit is used up (429): wait a moment and try again,
+  // then the next model. Only when all fail: an error with .busy, so the screen can show a Retry button
   async function gemCall(key, body, wait = 25000) {
-    let last = null;
+    let last = null, busy = 0, limit = 0;
+    const nap = (ms) => new Promise(r => setTimeout(r, ms));
     for (const m of [localStorage.getItem('geminiModel'), ...GEMINI_MODELS].filter((x, i, l) => x && l.indexOf(x) === i)) {
-      const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), wait);
-      let r;
-      try { r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent`, { method: 'POST', signal: ctl.signal, headers: { 'content-type': 'application/json', 'x-goog-api-key': key }, body: JSON.stringify(body) }); }
-      catch (e) { throw new Error(navigator.onLine ? 'Gemini did not answer' : 'No internet'); }
-      finally { clearTimeout(timer); }
-      const j = await r.json().catch(() => ({}));
-      if (r.ok) { localStorage.setItem('geminiModel', m); return j; }
-      const msg = (j.error && j.error.message) || 'HTTP ' + r.status;
-      if (/API_KEY|api key not valid|PERMISSION_DENIED/i.test(JSON.stringify(j.error || {}))) throw new Error('This key does not work. Copy it again from Google AI Studio');
-      if (r.status === 429) throw new Error('Gemini free limit reached for now. Try again later');
-      last = msg; if (r.status !== 404 && r.status !== 400) break;   // a model that is gone: try the next one
+      for (let tries = 0; tries < 2; tries++) {
+        const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), wait);
+        let r;
+        try { r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent`, { method: 'POST', signal: ctl.signal, headers: { 'content-type': 'application/json', 'x-goog-api-key': key }, body: JSON.stringify(body) }); }
+        catch (e) { const er = new Error(navigator.onLine ? 'Gemini did not answer. Try again' : 'No internet'); er.busy = navigator.onLine; throw er; }
+        finally { clearTimeout(timer); }
+        const j = await r.json().catch(() => ({}));
+        if (r.ok) { localStorage.setItem('geminiModel', m); return j; }
+        const msg = (j.error && j.error.message) || 'HTTP ' + r.status;
+        if (/API_KEY|api key not valid|PERMISSION_DENIED/i.test(JSON.stringify(j.error || {}))) throw new Error('This key does not work. Copy it again from Google AI Studio');
+        last = msg;
+        if (r.status === 503 || r.status === 500 || r.status === 504) { busy++; if (!tries) { await nap(1500); continue; } break; }   // busy: once more, then the next model
+        if (r.status === 429) { limit++; break; }   // each model has its own free limit
+        break;   // 404 / 400: a model that is gone, try the next one
+      }
     }
-    throw new Error('Gemini: ' + last);
+    const e = new Error(limit && !busy ? 'Gemini free limit reached for now. Try again in a few minutes' : busy ? 'Gemini is busy right now' : 'Gemini: ' + last);
+    e.busy = !!(busy || limit); throw e;
   }
   // what you usually spend on, from your own entries: Gemini forgets everything between uses, so this goes with each request
   // "c12 | Keells ×14, Cargills ×3 | usually 450". Notes and amounts only, never balances
@@ -3593,7 +3687,8 @@ kind, one of:
 person: the person's name for lend, borrow, paid_back_to_me, i_paid_back and paid_for_me, in English letters (තරිඳු → Tharindu). Else "".
 accountId: only if they said which of THEIR accounts was used ("cash වලින්", "card එකෙන්", "ComBank එකෙන්", "from Sampath"). For lend and i_paid_back it is where the money left; for income, borrow and paid_back_to_me where it went in. Else "". Never guess.
 A shop, app or company (Keells, Cargills, Arpico, Food City, PickMe, Uber, Daraz, Dialog) is NOT an account, even with "එකෙන්": put it in shop. "Keells එකෙන් 2500ක බඩු ගත්තා" = shop "Keells", note "බඩු".
-toAccountId: only for transfer: the account the money went to.
+toAccountId: only for transfer: the account the money went to. Only an account whose name they really said. When they send money to a person ("Nimalta 5000 transfer kala"), write the person's name in person, exactly as said, and leave toAccountId "" unless that person's account name clearly matches. Never pick a different person.
+accountName and toAccountName: when they name one of their accounts that is NOT in the list below (for example "Sampath eken" and there is no Sampath account), the name as said, in English letters. Else "".
 categoryId: for expense, income and paid_for_me, the best id from the list below. Prefer the most specific subcategory (for example a person's name like Amma). "" if none fits or for the other kinds.
 note: a short note in their own words, without the amount, the shop and filler words like "මේ ඔක්කොම කරේ", "ඇඩ් කරන්න".
 daysAgo: 0 today, 1 for ඊයේ (yesterday), 2 for පෙරේදා.
@@ -3617,10 +3712,10 @@ ${audio ? 'Their voice recording is attached.' : 'Text: ' + text}`;
     const j = await gemCall(gemKey(), {
       contents: [{ role: 'user', parts: [{ text: prompt }, ...(audio ? [{ inlineData: { mimeType: audio.mime, data: audio.data } }] : [])] }],
       generationConfig: { temperature: 0, responseMimeType: 'application/json', responseSchema: S('OBJECT', { properties: { heard: S('STRING'), entries: S('ARRAY', { items: S('OBJECT', { properties: {
-        amount: S('NUMBER'), kind: S('STRING', { enum: VKINDS }), categoryId: S('STRING'), accountId: S('STRING'), toAccountId: S('STRING'), person: S('STRING'), shop: S('STRING'), note: S('STRING'), daysAgo: S('INTEGER'),
+        amount: S('NUMBER'), kind: S('STRING', { enum: VKINDS }), categoryId: S('STRING'), accountId: S('STRING'), toAccountId: S('STRING'), accountName: S('STRING'), toAccountName: S('STRING'), person: S('STRING'), shop: S('STRING'), note: S('STRING'), daysAgo: S('INTEGER'),
         splitWith: S('STRING'), friendPays: S('NUMBER'), pay: S('ARRAY', { items: S('OBJECT', { properties: { accountId: S('STRING'), amount: S('NUMBER') }, required: ['accountId', 'amount'] }) }),
         question: S('STRING'), options: S('ARRAY', { items: opt }), said: S('STRING') },
-        required: ['amount', 'kind', 'categoryId', 'accountId', 'toAccountId', 'person', 'shop', 'note', 'daysAgo', 'splitWith', 'friendPays', 'pay', 'question', 'options', 'said'] }) }) }, required: ['heard', 'entries'] }) },
+        required: ['amount', 'kind', 'categoryId', 'accountId', 'toAccountId', 'accountName', 'toAccountName', 'person', 'shop', 'note', 'daysAgo', 'splitWith', 'friendPays', 'pay', 'question', 'options', 'said'] }) }) }, required: ['heard', 'entries'] }) },
     }, audio ? 60000 : 30000);
     const raw = (((j.candidates || [])[0] || {}).content || {}).parts || [];
     let ans; try { ans = JSON.parse(raw.map(p => p.text || '').join('')); } catch (e) { throw new Error('Gemini gave an answer the app could not read'); }
@@ -3633,7 +3728,8 @@ ${audio ? 'Their voice recording is attached.' : 'Text: ' + text}`;
     return { heard, list: list.filter(x => +x.amount > 0).map(x => {
       const kind = kindOf(x.kind), amount = Math.round(+x.amount * 100) / 100;
       const pay = (x.pay || []).map(p => ({ accountId: acc(p.accountId), amount: Math.round(+p.amount * 100) / 100 })).filter(p => p.amount > 0);
-      return { amount, kind, categoryId: cat(x.categoryId, kind), accountId: acc(x.accountId), toAccountId: acc(x.toAccountId), person: String(x.person || '').trim(),
+      const nm = (v) => String(v || '').replace(/\s+/g, ' ').trim().slice(0, 30);
+      return { amount, kind, categoryId: cat(x.categoryId, kind), accountId: acc(x.accountId), toAccountId: acc(x.toAccountId), accountName: acc(x.accountId) ? '' : nm(x.accountName), toAccountName: acc(x.toAccountId) ? '' : nm(x.toAccountName), person: String(x.person || '').trim(),
         shop: String(x.shop || '').trim().slice(0, 30), note: String(x.note || '').slice(0, 60), back: Math.max(0, Math.min(60, +x.daysAgo || 0)),
         splitWith: String(x.splitWith || '').trim(), friendPays: Math.max(0, Math.min(amount, +x.friendPays || 0)),
         pay: pay.length > 1 && Math.abs(pay.reduce((s, p) => s + p.amount, 0) - amount) < 0.01 ? pay : [],
@@ -3681,7 +3777,7 @@ ${audio ? 'Their voice recording is attached.' : 'Text: ' + text}`;
           <ul class="gem-notes">
             <li><b>Free:</b> the free key is enough for many entries a day. If you reach the limit, the app uses its own reader until the next day.</li>
             <li><b>What is sent:</b> what you said (your typed sentence, or your voice recording when you use <b>Tap and talk</b>), your category and account names (with the last digits when you have two at one bank), the notes and categories of your last 25 voice entries, and a short summary of your usual spending from the last 6 months: for each category, the notes or shops you use most and the usual amount. Gemini forgets it after each answer, so this is sent every time. For the <b>daily tips</b>, once a day: how much you spent in each category this month and in the last 3 months, your income this month, what is left to spend, and the notes or shops you used most this month, but no account names. Your account balances are never sent.</li>
-            <li><b>✨ Ask:</b> your question (typed, or your voice recording), with your category and account names. Never your entries, amounts or balances: the app finds and adds them up itself.</li>
+            <li><b>✨ Ask:</b> your question (typed, or your voice recording), with your category and account names and the shop names you often write in notes (so "picme" finds PickMe). Never your entries, amounts or balances: the app finds and adds them up itself. Reminder messages are written on your phone.</li>
             <li><b>Privacy:</b> on the free key, Google may read and keep what is sent, to improve its products. Don't say passwords, card numbers or anything private.</li>
             <li><b>Your key stays on this phone.</b> It is not in your backups. Don't share it with anyone. You can delete it any time in Google AI Studio.</li>
             <li>No internet? The app's own reader works without it.</li>
@@ -3734,12 +3830,28 @@ ${audio ? 'Their voice recording is attached.' : 'Text: ' + text}`;
   // the person someone talked about: their account in the app, or null (the card offers to make it)
   // a person: marked as one, or an account like "Amma Lending"
   const isWho = (a) => isPerson(a) || (!!a && /\b(lending|lent|borrow\w*|owes?)\b/i.test(a.name));
-  function personAcc(name) {
-    const n = Voice.flat(Voice.roman(String(name || ''))); if (n.length < 2) return null;
-    const nm = (a) => Voice.flat(Voice.roman(splitEmoji(a.name).label.replace(/\(.*?\)|\b(lending|lent|loan|borrow\w*|owes?)\b/gi, ''))), ppl = D().accounts.filter(isWho);
-    const a = ppl.find(x => nm(x) === n) || ppl.find(x => !x.hidden && Math.min(n.length, nm(x).length) >= 3 && (nm(x).startsWith(n) || n.startsWith(nm(x))));
-    return a ? a.id : null;
+  // names as said: "nimslta" (a typo of Nimalta) → Nimal. Sinhala endings (ta, ge, gen…) are dropped, small typos are allowed,
+  // but the first letter must match, and when two people are equally close nobody is picked (the card asks instead)
+  const lev = (a, b) => { const d = Array.from({ length: a.length + 1 }, (_, i) => [i]); for (let j = 1; j <= b.length; j++) d[0][j] = j;
+    for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++) d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); return d[a.length][b.length]; };
+  const nameKey = (s) => Voice.flat(Voice.roman(String(s || '')));
+  const personName = (a) => nameKey(splitEmoji(a.name).label.replace(/\(.*?\)|\b(lending|lent|loan|borrow\w*|owes?)\b/gi, ''));
+  function nameScore(said, nm) {   // 0 = the same … 3 = close enough; -1 = not this one
+    if (!said || !nm) return -1; if (said === nm) return 0;
+    const forms = [said, ...['tavat', 'ta', 'ge', 'gen', 'gan', 'la', 'va', 't', 'e'].filter(e => said.length - e.length >= 3 && said.endsWith(e)).map(e => said.slice(0, -e.length))];
+    if (forms.includes(nm)) return 0;
+    if (Math.min(said.length, nm.length) >= 3 && (nm.startsWith(said) || forms.some(f => f.length >= 3 && nm.startsWith(f)))) return 1;
+    if (said[0] !== nm[0] || nm.length < 4) return -1;
+    const best = Math.min(...forms.map(f => lev(f, nm))); return best <= (nm.length >= 5 ? 2 : 1) ? 1 + best : -1;
   }
+  function personAcc(name) {
+    const n = nameKey(name); if (n.length < 2) return null;
+    const ppl = D().accounts.filter(isWho).map(a => [a, nameScore(n, personName(a))]).filter(([, sc]) => sc >= 0).sort((x, y) => x[1] - y[1] || !!x[0].hidden - !!y[0].hidden);
+    if (!ppl.length || (ppl[1] && ppl[1][1] === ppl[0][1] && ppl[0][1] > 0)) return null;
+    return ppl[0][0].id;
+  }
+  // is this person's name in what they said? (Gemini sometimes picks a wrong person for a typo)
+  const nameSaid = (text, a) => { const nm = personName(a); return String(text || '').split(/[\s,.;:!?]+/).some(w => nameScore(nameKey(w), nm) >= 0); };
   async function addPerson(name) {
     name = String(name || '').replace(/\s+/g, ' ').trim(); if (!name) return null;
     name = name[0].toUpperCase() + name.slice(1);
@@ -3747,22 +3859,61 @@ ${audio ? 'Their voice recording is attached.' : 'Text: ' + text}`;
     const gs = [...D().groups].sort((x, y) => x.order - y.order), g = gs.find(x => KINDS.person[2].test(x.name)) || gs.find(x => /other/i.test(x.name)) || gs[gs.length - 1];
     const a = { name, groupId: g && g.id, hidden: false, person: true, savings: false }; await Store.upsertAccount(a); return a.id;
   }
-  // when you don't say the account: the one you used last time for the same shop, else the same category
+  // when you don't say the account: the one you used last time at the same shop; else the one you nearly always use
+  // for that category (7 of the last 10); else the account you use most (usually Cash)
   function accGuess(type, shop, note, categoryId) {
     const ok = (id) => { const a = Store.account(id); return a && !a.hidden && !isWho(a); }, key = (s) => shopOf(s).toLowerCase().replace(/\s+/g, ' ').trim();
-    const k = key(shop || note); let byCat = null;
+    const k = key(shop || note), inCat = [];
     for (const t of [...D().txs].sort(sortTx)) {
       if (t.type !== type || t.feeOf || t.splitOf || !ok(t.accountId)) continue;
       if (k.length >= 3 && t.note && key(t.note) === k) return { id: t.accountId, why: shopOf(shop || note) };
-      if (!byCat && categoryId && (t.categoryId === categoryId)) byCat = t.accountId;
+      if (categoryId && t.categoryId === categoryId && inCat.length < 10) inCat.push(t.accountId);
     }
-    return byCat ? { id: byCat, why: categoryId ? catLabel(categoryId).replace(/^\S+\s/, '') : '' } : null;
+    if (inCat.length >= 3) { const n = new Map(); inCat.forEach(id => n.set(id, (n.get(id) || 0) + 1)); const [id, c] = [...n.entries()].sort((a, b) => b[1] - a[1])[0];
+      if (c / inCat.length >= 0.7) return { id, why: catLabel(categoryId).replace(/^\S+\s/, '') }; }
+    const u = usualAcc(type); return u ? { id: u, why: '', most: true } : null;
+  }
+  // the account you use most for spending (or income) in the last 30 days; a tie goes to the newest
+  function usualAcc(type) {
+    const from = isoDate(new Date(Date.now() - 30 * 864e5)), n = new Map(), last = new Map();
+    for (const t of D().txs) if (t.type === type && t.date >= from && !t.feeOf && !t.splitOf && t.accountId) {
+      const a = Store.account(t.accountId); if (!a || a.hidden || isWho(a)) continue;
+      n.set(t.accountId, (n.get(t.accountId) || 0) + 1); const w = t.date + String(t.time || 0).padStart(15, '0'); if (!(last.get(t.accountId) > w)) last.set(t.accountId, w);
+    }
+    const l = [...n.keys()].sort((a, b) => n.get(b) - n.get(a) || (last.get(b) > last.get(a) ? 1 : -1));
+    if (l.length) return l[0];
+    const la = localStorage.getItem('lastAcc_' + type), a = Store.account(la); return a && !a.hidden ? la : null;
+  }
+  // a new account from just a name (said in voice, or typed): its kind guessed from the name
+  const kindGuess = (name) => /cash|salli|wallet|purse/i.test(name) ? 'cash' : /card|visa|master|amex/i.test(name) ? 'card' : /sav|fd\b|fixed/i.test(name) ? 'save' : (Sms.bankBadge(name) || /bank/i.test(name)) ? 'bank' : 'other';
+  async function addAccNamed(name, kind) {
+    name = String(name || '').replace(/\s+/g, ' ').trim(); if (!name) return null;
+    name = name[0].toUpperCase() + name.slice(1); kind = kind || kindGuess(name);
+    if (kind === 'person') return addPerson(name);
+    const old = D().accounts.find(a => !isWho(a) && accLabel(a).toLowerCase() === name.toLowerCase()); if (old) return old.id;
+    const gs = [...D().groups].sort((x, y) => x.order - y.order), g = gs.find(x => KINDS[kind][2].test(x.name)) || (/bank|card|save/.test(kind) && (gs.find(x => /bank/i.test(x.name)) || gs.find(x => /account/i.test(x.name)))) || gs[0];
+    const a = { name, groupId: g && g.id, hidden: false, kind, savings: kind === 'save', person: false, ...(kind === 'card' ? { logo: 'e:💳' } : kind === 'other' ? { logo: 'e:📦' } : {}) };
+    await Store.upsertAccount(a); return a.id;
+  }
+  // "＋ New account" from any account list: a name and a kind, then it is picked
+  function quickAccount(name, onDone, person) {
+    let kind = person ? 'person' : kindGuess(name || '');
+    sheet(`<div class="sheet-body"><h3>New account</h3><label class="lbl">Name</label><input class="input" id="qa-name" value="${esc(name || '')}" placeholder="e.g. Sampath Bank, Nimal" autocomplete="off">
+      <label class="lbl">What kind is it?</label><div class="chip-row wrap" id="qa-kinds">${Object.entries(KINDS).map(([k, [e, l]]) => `<button class="chip ${k === kind ? 'sel' : ''}" data-k="${k}">${e} ${l}</button>`).join('')}</div>
+      <p class="muted small">You can add the picture, number and more later in Accounts.</p>
+      <div class="row-btns"><button class="btn" data-a="no">Cancel</button><button class="btn primary" data-a="yes">Add</button></div></div>`, { onMount: (el, close) => {
+      const inp = el.querySelector('#qa-name');
+      $$('[data-k]', el).forEach(b => b.onclick = () => { kind = b.dataset.k; $$('[data-k]', el).forEach(x => x.classList.toggle('sel', x === b)); });
+      el.querySelector('[data-a=no]').onclick = close;
+      el.querySelector('[data-a=yes]').onclick = async () => { const n = inp.value.trim(); if (!n) return toast('Type a name first'); const id = await addAccNamed(n, kind); close(); toast(`Added ${accLabel(Store.account(id))} to your accounts`); render(); onDone(id); };
+      if (!name) setTimeout(() => inp.focus(), 200);
+    } });
   }
   // my side of a transfer with a person: the account I used with them last time
   function accWith(pid) {
     const ok = (id) => { const a = Store.account(id); return a && !a.hidden && !isWho(a); };
     for (const t of [...D().txs].sort(sortTx)) if (t.type === 'transfer') { const o = t.toAccountId === pid ? t.accountId : t.accountId === pid ? t.toAccountId : null; if (o && ok(o)) return o; }
-    const l = localStorage.getItem('lastAcc_expense'); return ok(l) ? l : null;
+    return usualAcc('expense');
   }
   // raw = { amount, kind, categoryId, accountId, toAccountId, person, shop, note, back, splitWith, friendPays, pay, question, options, text, ask, words }
   function vBuild(raw) {
@@ -3770,12 +3921,20 @@ ${audio ? 'Their voice recording is attached.' : 'Text: ' + text}`;
     const words = r.words || (Voice.parse(r.text || '')[0] || { words: String(r.text || '').split(/\s+/) }).words;
     const x = { raw: r, kind: r.kind, amount: r.amount, date: r.date || dateOf(r.back), note: r.note || '', shop: r.shop || '', text: r.text || '', words, nw: null, q: null, who: '', whoId: null, sp: null, pays: [], accHow: '', toHow: '' };
     if (r.question && r.options && r.options.length > 1) x.q = { text: r.question, opts: r.options };
-    const K = r.kind, mine = (said) => said && !isPerson(Store.account(said)) ? said : null;
-    if (['lend', 'borrow', 'paid_back_to_me', 'i_paid_back'].includes(K)) {
+    let K = r.kind; const mine = (said) => said && !isPerson(Store.account(said)) ? said : null;
+    if (K === 'transfer') {   // money sent to a person: like lending, with their account
+      const to = Store.account(r.toAccountId);
+      if (to && (isWho(to) || r.person) && !nameSaid(r.text || '', to) && !(r.person && personAcc(r.person) === to.id)) r.toAccountId = null;   // a person (or account) nobody said
+      if (r.person && !(r.toAccountId && !isWho(Store.account(r.toAccountId)))) K = 'send';
+      else if (!r.person && r.toAccountId && isWho(Store.account(r.toAccountId))) { r.person = accLabel(Store.account(r.toAccountId)); K = 'send'; }
+    }
+    if (r.accountName && !r.accountId) x.newAcc = r.accountName;
+    if (r.toAccountName && !r.toAccountId && K === 'transfer') x.newTo = r.toAccountName;
+    if (['lend', 'borrow', 'paid_back_to_me', 'i_paid_back', 'send'].includes(K)) {
       x.type = 'transfer'; x.who = r.person; x.whoId = personAcc(r.person);
       let my = mine(r.accountId); x.accHow = my ? 'said' : '';
       if (!my && x.whoId) { my = accWith(x.whoId); x.accHow = my ? 'auto' : ''; }
-      const out = K === 'lend' || K === 'i_paid_back';   // money leaves me
+      const out = K === 'lend' || K === 'i_paid_back' || K === 'send';   // money leaves me
       x.mySide = my; x.accountId = out ? my : x.whoId; x.toAccountId = out ? x.whoId : my; x.out = out;
     } else if (K === 'transfer') {
       x.type = 'transfer'; x.accountId = r.accountId; x.toAccountId = r.toAccountId; x.accHow = r.accountId ? 'said' : ''; x.toHow = r.toAccountId ? 'said' : '';
@@ -3786,7 +3945,7 @@ ${audio ? 'Their voice recording is attached.' : 'Text: ' + text}`;
       else {
         if (r.pay && r.pay.length > 1) x.pays = r.pay.map(p => ({ ...p, how: p.accountId ? 'said' : '' }));
         x.accountId = mine(r.accountId); x.accHow = x.accountId ? 'said' : '';
-        if (!x.accountId) { const g = accGuess(x.type, r.shop, r.note, x.categoryId); if (g) { x.accountId = g.id; x.accHow = 'auto'; x.accWhy = g.why; } }
+        if (!x.accountId && !x.newAcc) { const g = accGuess(x.type, r.shop, r.note, x.categoryId); if (g) { x.accountId = g.id; x.accHow = 'auto'; x.accWhy = g.why; } }   // a said account that is not in the app: ask, never guess
         if (r.splitWith && r.friendPays > 0 && x.type === 'expense') { x.who = r.splitWith; x.whoId = personAcc(r.splitWith); x.split = true; if (x.whoId) x.sp = vHalf(x.whoId, r.amount, r.friendPays); }
       }
     }
@@ -3817,31 +3976,37 @@ ${audio ? 'Their voice recording is attached.' : 'Text: ' + text}`;
     }
     return [{ tx: one(x.amount, x.accountId) }];
   }
+  // the cards stay until they are added or cleared: Back, leaving the app or the phone closing it never loses them
+  const vLoad = () => { try { const v = JSON.parse(localStorage.getItem('voiceState') || 'null'); return v && Date.now() - v.t < 3 * 864e5 && Array.isArray(v.list) && v.list.length ? v : null; } catch (e) { return null; } };
+  const vPending = () => { const v = vLoad(); return v ? v.list.length : 0; };
   function openVoice(type) {
-    let list = [], text = localStorage.getItem('voiceDraft') || '';
+    const kept = vLoad();
+    let list = kept ? kept.list : [], text = localStorage.getItem('voiceDraft') || (kept && kept.text) || '';
+    localStorage.setItem('voiceOpen', '1');
     // talking is the main way; typing is the small option (and the only one where the phone can't record)
-    let mode = canRecord() && !text && localStorage.getItem('voiceMode') !== 'type' ? 'talk' : 'type';
+    let mode = kept && kept.mode ? kept.mode : canRecord() && !text && localStorage.getItem('voiceMode') !== 'type' ? 'talk' : 'type';
     const bars = Array.from({ length: 28 }, () => '<i></i>').join('');
-    sheet(`<div class="sheet-body voice"><div class="vo-head"><h3 id="vo-h">🎤 Say it</h3><button class="add-x" id="vo-x" aria-label="Close">✕</button></div>
+    sheet(`<div class="sheet-body voice"><div class="vo-head"><h3 id="vo-h">Say it</h3><button class="add-x" id="vo-x" aria-label="Close">${IC('x', 20)}</button></div>
       <p class="muted small vo-sub" id="vo-sub"></p>
-      <div class="vo-stage"><div class="vo-orb"><i></i><i></i><i></i><button class="vo-big" id="vo-talk" aria-label="Tap to talk">🎙️</button>
+      <div class="vo-stage"><div class="vo-orb"><i></i><i></i><i></i><button class="vo-big" id="vo-talk" aria-label="Tap to talk">${IC('mic', 44)}</button>
           <div class="vo-sparks">${'<span>✨</span>'.repeat(6)}</div></div>
         <b class="vo-lbl" id="vo-lbl"></b><small class="vo-hint" id="vo-hint"></small><div class="vo-wave" id="vo-wave">${bars}</div>
         <button class="vo-stop" id="vo-stop"><i></i>Stop</button></div>
       <div class="vo-heard card"><small>What you said</small><p id="vo-heard"></p></div>
       <div class="voice-box"><textarea class="input" id="vo-text" rows="5" placeholder="Example: අද කෑමට 500ක් ගියා. PickMe 900. Nimal ta 2000 ණයට දුන්නා…" lang="si"></textarea>
-        <button class="vo-clear" id="vo-clear" aria-label="Clear everything">✕</button>
-        ${canSpeak() ? '<button class="voice-mic" id="vo-mic" aria-label="Speak">🎤</button>' : ''}</div>
-      ${canRecord() ? '<button class="vo-back" id="vo-back"><i>🎙️</i><span>Back to talking</span></button>' : ''}
+        <button class="vo-clear" id="vo-clear" aria-label="Clear everything">${IC('x', 16)}</button>
+        ${canSpeak() ? `<button class="voice-mic" id="vo-mic" aria-label="Speak">${IC('mic', 20)}</button>` : ''}</div>
+      ${canRecord() ? `<button class="vo-back" id="vo-back"><i>${IC('mic', 18)}</i><span>Back to talking</span></button>` : ''}
       <div id="vo-list"></div></div>
-      <div class="ed-foot vo-foot"><div class="vo-two"><button class="btn" id="vo-again">🎙️ Talk again</button><button class="btn" id="vo-edit">⌨️ Edit text</button></div>
+      <div class="ed-foot vo-foot"><div class="vo-two"><button class="btn" id="vo-again">${IC('mic', 17)} Talk again</button><button class="btn" id="vo-edit">${IC('keyboard', 17)} Edit text</button></div>
         <button class="btn vo-cancel" id="vo-cancel">Cancel</button>
-        <button class="vo-typeb" id="vo-typeb">⌨️ <u>Type instead</u></button>
+        <button class="vo-typeb" id="vo-typeb">${IC('keyboard', 16)} <u>Type instead</u></button>
         <button class="save-big" id="vo-go"></button>
         <p class="muted small voice-tip" id="vo-tip"></p></div>`, { full: true, onMount: (el, close) => {
       const q = (s) => el.querySelector(s), ta = q('#vo-text'), box = q('#vo-list'), go = q('#vo-go'), talk = q('#vo-talk');
       ta.value = text;
-      let by = '', busy = false, st = 'idle', rec = null, raf = 0, ticket = 0, asking = false, gone = false;
+      let by = kept ? kept.by || '' : '', busy = false, st = 'idle', rec = null, raf = 0, ticket = 0, asking = false, gone = false, gerr = null;
+      const vSave = () => { if (list.length) localStorage.setItem('voiceState', JSON.stringify({ t: Date.now(), list, by, text, mode })); else localStorage.removeItem('voiceState'); };
       const local = () => Voice.parse(text).map(p => {
         const t = p.income ? 'income' : (type === 'income' ? 'income' : 'expense'), g = voiceCategory(p, t), said = voiceAccount(p.text || text);
         const shop = SHOPS.find(s => p.words.some(w => Voice.flat(Voice.roman(w)).startsWith(Voice.flat(s[2])) && Voice.flat(s[2]).length >= 3));
@@ -3853,8 +4018,8 @@ ${audio ? 'Their voice recording is attached.' : 'Text: ' + text}`;
         q('#vo-lbl').innerHTML = L;
         q('#vo-hint').textContent = st === 'rec' ? 'Say everything at once · up to 1 minute' : st === 'wait' ? 'Picking the categories and accounts you usually use'
           : gemOn() ? 'e.g. “padi watuna 150000, Keells එකෙන් 2500ක බඩු, PickMe 900…”' : 'First turn on Smart voice (Gemini, free, about 2 minutes)';
-        q('#vo-h').textContent = list.length ? `${list.length} ${list.length > 1 ? 'entries' : 'entry'}${by === 'gemini' ? ' ✨' : ''}` : mode === 'type' ? '⌨️ Type it' : '🎤 Say it';
-        q('#vo-sub').textContent = mode === 'type' && !list.length ? (canSpeak() ? 'Type it, or tap the 🎤 in the box.' : 'Type it, or use your keyboard\'s 🎤.')
+        q('#vo-h').textContent = list.length ? `${list.length} ${list.length > 1 ? 'entries' : 'entry'}` : mode === 'type' ? 'Type it' : 'Say it';
+        q('#vo-sub').textContent = mode === 'type' && !list.length ? (canSpeak() ? 'Type it, or tap the mic in the box.' : 'Type it, or use your keyboard\'s mic.')
           : st === 'rec' ? 'Talk now. Tap Stop when you finish.' : st === 'wait' ? 'Got it. Making your entries…'
           : list.length ? 'Tap a card to change anything. ✕ removes it.'
           : 'Say everything at once, in සිංහල, Singlish or English.';
@@ -3881,9 +4046,19 @@ ${audio ? 'Their voice recording is attached.' : 'Text: ' + text}`;
           text = res.heard; ta.value = text; localStorage.setItem('voiceDraft', text);
           by = 'gemini'; list = fromGemini(res);
           if (!list.length) toast(text ? 'No amount heard. Say a number, like 500' : 'Nothing heard. Try again closer to the phone');
-        } catch (e) { if (my === ticket) toast(e.message); }
+          gerr = null;
+        } catch (e) { if (my === ticket) { if (e.busy) gerr = { msg: e.message, audio: a }; else toast(e.message); } }
         if (my !== ticket) return;
         busy = false; setSt('idle'); paint();
+      };
+      // Gemini was busy: the same recording (or text) once more
+      const retry = async () => {
+        const g = gerr; if (!g || busy) return; gerr = null;
+        if (!g.audio) return make();
+        const my = ++ticket; busy = true; setSt('wait'); paint();
+        try { const res = await gemRead('', type, g.audio); if (my !== ticket) return; text = res.heard; ta.value = text; localStorage.setItem('voiceDraft', text); by = 'gemini'; list = fromGemini(res); }
+        catch (e) { if (my === ticket) { if (e.busy) gerr = g; toast(e.message); } }
+        if (my !== ticket) return; busy = false; setSt('idle'); paint();
       };
       const startRec = async () => {
         if (!gemOn()) return openGemini(() => paint());
@@ -3903,8 +4078,8 @@ ${audio ? 'Their voice recording is attached.' : 'Text: ' + text}`;
       q('#vo-edit').onclick = () => { list = []; toMode('type'); };
       if (q('#vo-back')) q('#vo-back').onclick = () => { list = []; toMode('talk'); };
       q('#vo-x').onclick = close;
-      q('#vo-clear').onclick = () => { ta.value = ''; text = ''; list = []; localStorage.removeItem('voiceDraft'); setSt('idle'); paint(); ta.focus(); };
-      el.closest('.sheet-wrap')._onClose = () => { gone = true; ticket++; document.removeEventListener('visibilitychange', away); if (rec) stopRec(false); };
+      q('#vo-clear').onclick = () => { ta.value = ''; text = ''; list = []; gerr = null; localStorage.removeItem('voiceDraft'); setSt('idle'); paint(); ta.focus(); };
+      el.closest('.sheet-wrap')._onClose = () => { gone = true; localStorage.removeItem('voiceOpen'); render(); ticket++; document.removeEventListener('visibilitychange', away); if (rec) stopRec(false); };
       const away = () => { if (document.hidden && rec) { stopRec(false); toast('Recording stopped because you left the app'); } };
       document.addEventListener('visibilitychange', away);
       const make = async () => {
@@ -3912,8 +4087,9 @@ ${audio ? 'Their voice recording is attached.' : 'Text: ' + text}`;
         if (!text) return toast('Say or type what you spent first');
         by = 'app';
         if (gemOn() && navigator.onLine) {
-          busy = true; go.disabled = true; go.textContent = '✨ Gemini is reading…';
-          try { list = fromGemini(await gemRead(text, type)); by = 'gemini'; } catch (e) { toast(e.message + ' · used the app\'s reader'); list = []; }
+          busy = true; go.disabled = true; go.innerHTML = IC('sparkles', 18) + ' Gemini is reading…';
+          gerr = null;
+          try { list = fromGemini(await gemRead(text, type)); by = 'gemini'; } catch (e) { if (e.busy) gerr = { msg: e.message }; toast(e.message + ' · used the app\'s reader'); list = []; }
           busy = false; go.disabled = false;
         }
         if (by === 'app') list = local();
@@ -3923,46 +4099,48 @@ ${audio ? 'Their voice recording is attached.' : 'Text: ' + text}`;
       const nwOf = (x) => x.nw || (x.type === 'expense' && x.categoryId ? catNw(x.categoryId) : null);
       const bal = () => Store.balances();
       const accChip = (i, key, acc, how, label, why) => { const a = Store.account(acc);
-        return `<button class="chip sc-chip ${a ? (how === 'auto' ? 'vo-auto' : '') : 'need'}" data-acc="${i}" data-k="${key}">${a ? (how === 'auto' ? '✨ ' : '') + accName(a) : '⚠️ ' + label}${a && how === 'auto' && why ? ` <small>· last used${why ? ' for ' + esc(why.slice(0, 16)) : ''}</small>` : ''}</button>`; };
+        return `<button class="chip sc-chip ${a ? (how === 'auto' ? 'vo-auto' : '') : 'need'}" data-acc="${i}" data-k="${key}">${a ? (how === 'auto' ? IC('sparkles', 14) : '') + accName(a) : IC('triangle-alert', 15) + label}${a && how === 'auto' && why ? ` <small>· usual for ${esc(why.slice(0, 16))}</small>` : ''}</button>`; };
       const owes = (id, add) => { const b = bal()[id] || 0, n = (v) => v > 0.004 ? `owes you ${money(v, false)}` : v < -0.004 ? `you owe ${money(-v, false)}` : 'settled';
-        return `<span class="chip vo-who">👤 ${esc(accLabel(Store.account(id)))}: ${n(b)} → <b>${n(b + add)}</b></span>`; };
+        return `<span class="chip vo-who">${IC('user', 15)}${esc(accLabel(Store.account(id)))}: ${n(b)} → <b>${n(b + add)}</b></span>`; };
       const title = (x) => {
         if (x.type === 'transfer') { const a = Store.account(x.accountId), b = Store.account(x.toAccountId), nm = (y, w) => y ? esc(accLabel(y)) : w ? esc(w) : '?';
           return `${nm(a, x.out ? '' : x.who)} → ${nm(b, x.out ? x.who : '')}`; }
-        return x.categoryId ? esc(catLabel(x.categoryId)) : x.q ? '❓ ' + esc(x.who || x.raw.person || x.shop || x.note || 'Which one?') : 'Which category?';
+        return x.categoryId ? esc(catLabel(x.categoryId)) : x.q ? esc(x.who || x.raw.person || x.shop || x.note || 'Which one?') : 'Which category?';
       };
       const KIND_TAG = { expense: ['EXPENSE', 't-exp'], income: ['INCOME', 't-inc'], transfer: ['TRANSFER', 't-tr'] };
       const row = (x, i) => {
         const tg = KIND_TAG[x.type], sign = x.type === 'income' ? '+' : x.type === 'transfer' ? '' : '−', ready = vReady(x);
         let chips = '';
         if (x.type !== 'transfer' && !x.categoryId && !x.q) chips += `<button class="chip sc-chip need" data-cat="${i}">Pick category</button>`;
-        if (x.shop) chips += `<span class="chip">🏪 ${esc(x.shop)}</span>`;
-        if (x.note && x.note !== x.shop) chips += `<span class="chip">📝 ${esc(x.note)}</span>`;
+        if (x.shop) chips += `<span class="chip">${IC('store', 15)}${esc(x.shop)}</span>`;
+        if (x.note && x.note !== x.shop) chips += `<span class="chip">${IC('pencil', 15)}${esc(x.note)}</span>`;
         if (x.type === 'transfer') {
           if (x.who && x.whoId) chips += accChip(i, x.out ? 'from' : 'to', x.mySide, x.accHow, x.out ? 'From which account?' : 'Into which account?') + owes(x.whoId, x.out ? x.amount : -x.amount);
           else if (!x.who) chips += accChip(i, 'from', x.accountId, x.accHow, 'From which account?') + accChip(i, 'to', x.toAccountId, x.toHow, 'To which account?');
-        } else if (x.sp && x.sp.by) chips += `<span class="chip vo-who">👤 Paid by ${esc(accLabel(Store.account(x.sp.by)))}</span>`;
-        else if (x.pays.length) chips += `<span class="chip">💳 ${x.pays.length} ways to pay</span>`;
+        } else if (x.sp && x.sp.by) chips += `<span class="chip vo-who">${IC('user', 15)}Paid by ${esc(accLabel(Store.account(x.sp.by)))}</span>`;
+        else if (x.pays.length) chips += `<span class="chip">${IC('credit-card', 15)}${x.pays.length} ways to pay</span>`;
         else if (x.q) chips += '';
         else if (!x.who || x.whoId) chips += accChip(i, 'acc', x.accountId, x.accHow, x.type === 'income' ? 'Into which account?' : 'Paid from?', x.accWhy);
-        if (x.type === 'expense' && x.categoryId) chips += `<button class="chip sc-chip vo-nw ${nwOf(x) ? 'vo-' + nwOf(x) : ''}" data-nw="${i}">${nwOf(x) === 'need' ? '✅ Need' : nwOf(x) === 'want' ? '🎈 Want' : 'Need or want?'}</button>`;
-        chips += `<button class="chip sc-chip" data-day="${i}">📅 ${esc(dayLabel(x.date))}</button>`;
+        if (x.type === 'expense' && x.categoryId) chips += `<button class="chip sc-chip vo-nw ${nwOf(x) ? 'vo-' + nwOf(x) : ''}" data-nw="${i}">${nwOf(x) === 'need' ? IC('circle-check', 15) + 'Need' : nwOf(x) === 'want' ? IC('heart', 15) + 'Want' : 'Need or want?'}</button>`;
+        chips += `<button class="chip sc-chip" data-day="${i}">${IC('calendar', 15)}${esc(dayLabel(x.date))}</button>`;
         let more = '';
         if (x.sp && !x.sp.by) { const c = splitCalc(x.sp, x.amount), id = x.sp.who[0];
-          more += `<div class="vo-split"><div><span>You paid${Store.account(x.accountId) ? ' (' + esc(accLabel(Store.account(x.accountId))) + ')' : ''}</span><b>${money(x.amount, false)}</b></div><div><span>Your share → spending</span><b class="exp">${money(c.me, false)}</b></div><div><span>👤 ${esc(accLabel(Store.account(id)))} owes you</span><b class="inc">${money(c.val[id], false)}</b></div></div>`; }
+          more += `<div class="vo-split"><div><span>You paid${Store.account(x.accountId) ? ' (' + esc(accLabel(Store.account(x.accountId))) + ')' : ''}</span><b>${money(x.amount, false)}</b></div><div><span>Your share → spending</span><b class="exp">${money(c.me, false)}</b></div><div><span>${esc(accLabel(Store.account(id)))} owes you</span><b class="inc">${money(c.val[id], false)}</b></div></div>`; }
         if (x.sp && x.sp.by) { const b = bal()[x.sp.by] || 0;
           more += `<div class="vo-split"><div><span>Paid from ${esc(accLabel(Store.account(x.sp.by)))}'s account</span><b class="exp">${money(b, false)} → ${money(b - x.amount, false)}</b></div><div><span>You will owe ${esc(accLabel(Store.account(x.sp.by)))}</span><b>${money(x.amount, false)}</b></div></div>`; }
         if (x.pays.length) { const s = x.pays.reduce((a, p) => a + p.amount, 0);
           more += `<div class="vo-split">${x.pays.map((p, k) => `<div>${accChip(i, 'pay' + k, p.accountId, p.how, 'Which account?')}<b>${money(p.amount, false)}</b></div>`).join('')}<div class="${Math.abs(s - x.amount) < 0.01 ? 'inc' : 'exp'}"><span>${Math.abs(s - x.amount) < 0.01 ? 'Adds up to the bill ✓' : 'Does not add up to the bill'}</span><b>${money(s, false)}</b></div></div>`; }
-        if (x.who && !x.whoId) more += `<div class="vo-ask"><p><b>No account called “${esc(x.who)}” yet.</b><br><small>It keeps track of what you and ${esc(x.who)} owe each other.</small></p><div class="vo-qb"><button class="on" data-mkp="${i}">＋ Create “${esc(x.who)}”</button><button data-pkp="${i}">Pick another</button></div></div>`;
+        const miss = x.newTo && !Store.account(x.toAccountId) ? ['to', x.newTo] : x.newAcc && !x.who && !Store.account(x.accountId) ? [x.type === 'transfer' ? 'from' : 'acc', x.newAcc] : null;
+        if (miss) more += `<div class="vo-ask"><p><b>No account called “${esc(miss[1])}” yet.</b><br><small>Add it, or pick one of your accounts.</small></p><div class="vo-qb"><button class="on" data-mka="${i}" data-k="${miss[0]}">${IC('plus', 15)} Create “${esc(miss[1])}”</button><button data-acc="${i}" data-k="${miss[0]}">Pick another</button></div></div>`;
+        if (x.who && !x.whoId) more += `<div class="vo-ask"><p><b>No account called “${esc(x.who)}” yet.</b><br><small>It keeps track of what you and ${esc(x.who)} owe each other.</small></p><div class="vo-qb"><button class="on" data-mkp="${i}">${IC('plus', 15)} Create “${esc(x.who)}”</button><button data-pkp="${i}">Pick another</button></div></div>`;
         if (x.q) more += `<div class="vo-ask"><p><b>${esc(x.q.text)}</b></p><div class="vo-qb">${x.q.opts.map((o, k) => `<button data-opt="${i}" data-k="${k}">${esc(o.label)}</button>`).join('')}</div></div>`;
         else if (!x.categoryId && x.ask && x.ask.length && x.type !== 'transfer') more += `<div class="vo-ask"><p><b>Which one?</b> <small>It is remembered next time.</small></p><div class="vo-qb">${x.ask.map(c => `<button data-quick="${esc(c)}" data-i="${i}">${esc(catLabel(c))}</button>`).join('')}</div></div>`;
         return `<div class="card scan-item vo-card ${x.on ? 'on' : ''} ${ready ? '' : 'vo-need'}">
           <button class="scan-tick" data-tick="${i}" role="checkbox" aria-checked="${!!x.on}" aria-label="Add this one"><i>${x.on ? '✓' : ''}</i></button>
           <div class="scan-main"><div class="sms-top vo-top" data-open="${i}"><b class="scan-t">${title(x)}</b><s class="vo-tag ${tg[1]}">${tg[0]}</s><b class="scan-a ${x.type === 'income' ? 'inc' : x.type === 'transfer' ? 'tr' : 'exp'}">${sign}${money(x.amount, false)}</b></div>
             <div class="chip-row wrap">${chips}</div>${more}
-            <p class="muted small scan-sms" data-open="${i}">“${esc(x.text)}” <u>Edit ›</u></p></div>
-          <button class="vo-rm" data-rm="${i}" aria-label="Remove">✕</button></div>`;
+            <p class="muted small scan-sms vo-said" data-open="${i}"><span>“${esc(x.text)}”</span><u>${IC('pencil', 13)} Edit</u></p></div>
+          <button class="vo-rm" data-rm="${i}" aria-label="Remove">${IC('x', 16)}</button></div>`;
       };
       // a card → the full Add screen; Done brings the changes back here
       const openCard = (i) => {
@@ -3988,13 +4166,16 @@ ${audio ? 'Their voice recording is attached.' : 'Text: ' + text}`;
         ta.classList.toggle('made', !!list.length);
         q('#vo-heard').textContent = text;
         q('#vo-clear').style.display = ta.value ? '' : 'none';
-        box.innerHTML = list.length ? `<div class="scan-head"><b>${list.length} ${list.length > 1 ? 'entries' : 'entry'} found <small class="vo-by">${by === 'gemini' ? '✨ by Gemini' : ''}</small></b><span class="small">Spent <b>${money(on.reduce((s, x) => s + (x.type === 'expense' ? x.amount : 0), 0))}</b></span></div>${list.map(row).join('')}` : '';
-        q('#vo-tip').innerHTML = list.length || mode === 'talk' ? (list.length ? '<span class="vo-legend"><i class="vo-auto">✨</i> = the account you used last time · <i class="need">⚠️</i> = pick one</span>' : '') : 'No 🎤 for සිංහල on your keyboard? Gboard → Settings → Languages → add සිංහල.';
+        vSave();
+        const busyBox = gerr ? `<div class="vo-ask vo-busy"><p><b>${esc(gerr.msg)}</b><br><small>${gerr.audio ? 'Your recording is kept. Try again in a moment.' : list.length ? 'The app\'s own reader made these instead.' : 'Try again in a moment.'}</small></p><div class="vo-qb"><button class="on" id="vo-retry">${IC('refresh-cw', 15)} Try again with Gemini</button></div></div>` : '';
+        box.innerHTML = busyBox + (list.length ? `<div class="scan-head"><b>${list.length} ${list.length > 1 ? 'entries' : 'entry'} found <small class="vo-by">${by === 'gemini' ? IC('sparkles', 13) + ' by Gemini' : ''}</small></b><span class="small">Spent <b>${money(on.reduce((s, x) => s + (x.type === 'expense' ? x.amount : 0), 0))}</b></span></div>${list.map(row).join('')}` : '');
+        const rb = q('#vo-retry'); if (rb) rb.onclick = retry;
+        q('#vo-tip').innerHTML = list.length || mode === 'talk' ? (list.length ? `<span class="vo-legend"><i class="vo-auto">${IC('sparkles', 13)}</i> = the account you usually use · <i class="need">${IC('triangle-alert', 13)}</i> = pick one</span>` : '') : 'No 🎤 for සිංහල on your keyboard? Gboard → Settings → Languages → add සිංහල.';
         if (!list.length && !gemKey()) q('#vo-tip').innerHTML += '<br><button class="link-btn" id="vo-gem">✨ Talk without the keyboard: turn on Gemini (free)</button>';
         const vg = q('#vo-gem'); if (vg) vg.onclick = () => openGemini(() => paint());
         if (!busy) {
           const left = list.filter(x => !x.on && !vReady(x)).length;
-          go.textContent = !list.length ? (gemOn() ? '✨ Make entries with Gemini' : '✨ Make entries') : on.length ? `＋ Add ${on.length} ${on.length > 1 ? 'entries' : 'entry'}${left ? ` · ${left} to check` : ''}` : 'Tick what you want to add';
+          go.innerHTML = !list.length ? IC('sparkles', 18) + (gemOn() ? ' Make entries with Gemini' : ' Make entries') : on.length ? `${IC('plus', 18)} Add ${on.length} ${on.length > 1 ? 'entries' : 'entry'}${left ? ` · ${left} to check` : ''}` : 'Tick what you want to add';
           go.disabled = !!list.length && !on.length;
         }
         const it = (b, k = 'i') => list[+b.dataset[k]];
@@ -4011,7 +4192,7 @@ ${audio ? 'Their voice recording is attached.' : 'Text: ' + text}`;
         $$('[data-acc]', box).forEach(b => b.onclick = () => { const x = list[+b.dataset.acc], k = b.dataset.k;
           const t = x.type === 'transfer' ? 'transfer' : x.type, cur = k === 'to' ? x.toAccountId : k === 'from' ? x.accountId : /^pay/.test(k) ? x.pays[+k.slice(3)].accountId : x.accountId;
           const ttl = k === 'to' ? 'Where did the money go?' : k === 'from' ? 'From which account?' : x.type === 'income' ? 'Into which account?' : 'Paid from';
-          chooseAccount(ttl, { cur, type: t, to: k === 'to' }, (id) => {
+          chooseAccount(ttl, { cur, type: t, to: k === 'to', newName: k === 'to' ? x.newTo : x.newAcc }, (id) => {
             if (/^pay/.test(k)) { const p = x.pays[+k.slice(3)]; p.accountId = id; p.how = 'said'; }
             else if (x.who && x.whoId && x.type === 'transfer') { x.mySide = id; if (x.out) x.accountId = id; else x.toAccountId = id; x.accHow = 'said'; }
             else if (k === 'to') { x.toAccountId = id; x.toHow = 'said'; }
@@ -4019,9 +4200,16 @@ ${audio ? 'Their voice recording is attached.' : 'Text: ' + text}`;
             x.on = vReady(x); paint();
           });
         });
+        // an account that is not in the app yet: made from its name, then used on every card that said it
+        $$('[data-mka]', box).forEach(b => b.onclick = () => { const x = list[+b.dataset.mka], to = b.dataset.k === 'to', name = to ? x.newTo : x.newAcc;
+          quickAccount(name, (id) => {
+            for (const y of list) { if (y.newTo && y.newTo.toLowerCase() === name.toLowerCase() && !Store.account(y.toAccountId)) { y.toAccountId = id; y.toHow = 'said'; }
+              if (y.newAcc && y.newAcc.toLowerCase() === name.toLowerCase() && !Store.account(y.accountId)) { y.accountId = id; y.accHow = 'said'; } y.on = vReady(y) && !y.q; }
+            paint(); }); });
         // a person who is not in the app yet
-        $$('[data-mkp]', box).forEach(b => b.onclick = async () => { const i = +b.dataset.mkp, x = list[i], id = await addPerson(x.who); if (!id) return;
-          list = list.map(y => y.who && !y.whoId && y.who.toLowerCase() === x.who.toLowerCase() ? vBuild({ ...y.raw, date: y.date }) : y); toast(`Added ${accLabel(Store.account(id))} to your accounts`); paint(); });
+        $$('[data-mkp]', box).forEach(b => b.onclick = () => { const i = +b.dataset.mkp, x = list[i], said = x.who;   // the name can be fixed before it is added
+          quickAccount(said, (id) => { const nm2 = accLabel(Store.account(id)), same = (v) => v && v.toLowerCase() === said.toLowerCase();
+            list = list.map(y => y.who && !y.whoId && same(y.who) ? vBuild({ ...y.raw, date: y.date, person: same(y.raw.person) ? nm2 : y.raw.person, splitWith: same(y.raw.splitWith) ? nm2 : y.raw.splitWith }) : y); paint(); }, true); });
         $$('[data-pkp]', box).forEach(b => b.onclick = () => { const i = +b.dataset.pkp, x = list[i];
           chooseAccount(`Who is ${x.who}?`, { type: 'transfer' }, (id) => { const y = vBuild({ ...x.raw, date: x.date, person: accLabel(Store.account(id)), splitWith: x.raw.splitWith ? accLabel(Store.account(id)) : '' }); if (!y.whoId) { y.whoId = id; } list[i] = y; paint(); }); });
       };
@@ -4043,14 +4231,15 @@ ${audio ? 'Their voice recording is attached.' : 'Text: ' + text}`;
         const plan = items.flatMap((x, k) => vTxs(x, k)), plain = plan.filter(p => !p.parts).map(p => p.tx), ids = plan.map(p => p.tx.id);
         try { if (plain.length) await Store.addTxs(plain); for (const p of plan.filter(p => p.parts)) await Store.saveSplit(p.tx, p.parts); }
         catch (e) { go.disabled = false; return toast('Could not add them: ' + e.message); }
-        voiceLearn(items.filter(x => x.categoryId)); await Store.save(); localStorage.removeItem('voiceDraft');
+        const keep = localStorage.getItem('voiceState');
+        voiceLearn(items.filter(x => x.categoryId)); await Store.save(); localStorage.removeItem('voiceDraft'); list = []; localStorage.removeItem('voiceState');
         for (const x of items) { const a = x.type === 'transfer' ? null : x.sp && x.sp.by ? null : x.pays.length ? x.pays[0].accountId : x.accountId; if (a) localStorage.setItem('lastAcc_' + x.type, a); }
         close(); render(); subNotify(); if (Native.on && Drive.due(D())) driveBackup(true);
         const sum = plan.reduce((s, p) => s + (p.tx.type === 'expense' ? p.tx.amount : 0), 0);
         sheet(`<div class="sheet-body"><h3>✅ ${items.length} ${items.length > 1 ? 'entries' : 'entry'} added</h3><p class="muted">${sum ? money(sum) + ' spent' : ''}</p>
           <div class="row-btns"><button class="btn" data-a="undo">Undo</button><button class="btn primary" data-a="ok">Done</button></div></div>`, { onMount: (e2, c2) => {
             e2.querySelector('[data-a=ok]').onclick = c2;
-            e2.querySelector('[data-a=undo]').onclick = async () => { await Store.removeTxs(new Set(ids)); localStorage.setItem('voiceDraft', text); c2(); render(); toast('Undone'); };
+            e2.querySelector('[data-a=undo]').onclick = async () => { await Store.removeTxs(new Set(ids)); localStorage.setItem('voiceDraft', text); if (keep) localStorage.setItem('voiceState', keep); c2(); render(); toast('Undone · your cards are kept in Say it'); };
           } });
       };
       paint();
@@ -4062,20 +4251,44 @@ ${audio ? 'Their voice recording is attached.' : 'Text: ' + text}`;
   // so no entries, amounts or balances are sent. It opens empty every time; the last few questions are kept as "Recent" chips.
   const askRecent = () => { try { return JSON.parse(localStorage.getItem('askRecent') || '[]'); } catch (e) { return []; } };
   const askKeep = (qn) => { const l = [qn, ...askRecent().filter(x => x.toLowerCase() !== qn.toLowerCase())].slice(0, 5); localStorage.setItem('askRecent', JSON.stringify(l)); };
+  const ASK_WHATS = ['spent', 'earned', 'owe', 'biggest', 'count', 'top', 'last', 'average', 'afford', 'forecast', 'compare', 'remind'];
+  // shops and words they use in notes, most used first: so "picme" finds "PickMe"
+  function noteWords() {
+    const from = isoDate(new Date(Date.now() - 200 * 864e5)), n = new Map();
+    for (const t of D().txs) if (t.date >= from && t.note && (t.type === 'expense' || t.type === 'income')) { const k = shopOf(t.note).replace(/\s+/g, ' ').trim().slice(0, 24); if (k.length >= 2 && !/^\d+$/.test(k)) n.set(k, (n.get(k) || 0) + 1); }
+    return [...n.entries()].filter(([, c]) => c >= 2).sort((a, b) => b[1] - a[1]).slice(0, 60).map(([k]) => k);
+  }
   async function askRead(question, audio) {
-    const d = D(), cats = gemCats(), accs = d.accounts.filter(a => !a.hidden || isWho(a));
+    const d = D(), cats = gemCats(), accs = d.accounts.filter(a => !a.hidden || isWho(a)), words = noteWords();
     const cName = (c) => (c.parentId ? splitEmoji(Store.category(c.parentId).name).label + ' > ' : '') + splitEmoji(c.name).label;
     const [y, m] = curMonth(), [py, pm] = monthOf(y, m, 1), t = today();
     const prompt = `A person asks a question about their own entries in their money app, in Sinhala, Singlish or English, often mixed. Do not answer it. Turn it into a search the app runs itself.
 Today is ${UI.DAYS[new Date().getDay()]} ${t}. "This month" (මේ මාසේ) is ${mStart(y, m)} to ${mEnd(y, m)}. "Last month" (පහුගිය මාසේ) is ${mStart(py, pm)} to ${mEnd(py, pm)}. "Last 7 days" is ${isoDate(new Date(Date.now() - 6 * 864e5))} to ${t}. "This year" is ${t.slice(0, 4)}-01-01 to ${t}.
-what: spent (money they spent: "kiyada giye", "කීයද ගියේ", the usual one), earned (money that came in, like salary), owe (how much a person owes them, or they owe a person: "Nimal mata kiyada denna thiyenne"), biggest (their biggest expenses), count (how many times).
+what, one of:
+- spent: money they spent ("kiyada giye", "කීයද ගියේ"). The usual one.
+- earned: money that came in, like salary.
+- owe: how much people owe them or they owe people ("Nimal mata kiyada denna thiyenne", "who owes me", "mama kaatada naya").
+- remind: they want a message to remind a person to pay back ("Nera ta remind karanna message ekak", "write a reminder to Kasun").
+- biggest: their biggest expenses.
+- count: how many times.
+- top: their top shops or categories ("top 5 shops", "wadiyenma viyadam karapu").
+- last: when they last paid for something ("Dialog ekata anthimata gewwe kawadada", "when did I last pay rent").
+- average: average spending ("dawasakata saamaanyen kiyada", "average per month on food").
+- afford: whether they can spend an amount ("can I afford 3000 shoes", "mata 5000k viyadam karanna puluwanda").
+- forecast: how much they will save or have left by the end of the month.
+- compare: two times side by side ("this month vs last month food", "November ekai December ekai").
 categoryIds: the categories the question is about, from the list (a main category covers its subcategories). [] for all categories.
-personIds: for owe, the people it is about (accounts marked "a person"). [] for everyone.
+words: a shop, app, place or note word to look for in the notes. If they name a shop or app (PickMe, Keells, Uber, Dialog…), put it here, spelled like in the list of note words below when one is close ("picme" → "PickMe"), and leave categoryIds []. Else "".
+personIds: for owe and remind, the people it is about (accounts marked "a person"). [] for everyone.
 accountIds: only when they ask about one of their accounts ("card eken kiyada giye"). Else [].
-words: a shop, app or note word to look for in the notes, like "PickMe" or "Keells". Else "".
-from and to: dates YYYY-MM-DD. When no time is said: this month for spent, earned, biggest and count; for owe, from 2000-01-01 to today.
+from and to: dates YYYY-MM-DD. When no time is said: this month for spent, earned, biggest, count, forecast and afford; the last 3 months for top and average; the last 12 months for last; for owe and remind, 2000-01-01 to today.
+vsFrom and vsTo: for compare, the other time (when not said: the one just before). Else "".
+amount: for afford, the amount in rupees ("5000k" or "5000ක්" = 5000). Else 0.
+per: for average: day, week or month. Else "".
+by: for top: shop or category. Else "".
+lang: the language they asked in: en, si (Sinhala letters) or singlish.
 title: a short English title of what is counted, like "Gifts · last 7 days" or "PickMe · this month".
-Only if you really can't tell what they mean: question = a short English question, options = 2 to 4 short answers (for example "This month", "Last 7 days", "This year"). Else question "" and options [].
+Only if you really can't tell what they mean: question = a short English question, options = 2 to 4 short answers. Else question "" and options [].
 heard: ${audio ? 'write down exactly what they said, in the script they used.' : 'copy their question.'}
 
 Categories (id | name | type):
@@ -4083,104 +4296,236 @@ ${cats.map((c, i) => `c${i} | ${cName(c)} | ${c.type}`).join('\n')}
 
 Accounts (id | name):
 ${accs.map((a, i) => `a${i} | ${accLabel(a)}${isWho(a) ? ' (a person)' : ''}`).join('\n')}
-
+${words.length ? `\nShops and words they often write in notes: ${words.join(', ')}\n` : ''}
 ${audio ? 'Their voice recording is attached.' : 'Question: ' + question}`;
     const S = (tp, extra) => Object.assign({ type: tp }, extra || {}), SA = S('ARRAY', { items: S('STRING') });
     const j = await gemCall(gemKey(), {
       contents: [{ role: 'user', parts: [{ text: prompt }, ...(audio ? [{ inlineData: { mimeType: audio.mime, data: audio.data } }] : [])] }],
       generationConfig: { temperature: 0, responseMimeType: 'application/json', responseSchema: S('OBJECT', { properties: {
-        heard: S('STRING'), what: S('STRING', { enum: ['spent', 'earned', 'owe', 'biggest', 'count'] }), categoryIds: SA, personIds: SA, accountIds: SA, words: S('STRING'),
-        from: S('STRING'), to: S('STRING'), title: S('STRING'), question: S('STRING'), options: SA },
-        required: ['heard', 'what', 'categoryIds', 'personIds', 'accountIds', 'words', 'from', 'to', 'title', 'question', 'options'] }) },
+        heard: S('STRING'), what: S('STRING', { enum: ASK_WHATS }), categoryIds: SA, personIds: SA, accountIds: SA, words: S('STRING'),
+        from: S('STRING'), to: S('STRING'), vsFrom: S('STRING'), vsTo: S('STRING'), amount: S('NUMBER'), per: S('STRING'), by: S('STRING'), lang: S('STRING'),
+        title: S('STRING'), question: S('STRING'), options: SA },
+        required: ['heard', 'what', 'categoryIds', 'personIds', 'accountIds', 'words', 'from', 'to', 'vsFrom', 'vsTo', 'amount', 'per', 'by', 'lang', 'title', 'question', 'options'] }) },
     }, audio ? 45000 : 25000);
     const raw = (((j.candidates || [])[0] || {}).content || {}).parts || [];
     let a; try { a = JSON.parse(raw.map(p => p.text || '').join('')); } catch (e) { throw new Error('Gemini gave an answer the app could not read'); }
     const ids = (l, list, p) => (l || []).map(id => { const mm = new RegExp('^' + p + '(\\d+)$').exec(String(id).trim()); return mm && list[+mm[1]] ? list[+mm[1]].id : null; }).filter(Boolean);
     const day = (s, dflt) => /^\d{4}-\d\d-\d\d$/.test(s || '') ? s : dflt;
-    return { heard: String(a.heard || question || '').trim(), what: ['spent', 'earned', 'owe', 'biggest', 'count'].includes(a.what) ? a.what : 'spent',
+    const what = ASK_WHATS.includes(a.what) ? a.what : 'spent';
+    const f = { heard: String(a.heard || question || '').trim(), what,
       cats: ids(a.categoryIds, cats, 'c'), people: ids(a.personIds, accs, 'a').filter(id => isWho(Store.account(id))), accs: ids(a.accountIds, accs, 'a').filter(id => !isWho(Store.account(id))),
-      words: String(a.words || '').trim(), from: day(a.from, mStart(y, m)), to: day(a.to, t), title: String(a.title || '').slice(0, 50),
+      words: String(a.words || '').trim(), from: day(a.from, mStart(y, m)), to: day(a.to, t), vsFrom: day(a.vsFrom, ''), vsTo: day(a.vsTo, ''),
+      amount: Math.max(0, +a.amount || 0), per: ['day', 'week', 'month'].includes(a.per) ? a.per : 'month', by: a.by === 'category' ? 'category' : 'shop',
+      lang: ['en', 'si', 'singlish'].includes(a.lang) ? a.lang : 'en', title: String(a.title || '').slice(0, 50),
       question: String(a.question || '').trim(), options: (a.options || []).map(String).filter(Boolean).slice(0, 4) };
+    if (f.words && f.cats.length) f.cats = [];   // a shop name: its entries, whatever their category
+    if (f.what === 'compare' && (!f.vsFrom || !f.vsTo)) { const n = daysFrom(f.from, f.to) + 1; f.vsTo = isoDate(new Date(parseDate(f.from).getTime() - 864e5)); f.vsFrom = isoDate(new Date(parseDate(f.from).getTime() - n * 864e5)); }
+    return f;
   }
-  // the search, on this phone: entries, total, and the same number of days just before
-  function askRun(f) {
-    if (f.what === 'owe') {
-      const bal = Store.balances(), ppl = f.people.length ? f.people : D().accounts.filter(a => isWho(a) && Math.abs(bal[a.id] || 0) > 0.004).map(a => a.id);
-      return { owe: ppl.map(id => [id, bal[id] || 0]) };
-    }
-    const cats = new Set(f.cats), accs = new Set(f.accs), w = f.words ? Voice.flat(Voice.roman(f.words)) : '', type = f.what === 'earned' ? 'income' : 'expense';
+  const askKey = (s) => Voice.flat(Voice.roman(String(s || '')));
+  // the entries a search finds, between two days
+  function askList(f, from, to) {
+    const cats = new Set(f.cats), accs = new Set(f.accs), w = f.words ? askKey(f.words) : '', type = f.what === 'earned' ? 'income' : 'expense';
     const inCat = (id) => !cats.size || (!!id && (cats.has(id) || cats.has((Store.topCategory(id) || {}).id)));
-    const match = (t, from, to) => t.type === type && t.date >= from && t.date <= to && t.note !== 'Difference' && inCat(t.categoryId) && (!accs.size || accs.has(t.accountId))
-      && (!w || Voice.flat(Voice.roman(t.note || '')).includes(w));
-    const list = D().txs.filter(t => match(t, f.from, f.to)).sort(f.what === 'biggest' ? (a, b) => b.amount - a.amount : sortTx);
-    const total = cents(list.reduce((s, t) => s + t.amount, 0)), n = daysFrom(f.from, f.to) + 1;
-    let prev = null;
-    if (f.from > '2001' && n <= 400) { const pf = isoDate(new Date(parseDate(f.from).getTime() - n * 864e5)), pt = isoDate(new Date(parseDate(f.from).getTime() - 864e5)); prev = cents(D().txs.filter(t => match(t, pf, pt)).reduce((s, t) => s + t.amount, 0)); }
-    return { list, total, prev, days: n };
+    return D().txs.filter(t => t.type === type && t.date >= from && t.date <= to && t.note !== 'Difference' && !(t.splitOf && splitMain(t)) && inCat(t.categoryId) && (!accs.size || accs.has(t.accountId))
+      && (!w || askKey(t.note).includes(w) || askKey(shopOf(t.note)) === w)).sort(sortTx);
   }
-  const ASK_TIMES = [['Today', 0, 0], ['Last 7 days', 6, 0], ['This month', 'm', 0], ['Last month', 'm', 1], ['Last 3 months', 'm3', 0], ['This year', 'y', 0], ['All time', 'all', 0]];
+  const askSum = (l) => cents(l.reduce((s, t) => s + t.amount, 0));
+  // the search, on this phone
+  function askRun(f) {
+    const bal = Store.balances();
+    if (f.what === 'owe' || f.what === 'remind') {
+      const ppl = f.people.length ? f.people : D().accounts.filter(a => isWho(a) && Math.abs(bal[a.id] || 0) > 0.004).map(a => a.id);
+      return { owe: ppl.map(id => [id, bal[id] || 0]).sort((a, b) => b[1] - a[1]) };
+    }
+    if (f.what === 'afford' || f.what === 'forecast') {
+      const s = monthLeft(), [y, m] = curMonth(), gone = daysFrom(mStart(y, m), today()) + 1, left = Math.max(1, daysFrom(today(), mEnd(y, m)));
+      const pace = s.sofar / gone, end = s.inc - s.exp - pace * left;
+      return { plan: true, s, left, pace, end, after: s.left - (f.amount || 0) };
+    }
+    const list = askList(f, f.from, f.to), total = askSum(list), n = daysFrom(f.from, f.to) + 1;
+    const r = { list, total, days: n, prev: null };
+    if (f.what === 'compare') { r.vs = askList(f, f.vsFrom, f.vsTo); r.vsTotal = askSum(r.vs); }
+    else if (f.from > '2001' && n <= 400) { const pf = isoDate(new Date(parseDate(f.from).getTime() - n * 864e5)), pt = isoDate(new Date(parseDate(f.from).getTime() - 864e5)); r.prev = askSum(askList(f, pf, pt)); }
+    if (f.what === 'biggest') r.list = [...list].sort((a, b) => b.amount - a.amount);
+    if (f.what === 'top') {
+      const g = new Map();
+      for (const t of list) { const k = f.by === 'category' ? (Store.topCategory(t.categoryId) || {}).id || '' : shopOf(t.note).replace(/\s+/g, ' ').trim() || ''; if (!k) continue; const kk = f.by === 'category' ? k : k.toLowerCase(); const e = g.get(kk) || { k, v: 0, n: 0 }; e.v += t.amount; e.n++; g.set(kk, e); }
+      r.top = [...g.values()].sort((a, b) => b.v - a.v).slice(0, 5);
+    }
+    if (f.what === 'average') { const span = f.per === 'day' ? n : f.per === 'week' ? n / 7 : n / 30.44; r.avg = total / Math.max(1, span); }
+    return r;
+  }
+  const ASK_TIMES = [['Today', 0, 0], ['Last 7 days', 6, 0], ['This month', 'm', 0], ['Last month', 'm', 1], ['Last 3 months', 'm3', 0], ['Last 6 months', 'm6', 0], ['This year', 'y', 0], ['All time', 'all', 0]];
   function askTime([, k, b]) {
     const t = today(), [y, m] = curMonth();
     if (k === 'm') { const [yy, mm] = monthOf(y, m, b); return [mStart(yy, mm), b ? mEnd(yy, mm) : t]; }
-    if (k === 'm3') { const [yy, mm] = monthOf(y, m, 2); return [mStart(yy, mm), t]; }
+    if (k === 'm3' || k === 'm6') { const [yy, mm] = monthOf(y, m, k === 'm3' ? 2 : 5); return [mStart(yy, mm), t]; }
     if (k === 'y') return [t.slice(0, 4) + '-01-01', t];
     if (k === 'all') return ['2000-01-01', t];
     return [isoDate(new Date(Date.now() - k * 864e5)), t];
   }
-  const askWhen = (f) => { const s = (d) => `${+d.slice(8)} ${UI.MONTHS[+d.slice(5, 7) - 1]}`; return f.from <= '2001' ? 'All time' : f.from === f.to ? s(f.from) : `${s(f.from)} – ${s(f.to)}${f.from.slice(0, 4) !== f.to.slice(0, 4) ? ' ' + f.to.slice(0, 4) : ''}`; };
-  function openAsk(start) {
-    if (!gemOn()) { toast('Ask uses Gemini. Turn it on first (free)'); return openGemini(); }
+  // which of the times above these days are ("this month"), so a pinned question moves on with the calendar
+  const askTimeOf = (f) => { const i = ASK_TIMES.findIndex(tm => { const [a, b] = askTime(tm); return a === f.from && (b === f.to || (tm[1] !== 'm' || !tm[2]) && f.to >= today()); }); return i < 0 ? null : i; };
+  const askWhen = (f) => { const i = askTimeOf(f); if (i != null) return ASK_TIMES[i][0]; const s = (d) => `${+d.slice(8)} ${UI.MONTHS[+d.slice(5, 7) - 1]}`; return f.from <= '2001' ? 'All time' : f.from === f.to ? s(f.from) : `${s(f.from)} – ${s(f.to)}${f.from.slice(0, 4) !== f.to.slice(0, 4) ? ' ' + f.to.slice(0, 4) : ''}`; };
+  const askWhenOf = (from, to) => askWhen({ from, to });
+  // a mini bar chart of the entries: by day (2 weeks), week (4 months) or month
+  function askBars(list, from, to, earned) {
+    const n = daysFrom(from, to) + 1; if (n < 3 || !list.length || from <= '2001') return '';
+    const unit = n <= 31 ? 'd' : n <= 120 ? 'w' : 'm', buckets = [];
+    if (unit === 'd') for (let i = 0; i < n; i++) { const d = isoDate(new Date(parseDate(from).getTime() + i * 864e5)); buckets.push({ a: d, b: d, l: n <= 7 ? UI.DAYS[parseDate(d).getDay()] : String(+d.slice(8)) }); }
+    else if (unit === 'w') for (let i = 0; i < n; i += 7) { const a = isoDate(new Date(parseDate(from).getTime() + i * 864e5)), b = isoDate(new Date(Math.min(parseDate(to).getTime(), parseDate(from).getTime() + (i + 6) * 864e5))); buckets.push({ a, b, l: `${+a.slice(8)} ${UI.MONTHS[+a.slice(5, 7) - 1]}` }); }
+    else { let y = +from.slice(0, 4), m = +from.slice(5, 7) - 1; for (let k = 0; k < 24; k++) { const a = `${y}-${pad(m + 1)}-01`; if (a > to) break; const b = isoDate(new Date(y, m + 1, 0)); buckets.push({ a: a < from ? from : a, b: b > to ? to : b, l: UI.MONTHS[m] }); m++; if (m > 11) { m = 0; y++; } } }
+    if (buckets.length < 2 || buckets.length > 31) return '';
+    for (const k of buckets) k.v = list.filter(t => t.date >= k.a && t.date <= k.b).reduce((s, t) => s + t.amount, 0);
+    const max = Math.max(...buckets.map(k => k.v)); if (!max) return '';
+    const every = buckets.length > 20 ? 5 : buckets.length > 14 ? 3 : buckets.length > 9 ? 2 : 1;
+    return `<div class="ask-bars ${earned ? 'inc' : ''}">${buckets.map((k, i) => `<div class="ab" title="${esc(k.l)}: ${money(k.v, false)}"><i class="${k.v === max ? 'hi' : ''}" style="height:${Math.max(k.v ? 4 : 0, Math.round(k.v / max * 100))}%"></i><small>${i % every ? '' : esc(k.l)}</small></div>`).join('')}</div>`;
+  }
+  // a short message to remind a person to pay back, written on this phone (nothing is sent to Gemini)
+  const cleanName = (a) => { const l = splitEmoji(a.name).label; return l.replace(/\(.*?\)|\b(lending|lent|loan|borrow\w*|owes?)\b/gi, '').replace(/\s+/g, ' ').trim() || l; };
+  const rupees = (v) => 'Rs. ' + Math.round(v).toLocaleString('en-US');
+  function remindText(name, amount, since, lang, soft) {
+    const d = since ? `${+since.slice(8)} ${UI.MONTHS[+since.slice(5, 7) - 1]}` : '', a = rupees(amount);
+    if (lang === 'si') return soft ? `${name}, කොහොමද? ${d ? d + ' දුන්න ' : 'ඔයා දෙන්න තියෙන '}${a} ගැන මතක් කරන්න හිතුවා. පුළුවන් වෙලාවක දෙන්න 🙏`
+      : `හායි ${name} 😊 ${d ? d + ' දුන්න ' : 'ඔයා දෙන්න තියෙන '}${a} ගැන පොඩි මතක් කිරීමක් විතරයි. ඔයාට පහසු වෙලාවක දෙන්න, හදිසියක් නෑ. ස්තූතියි!`;
+    if (lang === 'singlish') return soft ? `${name}, kohomada? ${d ? d + ' dunna ' : 'oya denna thiyena '}${a} gana mathak karanna hithuwa. Puluwan welawaka denna 🙏`
+      : `Hi ${name} 😊 ${d ? d + ' dunna ' : 'oya denna thiyena '}${a} gana podi mathak kireemak vitharai. Oyata lesi welawaka denna, hadisiyak na. Thanks!`;
+    return soft ? `Hey ${name}, hope you're doing well! Just checking on the ${a}${d ? ' from ' + d : ''} when you get a chance. Thank you 🙏`
+      : `Hi ${name} 😊 just a small reminder about the ${a}${d ? ' from ' + d : ''}. Whenever it's easy for you, no rush. Thanks!`;
+  }
+  // when the money they owe was given: the newest payment to them
+  const oweSince = (pid) => { const t = [...D().txs].sort(sortTx).find(x => x.type === 'transfer' && x.toAccountId === pid || x.split && x.split.who && x.split.who.includes(pid) && !x.split.by); return t ? t.date : ''; };
+  // the next questions, worked out on this phone (no Gemini)
+  function askNext(f) {
+    const out = [], [y, m] = curMonth(), [py, pm] = monthOf(y, m, 1), tm = askTimeOf(f), base = { ...f, question: '', options: [], title: '' };
+    if (['spent', 'earned', 'count', 'biggest', 'average'].includes(f.what) && f.from > '2001') {
+      const n = daysFrom(f.from, f.to) + 1, vt = isoDate(new Date(parseDate(f.from).getTime() - 864e5)), vf = isoDate(new Date(parseDate(f.from).getTime() - n * 864e5));
+      out.push([tm === 2 ? 'Compare with last month' : 'Compare with the time before', { ...base, what: 'compare', vsFrom: tm === 2 ? mStart(py, pm) : vf, vsTo: tm === 2 ? mEnd(py, pm) : vt }]);
+    }
+    if (['spent', 'earned', 'count'].includes(f.what) && tm !== 5) { const [a, b] = askTime(ASK_TIMES[5]); out.push(['Last 6 months', { ...base, from: a, to: b }]); }
+    if (f.what === 'spent' && !f.words) { const [a, b] = f.from > '2001' ? [f.from, f.to] : askTime(ASK_TIMES[4]); out.push([f.cats.length ? 'Top shops here' : 'Top 5 shops', { ...base, what: 'top', by: 'shop', from: a, to: b }]); }
+    if (f.what === 'spent' && f.words) out.push([`When did I last pay ${f.words}?`, { ...base, what: 'last', from: isoDate(new Date(Date.now() - 365 * 864e5)), to: today() }]);
+    if (f.what === 'top') out.push([f.by === 'shop' ? 'By category' : 'By shop', { ...base, by: f.by === 'shop' ? 'category' : 'shop' }]);
+    if (f.what === 'owe') { out.push(['Write a reminder', { ...base, what: 'remind' }]); }
+    if (f.what === 'remind') out.push(['Who else owes me?', { ...base, what: 'owe', people: [] }]);
+    if (f.what === 'forecast' || f.what === 'afford') { const [a, b] = askTime(ASK_TIMES[2]); out.push(['Where did my money go?', { ...base, what: 'top', by: 'category', from: a, to: b }]); }
+    if (!['forecast', 'afford'].includes(f.what) && out.length < 3) out.push(['Will I save this month?', { ...base, what: 'forecast', cats: [], words: '' }]);
+    return out.slice(0, 3);
+  }
+  // pinned questions: small live cards under "Your cards" on Home
+  const pins = () => { try { return JSON.parse(localStorage.getItem('askPins') || '[]'); } catch (e) { return []; } };
+  const pinsSave = (l) => localStorage.setItem('askPins', JSON.stringify(l));
+  const PINNABLE = ['spent', 'earned', 'count', 'owe', 'average', 'forecast', 'top', 'compare'];
+  function pinNow(p) {   // the question again, with today's dates
+    const f = { ...p.f }; if (p.tm != null && ASK_TIMES[p.tm]) { const [a, b] = askTime(ASK_TIMES[p.tm]); f.from = a; f.to = b; }
+    if (p.vs != null && f.what === 'compare') { const n = daysFrom(f.from, f.to) + 1; f.vsTo = isoDate(new Date(parseDate(f.from).getTime() - 864e5)); f.vsFrom = p.vs === 'month' ? mStart(...monthOf(...curMonth(), 1)) : isoDate(new Date(parseDate(f.from).getTime() - n * 864e5)); if (p.vs === 'month') f.vsTo = mEnd(...monthOf(...curMonth(), 1)); }
+    return f;
+  }
+  // the big number and the line under it, for an answer and for a pinned card
+  function askHead(f, r) {
+    const nm = (id) => esc(accLabel(Store.account(id) || { name: '?' }));
+    if (r.owe) { const tot = r.owe.reduce((s, [, v]) => s + Math.max(0, v), 0), me = r.owe.reduce((s, [, v]) => s + Math.min(0, v), 0);
+      return { big: money(tot, false), cls: 'inc', sub: r.owe.filter(([, v]) => v > 0.004).slice(0, 3).map(([id, v]) => `${nm(id)} ${money(v, false)}`).join(' · ') + (me < -0.004 ? `${tot ? ' · ' : ''}you owe ${money(-me, false)}` : '') || 'Nobody owes anything ✓', lbl: 'owed to you' }; }
+    if (r.plan) {
+      if (f.what === 'forecast') return { big: money(Math.abs(r.end), false), cls: r.end >= 0 ? 'inc' : 'exp', lbl: r.s.inc ? (r.end >= 0 ? 'saved by month end' : 'over by month end') : 'add your income to see this', sub: `If you keep spending ${money(r.pace, false)} a day · ${r.left} day${r.left === 1 ? '' : 's'} left` };
+      const ok = r.after >= 0;
+      return { big: r.s.inc ? (ok ? 'Yes' : 'Not really') : '?', cls: r.s.inc ? (ok ? 'inc' : 'exp') : '', lbl: `${money(f.amount || 0, false)}`, sub: !r.s.inc ? 'Add this month\'s income first, then the app can tell' : ok ? `You'd still have ${money(r.after, false)} for ${r.left} day${r.left === 1 ? '' : 's'} (${money(r.after / r.left, false)} a day)` : `You'd be ${money(-r.after, false)} over your plan this month` };
+    }
+    if (f.what === 'compare') { const d = r.total - r.vsTotal;
+      return { big: money(r.total, false), cls: f.what === 'earned' ? 'inc' : 'exp', lbl: askWhen(f), sub: `${askWhenOf(f.vsFrom, f.vsTo)}: ${money(r.vsTotal, false)} · <b class="${d > 0 ? 'exp' : 'inc'}">${money(Math.abs(d), false)} ${d > 0 ? 'more' : 'less'}</b> now` }; }
+    if (f.what === 'last') { const t = r.list[0]; if (!t) return { big: '–', cls: '', lbl: 'not found', sub: 'No entries match in this time' };
+      const n = daysFrom(t.date, today()); return { big: money(t.amount, false), cls: 'exp', lbl: dayLabel(t.date), sub: `${n === 0 ? 'Today' : n === 1 ? 'Yesterday' : n + ' days ago'}${r.list.length > 1 ? ` · ${r.list.length} times in this time` : ''}` }; }
+    if (f.what === 'top') return { big: r.top && r.top[0] ? money(r.top[0].v, false) : '–', cls: 'exp', lbl: r.top && r.top[0] ? (f.by === 'category' ? esc(catLabel(r.top[0].k)) : esc(r.top[0].k)) + ' is first' : 'nothing yet', sub: askWhen(f) };
+    if (f.what === 'average') return { big: money(r.avg, false), cls: 'exp', lbl: `a ${f.per} on average`, sub: `${money(r.total, false)} in ${askWhen(f).toLowerCase()}` };
+    const head = f.what === 'count' ? `${r.list.length} time${r.list.length === 1 ? '' : 's'}` : money(r.total, false);
+    const cmp = r.prev == null || f.what === 'count' ? '' : Math.abs(r.total - r.prev) < 0.5 ? 'same as the ' + r.days + ' days before' : `<b class="${(r.total > r.prev) === (f.what === 'earned') ? 'inc' : 'exp'}">${money(Math.abs(r.total - r.prev), false)} ${r.total > r.prev ? 'more' : 'less'}</b> than the ${r.days} days before`;
+    return { big: head, cls: f.what === 'earned' ? 'inc' : 'exp', lbl: f.what === 'earned' ? 'came in' : f.what === 'count' ? money(r.total, false) + ' in all' : f.what === 'biggest' ? 'spent · biggest first' : 'spent', sub: [`${r.list.length} entr${r.list.length === 1 ? 'y' : 'ies'}`, cmp].filter(Boolean).join(' · ') };
+  }
+  const askTitle = (f) => f.title || [f.words || (f.cats.length ? f.cats.map(id => splitEmoji(catLabel(id)).label || catLabel(id)).join(', ') : ''), { owe: 'Who owes me', remind: 'Reminder', forecast: 'Saving this month', afford: 'Can I afford it?', top: f.by === 'category' ? 'Top categories' : 'Top shops', last: 'Last time', average: 'Average', compare: 'Compare', earned: 'Income', count: 'How many times', biggest: 'Biggest' }[f.what] || (f.words || f.cats.length ? '' : 'Spending'), ['owe', 'remind', 'forecast', 'afford'].includes(f.what) ? '' : askWhen(f)].filter(Boolean).join(' · ');
+  function openAsk(start, preset) {
+    if (!gemOn() && !preset) { toast('Ask uses Gemini. Turn it on first (free)'); return openGemini(); }
     let talks = [], rec = null, busy = false;
-    sheet(`<div class="sheet-body ask"><div class="vo-head"><h3>✨ Ask</h3><span class="ask-hb"><button class="ask-new" id="ak-new">＋ New</button><button class="add-x" id="ak-x" aria-label="Close">✕</button></span></div>
+    sheet(`<div class="sheet-body ask"><div class="vo-head"><h3>${IC('sparkles', 20)} Ask</h3><span class="ask-hb"><button class="ask-new" id="ak-new">${IC('plus', 15)} New</button><button class="add-x" id="ak-x" aria-label="Close">${IC('x', 20)}</button></span></div>
       <div id="ak-box"></div></div>
-      <div class="ed-foot ask-foot"><div class="ask-in"><input class="input" id="ak-in" placeholder="Example: last 7 days gift walata kiyada giye?" autocomplete="off" enterkeyhint="send"><button class="ask-mic" id="ak-mic" aria-label="Ask by voice">🎙️</button><button class="ask-send" id="ak-send" aria-label="Ask">➤</button></div></div>`, { full: true, onMount: (el, close) => {
+      <div class="ed-foot ask-foot"><div class="ask-in"><input class="input" id="ak-in" placeholder="Example: last 7 days gift walata kiyada giye?" autocomplete="off" enterkeyhint="send"><button class="ask-mic" id="ak-mic" aria-label="Ask by voice">${IC('mic', 20)}</button><button class="ask-send" id="ak-send" aria-label="Ask">${IC('send', 18)}</button></div></div>`, { full: true, onMount: (el, close) => {
       const q = (s) => el.querySelector(s), box = q('#ak-box'), inp = q('#ak-in'), mic = q('#ak-mic');
       const nm = (id) => esc(accLabel(Store.account(id) || { name: '?' }));
       const ans = (k, x) => {
-        const f = x.f, r = x.r, chips = `<div class="ask-fl">${f.what === 'owe' ? '' : `<button data-when="${k}">📅 ${esc(askWhen(f))}</button>`}<button data-cats="${k}">${f.cats.length ? f.cats.map(id => esc(catLabel(id))).join(', ') : f.what === 'owe' ? '👤 ' + (f.people.length ? f.people.map(nm).join(', ') : 'Everyone') : '🗂️ All categories'}</button>${f.words ? `<button data-words="${k}">🏪 ${esc(f.words)} ✕</button>` : ''}${f.accs.map(id => `<span>${nm(id)}</span>`).join('')}${f.what === 'earned' ? '<span>➕ Income</span>' : ''}</div>`;
-        if (r.owe) return chips + `<div class="ask-ans">${r.owe.length ? r.owe.map(([id, v]) => `<div class="ask-owe"><b class="${v >= 0 ? 'inc' : 'exp'}">${money(Math.abs(v))}</b><small>${Math.abs(v) < 0.005 ? `${nm(id)} · all settled ✓` : v > 0 ? `${nm(id)} owes you` : `You owe ${nm(id)}`}</small></div>`).join('') : '<small>Nobody owes anything ✓</small>'}</div>`;
-        const head = f.what === 'count' ? `${r.list.length} time${r.list.length === 1 ? '' : 's'}` : money(r.total);
-        const lbl = f.what === 'earned' ? 'came in' : f.what === 'count' ? `${money(r.total, false)} in all` : f.what === 'biggest' ? 'spent · biggest first' : 'spent';
-        const cmp = r.prev == null || f.what === 'count' ? '' : Math.abs(r.total - r.prev) < 0.5 ? ' · same as the ' + r.days + ' days before' : ` · <b class="${(r.total > r.prev) === (f.what === 'earned') ? 'inc' : 'exp'}">${money(Math.abs(r.total - r.prev), false)} ${r.total > r.prev ? 'more' : 'less'}</b> than the ${r.days} days before`;
-        const shown = r.list.slice(0, x.all ? 200 : 6);
-        return chips + `<div class="ask-ans"><small>${esc(f.title || '')}</small><b class="${f.what === 'earned' ? 'inc' : 'exp'}">${head}</b><small>${r.list.length} entr${r.list.length === 1 ? 'y' : 'ies'} · ${lbl}${cmp}</small></div>`
-          + (shown.length ? `<section class="day ask-list">${shown.map(t => txRow(t)).join('')}</section>${r.list.length > shown.length ? `<button class="link-btn ask-all" data-all="${k}">Show all ${r.list.length}</button>` : ''}` : '<p class="muted small center">No entries match.</p>');
+        const f = x.f, r = x.r, pinned = pins().some(p => p.q === x.q);
+        const chips = ['afford', 'forecast'].includes(f.what) ? '' : `<div class="ask-fl">${['owe', 'remind'].includes(f.what) ? '' : `<button data-when="${k}">${IC('calendar', 14)}${esc(askWhen(f))}</button>`}${['owe', 'remind'].includes(f.what) ? `<span>${IC('user', 14)}${f.people.length ? f.people.map(nm).join(', ') : 'Everyone'}</span>` : `<button data-cats="${k}">${f.cats.length ? f.cats.map(id => esc(catLabel(id))).join(', ') : IC('layout-grid', 14) + 'All categories'}</button>`}${f.words ? `<button data-words="${k}">${IC('store', 14)}${esc(f.words)} ${IC('x', 12)}</button>` : ''}${f.accs.map(id => `<span>${nm(id)}</span>`).join('')}${f.what === 'earned' ? `<span>${IC('plus', 14)}Income</span>` : ''}</div>`;
+        const acts = (extra) => `<div class="ask-acts">${extra || ''}${PINNABLE.includes(f.what) ? `<button class="chip ${pinned ? 'sel' : ''}" data-pin="${k}">${IC(pinned ? 'pin-off' : 'pin', 15)}${pinned ? 'Pinned' : 'Pin to Home'}</button>` : ''}</div>`;
+        const next = `<div class="ask-next">${askNext(f).map((n, j) => `<button data-fu="${k}" data-j="${j}">${IC('corner-down-right', 14)}${esc(n[0])}</button>`).join('')}</div>`;
+        if (f.what === 'remind') {
+          const owing = r.owe.filter(([, v]) => v > 0.004);
+          if (!owing.length) return chips + `<div class="ask-ans"><b class="inc">${IC('circle-check', 22)} Nobody owes you</b><small>${f.people.length ? f.people.map(nm).join(', ') + ' owes you nothing right now' : 'All settled'}</small></div>` + next;
+          const i = Math.min(x.who || 0, owing.length - 1), [pid, v] = owing[i], since = oweSince(pid), lang = x.lang || f.lang || 'en', msg = remindText(cleanName(Store.account(pid)), v, since, lang, !!x.soft);
+          return chips + `<div class="ask-ans"><small>${nm(pid)} owes you</small><b class="inc">${money(v, false)}</b><small>${since ? `Since ${dayLabel(since).replace(/^\w+ · /, '')} · ${daysFrom(since, today())} days` : ''}</small>
+            ${owing.length > 1 ? `<div class="chip-row wrap ask-who">${owing.map(([id], j) => `<button class="chip ${j === i ? 'sel' : ''}" data-who="${k}" data-j="${j}">${nm(id)}</button>`).join('')}</div>` : ''}
+            <div class="ask-msg">${esc(msg)}</div>
+            <div class="seg small ask-lang">${[['en', 'English'], ['si', 'සිංහල'], ['singlish', 'Singlish']].map(([c, l]) => `<button data-lang="${k}" data-l="${c}" class="${lang === c ? 'on' : ''}">${l}</button>`).join('')}</div>
+            <div class="ask-acts"><a class="chip wa" href="https://wa.me/?text=${encodeURIComponent(msg)}" target="_blank" rel="noopener">${IC('message-circle', 15)}WhatsApp</a><button class="chip" data-copy="${k}">${IC('copy', 15)}Copy</button><button class="chip" data-soft="${k}">${IC('refresh-cw', 15)}${x.soft ? 'Friendlier' : 'Softer'}</button></div>
+            <p class="ask-priv">${IC('shield-check', 13)} Written on your phone. The amount is never sent anywhere.</p></div>` + next;
+        }
+        if (r.owe) return chips + `<div class="ask-ans">${r.owe.length ? r.owe.map(([id, v]) => `<div class="ask-owe"><b class="${v >= 0 ? 'inc' : 'exp'}">${money(Math.abs(v))}</b><small>${Math.abs(v) < 0.005 ? `${nm(id)} · all settled ✓` : v > 0 ? `${nm(id)} owes you` : `You owe ${nm(id)}`}</small></div>`).join('') : '<small>Nobody owes anything ✓</small>'}${acts()}</div>` + next;
+        const h = askHead(f, r);
+        if (r.plan) return `<div class="ask-ans"><small>${esc(askTitle(f))}</small><b class="${h.cls}">${h.big}</b><small>${h.lbl}</small><small>${h.sub}</small>
+          ${r.s.inc ? `<div class="ask-plan"><div><span>Income this month</span><b>${money(r.s.inc, false)}</b></div><div><span>Spent so far</span><b class="exp">${money(r.s.exp, false)}</b></div>${r.s.toPay + r.s.reserve > 0 ? `<div><span>Bills and needs still to pay</span><b>${money(r.s.toPay + r.s.reserve, false)}</b></div>` : ''}<div><span>Left to spend</span><b class="${r.s.left >= 0 ? 'inc' : 'exp'}">${money(r.s.left, false)}</b></div></div>` : ''}${acts()}</div>` + next;
+        if (f.what === 'top') return chips + `<div class="ask-ans"><small>${esc(askTitle(f))}</small>${(r.top || []).length ? `<div class="ask-top">${r.top.map((e, j) => `<div><span><i>${j + 1}</i>${f.by === 'category' ? esc(catLabel(e.k)) : esc(e.k)}<small>${e.n} time${e.n === 1 ? '' : 's'}</small></span><b>${money(e.v, false)}</b><em style="width:${Math.round(e.v / r.top[0].v * 100)}%"></em></div>`).join('')}</div>` : '<small>No entries match.</small>'}${acts()}</div>` + next;
+        const shown = (f.what === 'compare' ? [] : r.list).slice(0, x.all ? 200 : f.what === 'last' ? 3 : 6);
+        const cmpBars = f.what === 'compare' ? `<div class="ask-vs"><div><span>${esc(askWhen(f))}</span><i style="width:${Math.round(r.total / Math.max(r.total, r.vsTotal, 1) * 100)}%"></i><b>${money(r.total, false)}</b></div><div><span>${esc(askWhenOf(f.vsFrom, f.vsTo))}</span><i class="old" style="width:${Math.round(r.vsTotal / Math.max(r.total, r.vsTotal, 1) * 100)}%"></i><b>${money(r.vsTotal, false)}</b></div></div>` : '';
+        return chips + `<div class="ask-ans"><small>${esc(askTitle(f))}</small><b class="${h.cls}">${h.big}</b><small>${h.lbl}${h.sub ? ' · ' + h.sub : ''}</small>${cmpBars}${['spent', 'earned', 'count', 'biggest', 'average'].includes(f.what) ? askBars(r.list, f.from, f.to, f.what === 'earned') : ''}
+          ${acts(r.list.length && f.what !== 'compare' ? `<button class="chip" data-show="${k}">${IC('list', 15)}${x.open ? 'Hide' : 'Show'} ${r.list.length} entr${r.list.length === 1 ? 'y' : 'ies'}</button>` : '')}</div>`
+          + (x.open || f.what === 'last' || f.what === 'biggest' ? (shown.length ? `<section class="day ask-list">${shown.map(t => txRow(t)).join('')}</section>${r.list.length > shown.length ? `<button class="link-btn ask-all" data-all="${k}">Show all ${r.list.length}</button>` : ''}` : '<p class="muted small center">No entries match.</p>') : '') + next;
       };
       const paint = () => {
         q('#ak-new').style.visibility = talks.length ? '' : 'hidden';
         if (!talks.length) {
           const rc = askRecent();
           box.innerHTML = `<p class="muted small">Ask anything about your own entries, in සිංහල, Singlish or English.</p>
-            <div class="ask-orb"><button id="ak-big" class="${rec ? 'rec' : ''}" aria-label="Tap and ask">${rec ? '■' : '🎙️'}</button><b>${rec ? 'Listening… tap to stop' : busy ? '✨ Thinking…' : 'Tap and ask'}</b></div>
-            ${rc.length ? `<label class="lbl">Recent</label><div class="chip-row wrap">${rc.map(x => `<button class="chip" data-q="${esc(x)}">🕘 ${esc(x)}</button>`).join('')}</div>` : ''}
-            <label class="lbl">Try</label>${['මේ මාසේ කෑමට කීයද ගියේ?', 'How much did PickMe cost last month?', 'last 7 days gift walata kiyada giye?', 'biggest expenses this month?'].map(x => `<button class="ask-sug" data-q="${esc(x)}">💬 ${esc(x)}</button>`).join('')}
-            <p class="ask-priv">🔒 Gemini sees only your question, with your category and account names. Your entries and balances are counted on this phone and never sent.</p>`;
-        } else box.innerHTML = talks.map((x, k) => `<div class="ask-q">${esc(x.q)}</div>${x.wait ? '<div class="ask-ans wait"><small>✨ Thinking…</small></div>' : x.err ? `<p class="muted small">${esc(x.err)}</p>`
+            <div class="ask-orb"><button id="ak-big" class="${rec ? 'rec' : ''}" aria-label="Tap and ask">${rec ? IC('square', 30) : IC('mic', 34)}</button><b>${rec ? 'Listening… tap to stop' : busy ? 'Thinking…' : 'Tap and ask'}</b></div>
+            ${rc.length ? `<label class="lbl">Recent</label><div class="chip-row wrap">${rc.map(x => `<button class="chip" data-q="${esc(x)}">${IC('history', 15)}${esc(x)}</button>`).join('')}</div>` : ''}
+            <label class="lbl">Try</label>${['මේ මාසේ කෑමට කීයද ගියේ?', 'PickMe walata kiyada giye?', 'Who owes me money?', 'Can I afford 5000 this month?', 'Top 5 shops last 3 months'].map(x => `<button class="ask-sug" data-q="${esc(x)}">${IC('message-circle', 15)}${esc(x)}</button>`).join('')}
+            <p class="ask-priv">${IC('lock', 13)} Gemini sees only your question, with your category and account names and the shop names you often use. Your entries, amounts and balances are counted on this phone and never sent.</p>`;
+        } else box.innerHTML = talks.map((x, k) => `<div class="ask-q">${esc(x.q)}</div>${x.wait ? `<div class="ask-ans wait"><small>${IC('sparkles', 14)} Thinking…</small></div>` : x.err ? `<div class="vo-ask vo-busy"><p><b>${esc(x.err)}</b></p>${x.busy ? `<div class="vo-qb"><button class="on" data-retry="${k}">${IC('refresh-cw', 15)} Try again</button></div>` : ''}</div>`
           : x.f.question && x.f.options.length && !x.r ? `<div class="vo-ask"><p><b>${esc(x.f.question)}</b></p><div class="vo-qb">${x.f.options.map((o, j) => `<button data-opt="${k}" data-j="${j}">${esc(o)}</button>`).join('')}</div></div>` : ans(k, x)}`).join('')
-          + (rec || busy ? `<div class="ask-q wait">${rec ? '🎙️ Listening… tap ■ to stop' : '✨ Thinking…'}</div>` : '');
-        mic.textContent = rec ? '■' : '🎙️'; mic.classList.toggle('rec', !!rec);
+          + (rec || busy ? `<div class="ask-q wait">${rec ? 'Listening… tap ■ to stop' : 'Thinking…'}</div>` : '');
+        mic.innerHTML = rec ? IC('square', 18) : IC('mic', 20); mic.classList.toggle('rec', !!rec);
         const big = q('#ak-big'); if (big) big.onclick = talk;
+        const T = (b, k) => talks[+b.dataset[k]];
         $$('[data-q]', box).forEach(b => b.onclick = () => ask(b.dataset.q));
-        $$('[data-opt]', box).forEach(b => b.onclick = () => { const x = talks[+b.dataset.opt]; ask(`${x.q} (${x.f.options[+b.dataset.j]})`, null, true); });
-        $$('[data-all]', box).forEach(b => b.onclick = () => { talks[+b.dataset.all].all = true; paint(); });
-        $$('[data-words]', box).forEach(b => b.onclick = () => { const x = talks[+b.dataset.words]; x.f.words = ''; x.r = askRun(x.f); paint(); });
-        $$('[data-when]', box).forEach(b => b.onclick = () => { const x = talks[+b.dataset.when];
+        $$('[data-retry]', box).forEach(b => b.onclick = () => { const x = T(b, 'retry'); talks.splice(+b.dataset.retry, 1); ask(x.text, x.audio); });
+        $$('[data-opt]', box).forEach(b => b.onclick = () => { const x = T(b, 'opt'); ask(`${x.q} (${x.f.options[+b.dataset.j]})`, null, true); });
+        $$('[data-all]', box).forEach(b => b.onclick = () => { T(b, 'all').all = true; paint(); });
+        $$('[data-show]', box).forEach(b => b.onclick = () => { const x = T(b, 'show'); x.open = !x.open; paint(); });
+        $$('[data-words]', box).forEach(b => b.onclick = () => { const x = T(b, 'words'); x.f.words = ''; x.f.title = ''; x.r = askRun(x.f); paint(); });
+        $$('[data-when]', box).forEach(b => b.onclick = () => { const x = T(b, 'when');
           pickList('Which time?', `<div class="chip-row wrap">${ASK_TIMES.map((tm, j) => `<button class="chip" data-pick="${j}">${tm[0]}</button>`).join('')}</div>`, (j) => { const [a2, b2] = askTime(ASK_TIMES[+j]); x.f.from = a2; x.f.to = b2; x.f.title = ''; x.r = askRun(x.f); paint(); }); });
-        $$('[data-cats]', box).forEach(b => b.onclick = () => { const x = talks[+b.dataset.cats]; if (x.f.what === 'owe') return;
-          pickCategory(x.f.what === 'earned' ? 'income' : 'expense', (id) => { x.f.cats = id === 'turn' ? [] : [id]; x.f.title = ''; x.r = askRun(x.f); paint(); }, '🗂️ All categories'); });
+        $$('[data-cats]', box).forEach(b => b.onclick = () => { const x = T(b, 'cats');
+          pickCategory(x.f.what === 'earned' ? 'income' : 'expense', (id) => { x.f.cats = id === 'turn' ? [] : [id]; x.f.title = ''; x.r = askRun(x.f); paint(); }, 'All categories'); });
+        $$('[data-fu]', box).forEach(b => b.onclick = () => { const x = T(b, 'fu'), n = askNext(x.f)[+b.dataset.j]; if (!n) return; const f = { ...n[1] }; talks.push({ q: n[0], f, r: askRun(f) }); paint(); });
+        $$('[data-pin]', box).forEach(b => b.onclick = () => { const x = T(b, 'pin'), l = pins(), at = l.findIndex(p => p.q === x.q);
+          if (at >= 0) { l.splice(at, 1); pinsSave(l); toast('Removed from Home'); }
+          else { const f = { ...x.f, question: '', options: [] }, tm = askTimeOf(f), vs = f.what === 'compare' ? (f.vsFrom === mStart(...monthOf(...curMonth(), 1)) ? 'month' : 'before') : null;
+            l.push({ id: Store.uid(), q: x.q, title: askTitle({ ...f, title: '' }).replace(/ · [^·]*$/, '') || x.q, f, tm, vs }); pinsSave(l); toast('Pinned to Home, under Your cards'); }
+          render(); paint(); });
+        $$('[data-lang]', box).forEach(b => b.onclick = () => { T(b, 'lang').lang = b.dataset.l; paint(); });
+        $$('[data-soft]', box).forEach(b => b.onclick = () => { const x = T(b, 'soft'); x.soft = !x.soft; paint(); });
+        $$('[data-who]', box).forEach(b => b.onclick = () => { T(b, 'who').who = +b.dataset.j; paint(); });
+        $$('[data-copy]', box).forEach(b => b.onclick = async () => { const m = b.closest('.ask-ans').querySelector('.ask-msg').textContent; try { await navigator.clipboard.writeText(m); toast('Copied. Paste it in WhatsApp or SMS'); } catch (e) { toast('Could not copy. Long-press the message instead'); } });
         bindTxRows(box);
-        box.scrollTop = box.scrollHeight; const sb = el.closest('.sheet'); if (talks.length && sb) sb.scrollTop = sb.scrollHeight;
+        const sb = el.closest('.sheet'); if (talks.length && sb) { const last = box.querySelectorAll('.ask-q'); const lq = last[last.length - 1]; if (lq) sb.scrollTop = Math.max(0, lq.offsetTop - 60); }
       };
       async function ask(text, audio, again) {
         text = String(text || '').trim(); if (!text && !audio) return toast('Type or say a question first');
         if (busy) return; if (!navigator.onLine) return toast('No internet. Ask needs Gemini');
         busy = true; inp.value = '';
-        const x = { q: text || '🎙️ …', wait: true }; talks.push(x); paint();
+        const x = { q: text || '…', wait: true, text, audio }; talks.push(x); paint();
         try {
           const f = await askRead(text, audio); x.q = f.heard || text; x.f = f; x.wait = false;
           if (!again) askKeep(x.q);
           if (!(f.question && f.options.length)) x.r = askRun(f);
-        } catch (e) { x.wait = false; x.err = e.message; }
+        } catch (e) { x.wait = false; x.err = e.message; x.busy = !!e.busy; }
         busy = false; paint();
       }
       async function talk() {
@@ -4196,6 +4541,7 @@ ${audio ? 'Their voice recording is attached.' : 'Question: ' + question}`;
       q('#ak-new').onclick = () => { talks = []; paint(); inp.focus(); };
       q('#ak-x').onclick = close;
       el.closest('.sheet-wrap')._onClose = () => { if (rec) { rec.stop(false); rec = null; } };
+      if (preset) { const f = pinNow(preset); talks.push({ q: preset.q, f, r: askRun(f) }); }
       paint();
       if (start) ask(start);
     } });
@@ -4215,7 +4561,8 @@ ${audio ? 'Their voice recording is attached.' : 'Question: ' + question}`;
     if (st.categoryId) { const top = Store.topCategory(st.categoryId); topId = top && top.id; subId = st.categoryId !== topId ? st.categoryId : null; subRow = !subId; }
     const lastAcc = (t) => localStorage.getItem('lastAcc_' + t);
     const firstAcc = (skip) => { const ord = (a) => ((d.groups.find(g => g.id === a.groupId) || {}).order || 0) * 1000 + (a.order || 0); return (d.accounts.filter(a => !a.hidden && a.id !== skip).sort((a, b) => ord(a) - ord(b))[0] || {}).id; };
-    if (!st.accountId && !(draft && draft.accAsk)) st.accountId = presetAccount || (Store.account(lastAcc(st.type)) ? lastAcc(st.type) : '') || firstAcc();
+    const usual = (t) => t === 'transfer' ? (Store.account(lastAcc(t)) ? lastAcc(t) : '') : usualAcc(t) || '';
+    if (!st.accountId && !(draft && draft.accAsk)) st.accountId = presetAccount || usual(st.type) || firstAcc();
     let nwTouched = !!(tx && tx.nw), nwChoice = tx && tx.nw || null;
     if (draft && draft.nw) { nwTouched = true; nwChoice = draft.nw; }
     const oldFee = st.type === 'transfer' && editing ? Store.feeTx(tx) : null;
@@ -4225,13 +4572,13 @@ ${audio ? 'Their voice recording is attached.' : 'Question: ' + question}`;
     sheet(`<div class="add">
       <div class="add-top"><button class="add-x" id="ed-close" aria-label="Close">✕</button>
         <div class="add-seg">${['expense', 'income', 'transfer'].map(t => `<button data-type="${t}">${t[0].toUpperCase() + t.slice(1)}</button>`).join('')}</div>
-        ${editing || draft ? '' : '<button class="ai-orb" id="ed-voice" aria-label="Say it: add by voice"><b>🎙️</b><s>✨</s></button>'}</div>
+        ${editing || draft ? '' : `<button class="ai-orb" id="ed-voice" aria-label="Say it: add by voice"><b>${IC('mic', 22)}</b><s>${IC('sparkles', 12)}</s></button>`}</div>
       <button class="add-amt" id="ed-amtbox" aria-label="Amount"><small>${esc(d.settings.currency)}</small><b id="ed-amt">0</b><em id="ed-eq"></em></button>
       <div class="add-mid">
         ${draft && draft.banner ? `<div class="sms-banner">${esc(draft.banner)}</div>` : draft ? `<div class="sms-banner">📩 Filled from your bank SMS${draft.dupe ? ' · <b>looks already added!</b>' : ''} — check it${draft.type === 'transfer' || draft.categoryId ? '' : ', pick a category'}, tap Save</div>` : ''}
-        <div id="ed-hist"></div><div id="ed-cats"></div><div id="ed-accs"></div><div id="ed-date"></div><div id="ed-nw"></div><div id="ed-fee"></div><div id="ed-extra"></div>${draft && draft.onRemove ? '<div class="add-two"><button class="add-b del" id="ed-rm">🗑 Remove</button></div>' : ''}
-        ${editing ? `<div class="add-two">${tx.type === 'expense' && !tx.feeOf ? `<button class="add-b" id="ed-sub">🔁 ${subOf(tx) ? 'Subscription' : 'It repeats'}</button>` : ''}${tx.type === 'expense' && !tx.feeOf && shopFor(tx) ? `<button class="add-b" id="ed-shop">🛍️ All ${esc(shopFor(tx).name.slice(0, 14))}</button>` : ''}
-          <button class="add-b" id="ed-dup">⧉ Duplicate</button><button class="add-b del" id="ed-del">🗑 Delete</button></div>` : ''}
+        <div id="ed-hist"></div><div id="ed-cats"></div><div id="ed-accs"></div><div id="ed-date"></div><div id="ed-nw"></div><div id="ed-fee"></div><div id="ed-extra"></div>${draft && draft.onRemove ? `<div class="add-two"><button class="add-b del" id="ed-rm">${IC('trash-2', 16)} Remove</button></div>` : ''}
+        ${editing ? `<div class="add-two">${tx.type === 'expense' && !tx.feeOf ? `<button class="add-b" id="ed-sub">${IC('repeat', 16)} ${subOf(tx) ? 'Subscription' : 'It repeats'}</button>` : ''}${tx.type === 'expense' && !tx.feeOf && shopFor(tx) ? `<button class="add-b" id="ed-shop">🛍️ All ${esc(shopFor(tx).name.slice(0, 14))}</button>` : ''}
+          <button class="add-b" id="ed-dup">${IC('copy-plus', 16)} Duplicate</button><button class="add-b del" id="ed-del">${IC('trash-2', 16)} Delete</button></div>` : ''}
       </div>
       <div class="add-pad">${['1', '2', '3', '⌫', '4', '5', '6', '+', '7', '8', '9', '−', '.', '0', '00', '='].map((k, i) => `<button data-k="${k}" class="${i % 4 === 3 ? 'op' : ''}">${k}</button>`).join('')}</div>
       <div class="add-foot">${editing || draft ? '' : '<button class="add-again" id="ed-again">Save &amp;<br>add another</button>'}<button class="save-big" id="ed-save">${draft && draft.hold ? '✓ Done' : '✓ Save'}</button></div>
@@ -4258,7 +4605,7 @@ ${audio ? 'Their voice recording is attached.' : 'Question: ' + question}`;
         const l = usual[st.type] = usual[st.type] || usualCats(st.type, 4), sel = subRow ? topId : cur(), shown = !sel || l.includes(sel) ? l : [sel, ...l.slice(0, 3)];
         const subs = topId && subRow ? d.categories.filter(c => c.parentId === topId && (!c.deleted || c.id === subId)).sort((a, b) => a.order - b.order) : [];
         q('#ed-cats').innerHTML = `<div class="add-cats">${shown.map(id => { const c = Store.category(id), top = Store.topCategory(id), ic = Icons.forName(top.name, top.type), e = splitEmoji(c.name).emoji || splitEmoji(top.name).emoji;
-          return `<button data-cat="${esc(id)}" class="${id === sel ? 'on' : ''}"><i>${Icons.svg(ic, 27, e)}</i><span>${esc(splitEmoji(c.name).label.replace(/\s*-\s*(needs|wants)$/i, ''))}</span></button>`; }).join('')}<button data-cat=""><i>🔍</i><span>All</span></button></div>
+          return `<button data-cat="${esc(id)}" class="${id === sel ? 'on' : ''}"><i>${Icons.svg(ic, 27, e)}</i><span>${esc(splitEmoji(c.name).label.replace(/\s*-\s*(needs|wants)$/i, ''))}</span></button>`; }).join('')}<button data-cat=""><i class="li-i">${IC('search', 24)}</i><span>All</span></button></div>
           ${subs.length ? `<div class="add-subs">${subs.map(s => `<button class="chip ${s.id === subId ? 'sel' : ''}" data-sub="${esc(s.id)}">${esc(splitEmoji(s.name).label)}</button>`).join('')}</div>` : ''}`;
         $$('[data-cat]', el).forEach(b => b.onclick = () => b.dataset.cat ? setCat(b.dataset.cat) : pickCategory(st.type, async (id) => {
           if (id !== 'turn') return setCat(id);
@@ -4279,7 +4626,7 @@ ${audio ? 'Their voice recording is attached.' : 'Question: ' + question}`;
       function paintNw() {
         if (st.type !== 'expense') { q('#ed-nw').innerHTML = ''; return; }
         const v = nwTouched ? nwChoice : cur() ? catNw(cur()) : null;
-        q('#ed-nw').innerHTML = `<div class="add-two nw"><button class="add-b need ${v === 'need' ? 'on' : ''}" data-nw="need">✅ Need</button><button class="add-b want ${v === 'want' ? 'on' : ''}" data-nw="want">🎈 Want</button></div>`;
+        q('#ed-nw').innerHTML = `<div class="add-two nw"><button class="add-b need ${v === 'need' ? 'on' : ''}" data-nw="need">${IC('circle-check', 17)} Need</button><button class="add-b want ${v === 'want' ? 'on' : ''}" data-nw="want">${IC('heart', 17)} Want</button></div>`;
         $$('[data-nw]', el).forEach(b => b.onclick = () => { nwTouched = true; nwChoice = v === b.dataset.nw ? null : b.dataset.nw; paintNw(); });
       }
       function paintAccs() {
@@ -4297,7 +4644,7 @@ ${audio ? 'Their voice recording is attached.' : 'Question: ' + question}`;
         paintFee();
       }
       function paintDate() {
-        q('#ed-date').innerHTML = row('ed-day', '<i class="badge emoji">📅</i>', 'Date', esc(dayLabel(st.date)));
+        q('#ed-date').innerHTML = row('ed-day', `<i class="badge li-b">${IC('calendar', 20)}</i>`, 'Date', esc(dayLabel(st.date)));
         q('#ed-day').onclick = () => chooseDay(st.date, (v) => { st.date = v; paintDate(); });
       }
       // the fee you paid last time you moved money between these same two accounts
@@ -4319,7 +4666,7 @@ ${audio ? 'Their voice recording is attached.' : 'Question: ' + question}`;
         f.onfocus = () => { if (padOpen) { setPad(false); f.onblur = () => setPad(true); } f.select(); };
       }
       // shared with friends: only when you tap it
-      const splitText = () => { if (!spOn()) return '👥 Split'; const c = splitCalc(sp, spTotal()), n = sp.who.length; return `👥 ${n > 1 ? n + ' friends' : esc(accLabel(Store.account(sp.who[0])))} <small>${sp.how === 'half' ? money(c.me, false) + ' each' : 'you ' + money(c.me, false)}</small>`; };
+      const splitText = () => { if (!spOn()) return IC('users', 16) + ' Split'; const c = splitCalc(sp, spTotal()), n = sp.who.length; return `${IC('users', 16)} ${n > 1 ? n + ' friends' : esc(accLabel(Store.account(sp.who[0])))} <small>${sp.how === 'half' ? money(c.me, false) + ' each' : 'you ' + money(c.me, false)}</small>`; };
       function paintSplit() { const b = q('#ed-split'); if (b) { b.innerHTML = splitText(); b.classList.toggle('on', !!spOn()); } }
       function goSplit() { const v = spTotal(); if (!(v > 0)) { setPad(true); toast('Enter the amount first'); return; } openSplit(v, spOn() ? sp : null, (s) => { sp = s; paintAccs(); paintSplit(); }); }
       // shop, note, tags: only when you want them
@@ -4335,10 +4682,10 @@ ${audio ? 'Their voice recording is attached.' : 'Question: ' + question}`;
         const usualNotes = [...n].sort((a, b) => b[1] - a[1]).slice(0, 8).map(x => x[0]), money2 = st.type !== 'transfer', all = [...new Set([...tags, ...allTags().slice(0, 8)])], was = st.note;
         sheet(`<div class="sheet-body more-sheet"><h3>More details</h3>
           <label class="lbl">${money2 ? 'Shop or note' : 'Note'}</label><input class="input" id="mo-note" placeholder="${money2 ? 'e.g. Keells' : 'What was it for?'}" value="${esc(st.note)}" autocomplete="off">
-          <div class="chip-row wrap">${usualNotes.map(x => `<button class="chip" data-note="${esc(x)}">${esc(x)}</button>`).join('')}${st.type === 'expense' ? '<button class="chip ghost" id="mo-shop">🛍️ Shops</button>' : ''}</div>
+          <div class="chip-row wrap">${usualNotes.map(x => `<button class="chip" data-note="${esc(x)}">${esc(x)}</button>`).join('')}${st.type === 'expense' ? `<button class="chip ghost" id="mo-shop">${IC('store', 15)} Shops</button>` : ''}</div>
           ${money2 ? '<label class="lbl">Tags <span class="lbl-hint">only if you want them</span></label><div class="chip-row wrap" id="mo-tags"></div>' : ''}
-          ${st.type === 'expense' && !editing ? '<button class="big-row" id="mo-rep" role="checkbox"><i class="badge emoji">🔁</i><span>It repeats<small>a subscription or a monthly bill</small></span><u></u></button>' : ''}
-          ${!editing && !draft ? `<button class="big-row" id="ed-sms"><i class="badge emoji">📩</i><span>Fill from a bank SMS<small>${Native.on ? 'the amount and shop come from the message' : 'copy the message first'}</small></span><u>›</u></button>` : ''}
+          ${st.type === 'expense' && !editing ? `<button class="big-row" id="mo-rep" role="checkbox"><i class="badge li-b">${IC('repeat', 20)}</i><span>It repeats<small>a subscription or a monthly bill</small></span><u></u></button>` : ''}
+          ${!editing && !draft ? `<button class="big-row" id="ed-sms"><i class="badge li-b">${IC('message-square', 20)}</i><span>Fill from a bank SMS<small>${Native.on ? 'the amount and shop come from the message' : 'copy the message first'}</small></span><u>›</u></button>` : ''}
           <button class="btn primary block" id="mo-ok">Done</button></div>`, { onMount: (m, shut) => {
             const note = m.querySelector('#mo-note'), setNote = (v) => { st.note = note.value = v; };
             note.oninput = () => { st.note = note.value; }; note.onkeydown = (e) => { if (e.key === 'Enter') shut(); };
@@ -4443,7 +4790,7 @@ ${audio ? 'Their voice recording is attached.' : 'Question: ' + question}`;
       $$('[data-type]', el).forEach(b => b.onclick = () => {
         if (st.type === b.dataset.type) return;
         st.type = b.dataset.type; topId = null; subId = null; subRow = false; catTouched = false;
-        if (!editing && lastAcc(st.type) && Store.account(lastAcc(st.type))) st.accountId = lastAcc(st.type);
+        if (!editing && usual(st.type)) st.accountId = usual(st.type);
         paintAll();
       });
       $$('[data-k]', el).forEach(b => b.onclick = () => {
@@ -4589,7 +4936,7 @@ ${audio ? 'Their voice recording is attached.' : 'Question: ' + question}`;
     view.innerHTML = v();
     b(view);
     $$('.tabbar button').forEach(x => x.classList.toggle('active', x.dataset.tab === S.tab));
-    $('#fab').style.display = S.tab === 'more' || (S.tab === 'trans' && S.page === 'todo') ? 'none' : '';
+    $('#fab').style.display = '';   // it sits in the middle of the tab bar, so it never covers an entry
   }
   $$('.tabbar button').forEach(b => b.onclick = () => { if (b.dataset.tab === 'trans') return goPage('home'); S.tab = b.dataset.tab; S.searching = false; window.scrollTo(0, 0); render(); });
   $('#fab').onclick = () => openEditor(null);
@@ -4632,6 +4979,8 @@ ${audio ? 'Their voice recording is attached.' : 'Question: ' + question}`;
       [S.y, S.m] = monthOfDate(latest);
     }
     render();
+    // the phone closed the app while the voice screen was open: open it again with the cards
+    if (localStorage.getItem('voiceOpen') === '1' && (vPending() || localStorage.getItem('voiceDraft'))) setTimeout(() => openVoice(), 300);
     armAutoBackup();
     checkSms();
     if (Native.on) {

@@ -1,8 +1,8 @@
 {
   "test": {
-    "versionCode": 69,
-    "versionName": "69",
-    "url": "https://github.com/Bhagyawijenayake/Bhagyawijenayake.github.io/releases/download/android-v69/Pocket-Ledger-TEST.apk",
-    "notes": "Pocket Ledger is now MoneyTalk. Voice understands salary, shops, transfers, loans, splits and friends who paid for you; tap a card to edit it. New ✨ Ask: ask about your spending. Daily tips that never repeat, and a cheering line on Accounts."
+    "versionCode": 70,
+    "versionName": "70",
+    "url": "https://github.com/Bhagyawijenayake/Bhagyawijenayake.github.io/releases/download/android-v70/Pocket-Ledger-TEST.apk",
+    "notes": "Cleaner icons, a tidy top bar and the + button in the middle. Voice cards are kept if you go back, typos in names are fixed, and you can create a missing account. Ask can compare, find top shops, say if you can afford something, and write a WhatsApp reminder. Pin questions to Home, a Sunday check-in, and hold Home to arrange it."
   }
 }
