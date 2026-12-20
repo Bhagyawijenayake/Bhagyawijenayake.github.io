@@ -1,7 +1,7 @@
 // Main app: screens (Home / Stats / Accounts / More) and the transaction editor.
 (() => {
   const { esc, $, $$, money, short, MONTHS, pad, isoDate, today, parseDate, dayLabel, splitEmoji, colorFor, toast, sheet } = UI;
-  const APP_VERSION = 71;   // bump together with CACHE in sw.js
+  const APP_VERSION = 72;   // bump together with CACHE in sw.js
   const now = new Date();
   const S = {
     tab: 'trans', y: now.getFullYear(), m: now.getMonth(),
@@ -2156,68 +2156,90 @@
   // ---------- HOME TIPS: once a day Gemini looks at this month's spending and writes 3 short tips ----------
   const tipsOn = () => gemOn() && localStorage.getItem('geminiTipsOff') !== '1';
   const tipsCache = () => { try { return JSON.parse(localStorage.getItem('gemTips') || 'null'); } catch (e) { return null; } };
-  // totals per category for this month, last month and the 3 months before: no balances, no account names
+  // totals per category for this month, last month and the 3 months before: no balances, no account names.
+  // The app works out every number (differences too), so Gemini only puts them into words. nums: every number it may use.
   function tipFacts() {
-    const [y, m] = curMonth(), s = monthLeft(), day = daysFrom(mStart(y, m), today()) + 1, len = daysFrom(mStart(y, m), mEnd(y, m)) + 1;
+    const [y, m] = curMonth(), s = monthLeft(), day = daysFrom(mStart(y, m), today()) + 1, len = daysFrom(mStart(y, m), mEnd(y, m)) + 1, early = day <= 5;
     const pm = monthOf(y, m, 1), upto = sameDay(...pm), mon = [0, 1, 2, 3].map(k => spentByTop(...monthOf(y, m, k)));
-    const byDay = new Map(), wk = new Map(), times = new Map(), notes = new Map();
+    const byDay = new Map(), wk = new Map(), times = new Map(), notes = new Map(), nums = new Set();
+    const r = (v) => Math.round(v || 0), R = (v) => { v = r(v); nums.add(Math.abs(v)); return 'Rs ' + Math.abs(v).toLocaleString('en-US'); };
+    const P = (a, b) => { if (!b) return ''; const v = Math.round(Math.abs(a - b) / b * 100); nums.add(v); return ` (${v}%)`; };
     for (const t of D().txs) if (t.type === 'expense') {
       const top = t.categoryId && Store.topCategory(t.categoryId); if (!top) continue;
       if (inPeriod(t, ...pm) && t.date <= upto) byDay.set(top.id, (byDay.get(top.id) || 0) + t.amount);
       if (inPeriod(t, y, m)) {
         times.set(top.id, (times.get(top.id) || 0) + 1);
         const g = parseDate(t.date).getDay(); if (g === 0 || g === 6) wk.set(top.id, (wk.get(top.id) || 0) + t.amount);
-        const k = shopOf(t.note).trim().slice(0, 20); if (k.length >= 2) { const n = notes.get(top.id) || new Map(); notes.set(top.id, n); n.set(k, (n.get(k) || 0) + 1); }
+        const k = shopOf(t.note).trim().slice(0, 24); if (k.length >= 2 && !/^[\d.,\s]+$/.test(k)) { const n = notes.get(top.id) || new Map(); notes.set(top.id, n); n.set(k, (n.get(k) || 0) + t.amount); }
       }
     }
     const ids = [...new Set([...mon[0].keys(), ...mon[1].keys()])].sort((a, b) => (mon[0].get(b) || 0) + (mon[1].get(b) || 0) - (mon[0].get(a) || 0) - (mon[1].get(a) || 0)).slice(0, 14);
-    const r = (v) => Math.round(v || 0);
-    const rows = ids.map(id => { const c = Store.category(id), avg = (r(mon[1].get(id)) + r(mon[2].get(id)) + r(mon[3].get(id))) / 3, n = notes.get(id);
-      return `${splitEmoji(c.name).label} (${catNw(id) || 'not set'}) | this month ${r(mon[0].get(id))} in ${times.get(id) || 0} entries, ${r(wk.get(id))} on weekends | last month by the same day ${r(byDay.get(id))} | last month in total ${r(mon[1].get(id))} | average of the last 3 full months ${r(avg)}${n ? ' | often: ' + [...n.entries()].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([k, x]) => `${k} ×${x}`).join(', ') : ''}`; });
-    return `Today is day ${day} of ${len} of this month.
-Income this month: ${r(s.inc)}. Spent this month: ${r(s.exp)}. Spent last month by the same day: ${r(s.was)}.${s.inc ? ` Left to spend this month after bills and saving: ${r(s.left)}.` : ''}
-Spending by category (name (need or want) | numbers in rupees):
+    const rows = ids.map(id => { const c = Store.category(id), now = r(mon[0].get(id)), was = r(byDay.get(id)), avg = (r(mon[1].get(id)) + r(mon[2].get(id)) + r(mon[3].get(id))) / 3, n = notes.get(id);
+      const vs = early ? '' : was === now ? ' | same as last month by the same day' : ` | ${R(now - was)}${P(now, was)} ${now > was ? 'MORE' : 'LESS'} than last month by the same day (${R(was)})`;
+      return `${splitEmoji(c.name).label} (${catNw(id) || 'not set'}) | this month ${R(now)} in ${times.get(id) || 0} entries, ${R(wk.get(id))} on weekends${vs} | last month in total ${R(mon[1].get(id))} | average of the last 3 full months ${R(avg)}${n ? ' | what the notes say it was for: ' + [...n.entries()].sort((a, b) => b[1] - a[1]).slice(0, 4).map(([k, x]) => `${k} ${R(x)}`).join(', ') : ''}`; });
+    const tot = early ? '' : ` Spent last month by the same day: ${R(s.was)}, so this month is ${Math.abs(r(s.sofar) - r(s.was)) < 1 ? 'the same' : `${R(s.sofar - s.was)}${P(s.sofar, s.was)} ${s.sofar > s.was ? 'MORE' : 'LESS'}`}.`;
+    const text = `Today is day ${day} of ${len} of this month.${early ? ' It is early in the month: do not compare with last month.' : ''}
+Income this month: ${R(s.inc)}. Spent this month: ${R(s.exp)}.${tot}${s.inc ? ` Left to spend this month after bills and saving: ${R(s.left)}.` : ''}
+Spending by category (name (need or want) | money in rupees):
 ${rows.join('\n')}`;
+    for (let i = 0; i <= 31; i++) nums.add(i);   // days, entries, "3 tips"
+    return { text, nums: [...nums] };
   }
+  // a tip may only use numbers that are in today's facts (a rupee either way for rounding)
+  function tipOk(text, nums) {
+    const got = String(text).match(/\d[\d,]*(\.\d+)?/g) || [];
+    return got.every(x => { const v = +x.replace(/,/g, ''); return nums.some(n => Math.abs(n - v) <= 1); });
+  }
+  // this month's entries, in a few characters: when they change, the tips are made again
+  const tipSig = () => { const [y, m] = curMonth(); let n = 0, v = 0; for (const t of D().txs) if ((t.type === 'expense' || t.type === 'income') && inPeriod(t, y, m)) { n++; v += t.amount; } return n + ':' + Math.round(v); };
   let tipsBusy = false;
   async function tipsLoad() {
     if (!tipsOn() || tipsBusy || !navigator.onLine || D().txs.length < 20) return;
-    const c = tipsCache(); if (c && c.day === today() && c.key === gemKey().slice(-6)) return;
-    if (localStorage.getItem('gemTipsTry') === today() + gemKey().slice(-6)) return;   // one try a day, also when it fails
-    localStorage.setItem('gemTipsTry', today() + gemKey().slice(-6)); tipsBusy = true;
+    const sig = tipSig(), c = tipsCache(); if (c && c.day === today() && c.key === gemKey().slice(-6) && c.sig === sig) return;
+    const last = +localStorage.getItem('gemTipsAt') || 0; if (Date.now() - last < 15 * 60e3) return;   // at most every 15 minutes, also when it fails
+    localStorage.setItem('gemTipsAt', String(Date.now())); tipsBusy = true;
     // tips of the last days: never the same tip again, and a topic can't come back for 7 days
     let hist = []; try { hist = JSON.parse(localStorage.getItem('gemTipsHist') || '[]'); } catch (e) { hist = []; }
     const week = new Set(hist.filter(h => daysFrom(h.d, today()) < 7).map(h => String(h.topic || '').toLowerCase()));
     const S2 = (t, extra) => Object.assign({ type: t }, extra || {});
+    const facts = tipFacts();
     try {
       const j = await gemCall(gemKey(), {
-        contents: [{ role: 'user', parts: [{ text: `You are a friendly helper inside a Sri Lankan person's money app. From the numbers below, write 3 short tips about their spending this month.
-Each tip: one or two simple English sentences, at most 120 characters, about one category or the whole month. Make them different: for example one where spending went up compared with last month by the same day, one thing that is going well, and one small practical idea.
-Write money as "Rs 6,200". Put the most important number or words in **double stars**. Only use the numbers given, never invent any. Be kind, not preachy. No advice about investments, loans, tax or insurance.
+        contents: [{ role: 'user', parts: [{ text: `You are a friendly helper inside a Sri Lankan person's money app. From the facts below, write up to 3 short tips about their spending this month. Fewer is fine when there is nothing useful to say.
+Each tip: one or two simple English sentences, at most 120 characters, about one category or the whole month. Make them different, for example something that went up, something going well, or one small practical idea.
+Use the notes to understand what the money was really for (for example "Creatine" is gym and fitness, "Saloon" and "Minoxidil" are hair care, "Pol" is coconuts) and talk about that when it helps.
+Every number must be copied exactly from the facts. Never add, subtract or work out a new number or percentage yourself. Only say MORE or LESS where the facts say it.
+Write money as "Rs 6,200". Put the most important number or words in **double stars**. Be kind, not preachy. No advice about investments, loans, tax or insurance.
 emoji: one emoji that fits the tip (for example 🍔 for food).
 topic: the category the tip is about, written exactly as in the list below, or "whole month".
-${hist.length ? `Tips you already gave on earlier days. Never repeat them or say the same thing in other words. Talk about other categories or other ideas. Topics used in the last 7 days, do not use them again: ${[...week].filter(Boolean).join(', ') || 'none'}.
+${hist.length ? `Tips you already gave on earlier days. Never repeat them or say the same thing in other words. Talk about other categories or other ideas. Topics used in the last 7 days, do not use them again unless nothing else is worth saying: ${[...week].filter(Boolean).join(', ') || 'none'}.
 ${hist.slice(-21).map(h => `- ${h.d}: [${h.topic || ''}] ${h.t}`).join('\n')}
 ` : ''}
-${tipFacts()}` }] }],
-        generationConfig: { temperature: 0.4, responseMimeType: 'application/json', responseSchema: S2('OBJECT', { properties: { tips: S2('ARRAY', { items: S2('OBJECT', { properties: { emoji: S2('STRING'), topic: S2('STRING'), text: S2('STRING') }, required: ['emoji', 'topic', 'text'] }) }) }, required: ['tips'] }) },
+${facts.text}` }] }],
+        generationConfig: { temperature: 0.3, responseMimeType: 'application/json', responseSchema: S2('OBJECT', { properties: { tips: S2('ARRAY', { items: S2('OBJECT', { properties: { emoji: S2('STRING'), topic: S2('STRING'), text: S2('STRING') }, required: ['emoji', 'topic', 'text'] }) }) }, required: ['tips'] }) },
       });
       const raw = (((j.candidates || [])[0] || {}).content || {}).parts || [], ans = JSON.parse(raw.map(p => p.text || '').join(''));
       const said = new Set(hist.map(h => String(h.t).toLowerCase().replace(/[^a-z0-9]/g, '')));
-      let all = (ans.tips || []).filter(t => t && t.text && !said.has(String(t.text).toLowerCase().replace(/[^a-z0-9]/g, '')));
+      let all = (ans.tips || []).filter(t => t && t.text && tipOk(t.text, facts.nums) && !said.has(String(t.text).toLowerCase().replace(/[^a-z0-9]/g, '')));
       const fresh = all.filter(t => !week.has(String(t.topic || '').toLowerCase())); if (fresh.length) all = fresh;
       const tips = all.slice(0, 3).map(t => ({ e: String(t.emoji || '✨').slice(0, 4), t: String(t.text).slice(0, 180), topic: String(t.topic || '').slice(0, 40) }));
+      const old = tipsCache(), kept = old && old.day === today() ? old.tips || [] : [];
       if (tips.length) localStorage.setItem('gemTipsHist', JSON.stringify([...hist, ...tips.map(t => ({ d: today(), t: t.t, topic: t.topic }))].slice(-30)));
-      if (tips.length) { localStorage.setItem('gemTips', JSON.stringify({ day: today(), key: gemKey().slice(-6), tips })); localStorage.setItem('gemTipI', '0'); if (S.tab === 'trans' && S.page === 'home') render(); }
-    } catch (e) { /* no tip today: the card just doesn't show */ }
+      // keep today's earlier tips that are still true, after the new ones
+      const out = [...tips, ...kept.filter(t => tipOk(t.t, facts.nums) && !tips.some(n => n.t === t.t))].slice(0, 3);
+      localStorage.setItem('gemTips', JSON.stringify({ day: today(), key: gemKey().slice(-6), sig, tips: out })); localStorage.setItem('gemTipI', '0');
+      if (S.tab === 'trans' && S.page === 'home') render();
+    } catch (e) { /* no new tip now: today's tips that are still true stay */ }
     tipsBusy = false;
   }
   function tipCard() {
-    const c = tipsOn() && tipsCache(); if (!c || !c.tips || !c.tips.length || daysFrom(c.day, today()) > 2) return '';
-    const i = (+localStorage.getItem('gemTipI') || 0) % c.tips.length, t = c.tips[i];
+    const c = tipsOn() && tipsCache(); if (!c || !c.tips || !c.tips.length || c.day !== today()) return '';
+    const nums = c.sig === tipSig() ? null : tipFacts().nums, list = nums ? c.tips.filter(t => tipOk(t.t, nums)) : c.tips;   // entries changed: only tips that are still true
+    if (!list.length) return '';
+    const i = (+localStorage.getItem('gemTipI') || 0) % list.length, t = list[i];
     const txt = esc(t.t).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>');
     return `<button class="home-tip" id="home-tip" aria-label="Next tip"><i>${esc(t.e)}</i><p><s>${IC('sparkles', 12)} GEMINI</s>${txt}</p>
-      ${c.tips.length > 1 ? `<span class="tip-dots">${c.tips.map((_, k) => `<u class="${k === i ? 'on' : ''}"></u>`).join('')}</span>` : ''}</button>`;
+      ${list.length > 1 ? `<span class="tip-dots">${list.map((_, k) => `<u class="${k === i ? 'on' : ''}"></u>`).join('')}</span>` : ''}</button>`;
   }
   function viewHome() {
     const s = monthLeft(), todo = todoList().filter(x => !x.soft).length, bal = Store.balances(), accs = homeAccs(), nx = subNext()[0], latest = newest().slice(0, 4), d = s.was - s.sofar;
@@ -2228,7 +2250,7 @@ ${tipFacts()}` }] }],
     if (own && s.inc && s.left >= 0) big[1] = open ? 'left until your salary comes' : 'left until salary day';
     const head = `<header class="top"><button class="top-mo" id="home-mo"><h1>${MONTH_FULL[cm]}<span class="mo-dd">${IC('chevron-down', 20)}</span></h1>${oddMonth(cy, cm) ? `<small>${range(cy, cm)}</small>` : ''}</button>
         <span class="top-r">${bakLine()}<button class="ask-pill" id="ask-open" aria-label="Ask about your money">${IC('sparkles', 16)}Ask</button><button class="icon-btn bell" id="bell" aria-label="To do${todo ? ', ' + todo : ''}">${IC('bell', 20)}${todo ? `<i>${todo}</i>` : ''}</button></span></header>`;
-    const heroHtml = `<div class="home-hero ${big[2]}"><button class="hh-main" id="left-open"><b class="hh-big">${big[0]}</b><span>${big[1]}</span><small>${s.inc ? `Spent ${money(s.exp, false)} this month${cmp}` : `Add your income to see what is left${cmp}`}</small>${own ? `<em class="hh-bar"><i style="width:${Math.round(gone / (gone + to) * 100)}%"></i></em><small>${open ? 'Waiting for your salary' : `${to} day${to === 1 ? '' : 's'} left`}</small>` : ''}</button>
+    const heroHtml = `<div class="home-hero ${big[2]}"><button class="hh-main" id="left-open"><b class="hh-big">${big[0]}</b><span>${big[1]}</span><span class="hh-io"><em><i>Income</i><b class="inc">${money(s.inc, false)}</b></em><em><i>Expense</i><b class="exp">${money(s.exp, false)}</b></em></span>${cmp || !s.inc ? `<small>${s.inc ? cmp.replace(/^ · /, '') : `Add your income to see what is left${cmp}`}</small>` : ''}${own ? `<em class="hh-bar"><i style="width:${Math.round(gone / (gone + to) * 100)}%"></i></em><small>${open ? 'Waiting for your salary' : `${to} day${to === 1 ? '' : 's'} left`}</small>` : ''}</button>
         ${nx && nx.n <= 31 ? `<button class="hh-next" id="next-sub">${subIcon(nx.s)}<span><b>${esc(nx.s.name)}</b> ${money(nx.s.amount, false)}</span><small>${nx.n < 0 ? 'was due ' : ''}${subWhen(nx.n)}</small></button>` : ''}</div>
 `;
     const vp = vPending();
@@ -4254,9 +4276,9 @@ ${audio ? 'Their voice recording is attached.' : 'Text: ' + text}`;
   const ASK_WHATS = ['spent', 'earned', 'owe', 'biggest', 'count', 'top', 'last', 'average', 'afford', 'forecast', 'compare', 'remind'];
   // shops and words they use in notes, most used first: so "picme" finds "PickMe"
   function noteWords() {
-    const from = isoDate(new Date(Date.now() - 200 * 864e5)), n = new Map();
-    for (const t of D().txs) if (t.date >= from && t.note && (t.type === 'expense' || t.type === 'income')) { const k = shopOf(t.note).replace(/\s+/g, ' ').trim().slice(0, 24); if (k.length >= 2 && !/^\d+$/.test(k)) n.set(k, (n.get(k) || 0) + 1); }
-    return [...n.entries()].filter(([, c]) => c >= 2).sort((a, b) => b[1] - a[1]).slice(0, 60).map(([k]) => k);
+    const from = isoDate(new Date(Date.now() - 400 * 864e5)), n = new Map();
+    for (const t of D().txs) if (t.date >= from && t.note && t.note !== 'Difference' && (t.type === 'expense' || t.type === 'income')) { const k = shopOf(t.note).replace(/\s+/g, ' ').trim().slice(0, 24); if (k.length >= 2 && !/^\d+$/.test(k)) n.set(k, (n.get(k) || 0) + 1); }
+    return [...n.entries()].sort((a, b) => b[1] - a[1]).slice(0, 400).map(([k]) => k);   // also notes used once: "Minoxidil" is hair care
   }
   async function askRead(question, audio) {
     const d = D(), cats = gemCats(), accs = d.accounts.filter(a => !a.hidden || isWho(a)), words = noteWords();
@@ -4278,7 +4300,8 @@ what, one of:
 - forecast: how much they will save or have left by the end of the month.
 - compare: two times side by side ("this month vs last month food", "November ekai December ekai").
 categoryIds: the categories the question is about, from the list (a main category covers its subcategories). [] for all categories.
-words: a shop, app, place or note word to look for in the notes. If they name a shop or app (PickMe, Keells, Uber, Dialog…), put it here, spelled like in the list of note words below when one is close ("picme" → "PickMe"), and leave categoryIds []. Else "".
+words: the notes to count, copied exactly from the list of note words below. Use it when they ask about a shop, app, person, hobby or thing that is not one of the categories, or is only a part of one ("hair", "gym", "PickMe", "Amma", "coconut"). Understand what each note means, in Sinhala, Singlish or English, and put EVERY note that fits: "hair" → Saloon, Minoxidil, Rosemary spray, Shampoo; "gym" → Creatine, Protein, Gym fee; "picme" → PickMe; "pol" or "coconut" → Pol kadanna. Then leave categoryIds []. If a category fits the question well, use categoryIds and leave words []. If no note fits, [].
+meant: when words is used, the thing they asked about in one or two English words, like "hair care" or "PickMe". Else "".
 personIds: for owe and remind, the people it is about (accounts marked "a person"). [] for everyone.
 accountIds: only when they ask about one of their accounts ("card eken kiyada giye"). Else [].
 from and to: dates YYYY-MM-DD. When no time is said: this month for spent, earned, biggest, count, forecast and afford; the last 3 months for top and average; the last 12 months for last; for owe and remind, 2000-01-01 to today.
@@ -4296,16 +4319,16 @@ ${cats.map((c, i) => `c${i} | ${cName(c)} | ${c.type}`).join('\n')}
 
 Accounts (id | name):
 ${accs.map((a, i) => `a${i} | ${accLabel(a)}${isWho(a) ? ' (a person)' : ''}`).join('\n')}
-${words.length ? `\nShops and words they often write in notes: ${words.join(', ')}\n` : ''}
+${words.length ? `\nNote words they wrote on their entries (most used first): ${words.join(', ')}\n` : ''}
 ${audio ? 'Their voice recording is attached.' : 'Question: ' + question}`;
     const S = (tp, extra) => Object.assign({ type: tp }, extra || {}), SA = S('ARRAY', { items: S('STRING') });
     const j = await gemCall(gemKey(), {
       contents: [{ role: 'user', parts: [{ text: prompt }, ...(audio ? [{ inlineData: { mimeType: audio.mime, data: audio.data } }] : [])] }],
       generationConfig: { temperature: 0, responseMimeType: 'application/json', responseSchema: S('OBJECT', { properties: {
-        heard: S('STRING'), what: S('STRING', { enum: ASK_WHATS }), categoryIds: SA, personIds: SA, accountIds: SA, words: S('STRING'),
+        heard: S('STRING'), what: S('STRING', { enum: ASK_WHATS }), categoryIds: SA, personIds: SA, accountIds: SA, words: SA, meant: S('STRING'),
         from: S('STRING'), to: S('STRING'), vsFrom: S('STRING'), vsTo: S('STRING'), amount: S('NUMBER'), per: S('STRING'), by: S('STRING'), lang: S('STRING'),
         title: S('STRING'), question: S('STRING'), options: SA },
-        required: ['heard', 'what', 'categoryIds', 'personIds', 'accountIds', 'words', 'from', 'to', 'vsFrom', 'vsTo', 'amount', 'per', 'by', 'lang', 'title', 'question', 'options'] }) },
+        required: ['heard', 'what', 'categoryIds', 'personIds', 'accountIds', 'words', 'meant', 'from', 'to', 'vsFrom', 'vsTo', 'amount', 'per', 'by', 'lang', 'title', 'question', 'options'] }) },
     }, audio ? 45000 : 25000);
     const raw = (((j.candidates || [])[0] || {}).content || {}).parts || [];
     let a; try { a = JSON.parse(raw.map(p => p.text || '').join('')); } catch (e) { throw new Error('Gemini gave an answer the app could not read'); }
@@ -4314,7 +4337,7 @@ ${audio ? 'Their voice recording is attached.' : 'Question: ' + question}`;
     const what = ASK_WHATS.includes(a.what) ? a.what : 'spent';
     const f = { heard: String(a.heard || question || '').trim(), what,
       cats: ids(a.categoryIds, cats, 'c'), people: ids(a.personIds, accs, 'a').filter(id => isWho(Store.account(id))), accs: ids(a.accountIds, accs, 'a').filter(id => !isWho(Store.account(id))),
-      words: String(a.words || '').trim(), from: day(a.from, mStart(y, m)), to: day(a.to, t), vsFrom: day(a.vsFrom, ''), vsTo: day(a.vsTo, ''),
+      words: [...new Set((Array.isArray(a.words) ? a.words : [a.words]).map(w => String(w || '').replace(/\|/g, ' ').trim()).filter(Boolean))].slice(0, 30).join('|'), meant: String(a.meant || '').trim().slice(0, 30), from: day(a.from, mStart(y, m)), to: day(a.to, t), vsFrom: day(a.vsFrom, ''), vsTo: day(a.vsTo, ''),
       amount: Math.max(0, +a.amount || 0), per: ['day', 'week', 'month'].includes(a.per) ? a.per : 'month', by: a.by === 'category' ? 'category' : 'shop',
       lang: ['en', 'si', 'singlish'].includes(a.lang) ? a.lang : 'en', title: String(a.title || '').slice(0, 50),
       question: String(a.question || '').trim(), options: (a.options || []).map(String).filter(Boolean).slice(0, 4) };
@@ -4325,10 +4348,10 @@ ${audio ? 'Their voice recording is attached.' : 'Question: ' + question}`;
   const askKey = (s) => Voice.flat(Voice.roman(String(s || '')));
   // the entries a search finds, between two days
   function askList(f, from, to) {
-    const cats = new Set(f.cats), accs = new Set(f.accs), w = f.words ? askKey(f.words) : '', type = f.what === 'earned' ? 'income' : 'expense';
+    const cats = new Set(f.cats), accs = new Set(f.accs), ws = String(f.words || '').split('|').map(askKey).filter(Boolean), type = f.what === 'earned' ? 'income' : 'expense';
     const inCat = (id) => !cats.size || (!!id && (cats.has(id) || cats.has((Store.topCategory(id) || {}).id)));
     return D().txs.filter(t => t.type === type && t.date >= from && t.date <= to && t.note !== 'Difference' && !(t.splitOf && splitMain(t)) && inCat(t.categoryId) && (!accs.size || accs.has(t.accountId))
-      && (!w || askKey(t.note).includes(w) || askKey(shopOf(t.note)) === w)).sort(sortTx);
+      && (!ws.length || ws.some(w => askKey(t.note).includes(w) || askKey(shopOf(t.note)) === w))).sort(sortTx);
   }
   const askSum = (l) => cents(l.reduce((s, t) => s + t.amount, 0));
   // the search, on this phone
@@ -4367,7 +4390,7 @@ ${audio ? 'Their voice recording is attached.' : 'Question: ' + question}`;
   }
   // which of the times above these days are ("this month"), so a pinned question moves on with the calendar
   const askTimeOf = (f) => { const i = ASK_TIMES.findIndex(tm => { const [a, b] = askTime(tm); return a === f.from && (b === f.to || (tm[1] !== 'm' || !tm[2]) && f.to >= today()); }); return i < 0 ? null : i; };
-  const askWhen = (f) => { const i = askTimeOf(f); if (i != null) return ASK_TIMES[i][0]; const s = (d) => `${+d.slice(8)} ${UI.MONTHS[+d.slice(5, 7) - 1]}`; return f.from <= '2001' ? 'All time' : f.from === f.to ? s(f.from) : `${s(f.from)} – ${s(f.to)}${f.from.slice(0, 4) !== f.to.slice(0, 4) ? ' ' + f.to.slice(0, 4) : ''}`; };
+  const askWhen = (f) => { const i = askTimeOf(f); if (i != null) return ASK_TIMES[i][0]; const s = (d) => `${+d.slice(8)} ${UI.MONTHS[+d.slice(5, 7) - 1]}`; return f.from <= '2001' ? 'All time' : f.from === f.to ? s(f.from) : f.from.slice(0, 4) !== f.to.slice(0, 4) ? `${s(f.from)} ${f.from.slice(0, 4)} – ${s(f.to)} ${f.to.slice(0, 4)}` : `${s(f.from)} – ${s(f.to)}`; };
   const askWhenOf = (from, to) => askWhen({ from, to });
   // a mini bar chart of the entries: by day (2 weeks), week (4 months) or month
   function askBars(list, from, to, earned) {
@@ -4405,7 +4428,7 @@ ${audio ? 'Their voice recording is attached.' : 'Question: ' + question}`;
     }
     if (['spent', 'earned', 'count'].includes(f.what) && tm !== 5) { const [a, b] = askTime(ASK_TIMES[5]); out.push(['Last 6 months', { ...base, from: a, to: b }]); }
     if (f.what === 'spent' && !f.words) { const [a, b] = f.from > '2001' ? [f.from, f.to] : askTime(ASK_TIMES[4]); out.push([f.cats.length ? 'Top shops here' : 'Top 5 shops', { ...base, what: 'top', by: 'shop', from: a, to: b }]); }
-    if (f.what === 'spent' && f.words) out.push([`When did I last pay ${f.words}?`, { ...base, what: 'last', from: isoDate(new Date(Date.now() - 365 * 864e5)), to: today() }]);
+    if (f.what === 'spent' && f.words) out.push([`When did I last pay for ${askThing(f)}?`, { ...base, what: 'last', from: isoDate(new Date(Date.now() - 365 * 864e5)), to: today() }]);
     if (f.what === 'top') out.push([f.by === 'shop' ? 'By category' : 'By shop', { ...base, by: f.by === 'shop' ? 'category' : 'shop' }]);
     if (f.what === 'owe') { out.push(['Write a reminder', { ...base, what: 'remind' }]); }
     if (f.what === 'remind') out.push(['Who else owes me?', { ...base, what: 'owe', people: [] }]);
@@ -4442,7 +4465,9 @@ ${audio ? 'Their voice recording is attached.' : 'Question: ' + question}`;
     const cmp = r.prev == null || f.what === 'count' ? '' : Math.abs(r.total - r.prev) < 0.5 ? 'same as the ' + r.days + ' days before' : `<b class="${(r.total > r.prev) === (f.what === 'earned') ? 'inc' : 'exp'}">${money(Math.abs(r.total - r.prev), false)} ${r.total > r.prev ? 'more' : 'less'}</b> than the ${r.days} days before`;
     return { big: head, cls: f.what === 'earned' ? 'inc' : 'exp', lbl: f.what === 'earned' ? 'came in' : f.what === 'count' ? money(r.total, false) + ' in all' : f.what === 'biggest' ? 'spent · biggest first' : 'spent', sub: [`${r.list.length} entr${r.list.length === 1 ? 'y' : 'ies'}`, cmp].filter(Boolean).join(' · ') };
   }
-  const askTitle = (f) => f.title || [f.words || (f.cats.length ? f.cats.map(id => splitEmoji(catLabel(id)).label || catLabel(id)).join(', ') : ''), { owe: 'Who owes me', remind: 'Reminder', forecast: 'Saving this month', afford: 'Can I afford it?', top: f.by === 'category' ? 'Top categories' : 'Top shops', last: 'Last time', average: 'Average', compare: 'Compare', earned: 'Income', count: 'How many times', biggest: 'Biggest' }[f.what] || (f.words || f.cats.length ? '' : 'Spending'), ['owe', 'remind', 'forecast', 'afford'].includes(f.what) ? '' : askWhen(f)].filter(Boolean).join(' · ');
+  const askWords = (f) => String(f.words || '').split('|').filter(Boolean);
+  const askThing = (f) => { const t = askWords(f).length > 1 ? f.meant || askWords(f)[0] : f.words; return t ? t[0].toUpperCase() + t.slice(1) : t; };
+  const askTitle = (f) => f.title || [askThing(f) || (f.cats.length ? f.cats.map(id => splitEmoji(catLabel(id)).label || catLabel(id)).join(', ') : ''), { owe: 'Who owes me', remind: 'Reminder', forecast: 'Saving this month', afford: 'Can I afford it?', top: f.by === 'category' ? 'Top categories' : 'Top shops', last: 'Last time', average: 'Average', compare: 'Compare', earned: 'Income', count: 'How many times', biggest: 'Biggest' }[f.what] || (f.words || f.cats.length ? '' : 'Spending'), ['owe', 'remind', 'forecast', 'afford'].includes(f.what) ? '' : askWhen(f)].filter(Boolean).join(' · ');
   function openAsk(start, preset) {
     if (!gemOn() && !preset) { toast('Ask uses Gemini. Turn it on first (free)'); return openGemini(); }
     let talks = [], rec = null, busy = false;
@@ -4453,7 +4478,8 @@ ${audio ? 'Their voice recording is attached.' : 'Question: ' + question}`;
       const nm = (id) => esc(accLabel(Store.account(id) || { name: '?' }));
       const ans = (k, x) => {
         const f = x.f, r = x.r, pinned = pins().some(p => p.q === x.q);
-        const chips = ['afford', 'forecast'].includes(f.what) ? '' : `<div class="ask-fl">${['owe', 'remind'].includes(f.what) ? '' : `<button data-when="${k}">${IC('calendar', 14)}${esc(askWhen(f))}</button>`}${['owe', 'remind'].includes(f.what) ? `<span>${IC('user', 14)}${f.people.length ? f.people.map(nm).join(', ') : 'Everyone'}</span>` : `<button data-cats="${k}">${f.cats.length ? f.cats.map(id => esc(catLabel(id))).join(', ') : IC('layout-grid', 14) + 'All categories'}</button>`}${f.words ? `<button data-words="${k}">${IC('store', 14)}${esc(f.words)} ${IC('x', 12)}</button>` : ''}${f.accs.map(id => `<span>${nm(id)}</span>`).join('')}${f.what === 'earned' ? `<span>${IC('plus', 14)}Income</span>` : ''}</div>`;
+        const und = !f.words && !(x.out || []).length || ['afford', 'forecast', 'owe', 'remind'].includes(f.what) ? '' : `<div class="ask-und"><small>${IC('sparkles', 13)} ${f.meant ? `Gemini understood <b>“${esc(f.meant)}”</b> as these notes.` : 'Counting these notes.'} Tap one to leave it out or put it back.</small><div class="chip-row wrap">${askWords(f).map(w => `<button class="chip sel" data-word="${k}" data-w="${esc(w)}">${IC('check', 14)}${esc(w)}</button>`).join('')}${(x.out || []).map(w => `<button class="chip" data-word="${k}" data-w="${esc(w)}" data-back="1">${IC('plus', 14)}${esc(w)}</button>`).join('')}</div></div>`;
+        const chips = ['afford', 'forecast'].includes(f.what) ? '' : und + `<div class="ask-fl">${['owe', 'remind'].includes(f.what) ? '' : `<button data-when="${k}">${IC('calendar', 14)}${esc(askWhen(f))}</button>`}${['owe', 'remind'].includes(f.what) ? `<span>${IC('user', 14)}${f.people.length ? f.people.map(nm).join(', ') : 'Everyone'}</span>` : `<button data-cats="${k}">${f.cats.length ? f.cats.map(id => esc(catLabel(id))).join(', ') : IC('layout-grid', 14) + 'All categories'}</button>`}${f.accs.map(id => `<span>${nm(id)}</span>`).join('')}${f.what === 'earned' ? `<span>${IC('plus', 14)}Income</span>` : ''}</div>`;
         const acts = (extra) => `<div class="ask-acts">${extra || ''}${PINNABLE.includes(f.what) ? `<button class="chip ${pinned ? 'sel' : ''}" data-pin="${k}">${IC(pinned ? 'pin-off' : 'pin', 15)}${pinned ? 'Pinned' : 'Pin to Home'}</button>` : ''}</div>`;
         const next = `<div class="ask-next">${askNext(f).map((n, j) => `<button data-fu="${k}" data-j="${j}">${IC('corner-down-right', 14)}${esc(n[0])}</button>`).join('')}</div>`;
         if (f.what === 'remind') {
@@ -4486,7 +4512,7 @@ ${audio ? 'Their voice recording is attached.' : 'Question: ' + question}`;
             <div class="ask-orb"><button id="ak-big" class="${rec ? 'rec' : ''}" aria-label="Tap and ask">${rec ? IC('square', 30) : IC('mic', 34)}</button><b>${rec ? 'Listening… tap to stop' : busy ? 'Thinking…' : 'Tap and ask'}</b></div>
             ${rc.length ? `<label class="lbl">Recent</label><div class="chip-row wrap">${rc.map(x => `<button class="chip" data-q="${esc(x)}">${IC('history', 15)}${esc(x)}</button>`).join('')}</div>` : ''}
             <label class="lbl">Try</label>${['මේ මාසේ කෑමට කීයද ගියේ?', 'PickMe walata kiyada giye?', 'Who owes me money?', 'Can I afford 5000 this month?', 'Top 5 shops last 3 months'].map(x => `<button class="ask-sug" data-q="${esc(x)}">${IC('message-circle', 15)}${esc(x)}</button>`).join('')}
-            <p class="ask-priv">${IC('lock', 13)} Gemini sees only your question, with your category and account names and the shop names you often use. Your entries, amounts and balances are counted on this phone and never sent.</p>`;
+            <p class="ask-priv">${IC('lock', 13)} Gemini sees only your question, with your category and account names and the words in your notes. Your entries, amounts and balances are counted on this phone and never sent.</p>`;
         } else box.innerHTML = talks.map((x, k) => `<div class="ask-q">${esc(x.q)}</div>${x.wait ? `<div class="ask-ans wait"><small>${IC('sparkles', 14)} Thinking…</small></div>` : x.err ? `<div class="vo-ask vo-busy"><p><b>${esc(x.err)}</b></p>${x.busy ? `<div class="vo-qb"><button class="on" data-retry="${k}">${IC('refresh-cw', 15)} Try again</button></div>` : ''}</div>`
           : x.f.question && x.f.options.length && !x.r ? `<div class="vo-ask"><p><b>${esc(x.f.question)}</b></p><div class="vo-qb">${x.f.options.map((o, j) => `<button data-opt="${k}" data-j="${j}">${esc(o)}</button>`).join('')}</div></div>` : ans(k, x)}`).join('')
           + (rec || busy ? `<div class="ask-q wait">${rec ? 'Listening… tap ■ to stop' : 'Thinking…'}</div>` : '');
@@ -4498,7 +4524,9 @@ ${audio ? 'Their voice recording is attached.' : 'Question: ' + question}`;
         $$('[data-opt]', box).forEach(b => b.onclick = () => { const x = T(b, 'opt'); ask(`${x.q} (${x.f.options[+b.dataset.j]})`, null, true); });
         $$('[data-all]', box).forEach(b => b.onclick = () => { T(b, 'all').all = true; paint(); });
         $$('[data-show]', box).forEach(b => b.onclick = () => { const x = T(b, 'show'); x.open = !x.open; paint(); });
-        $$('[data-words]', box).forEach(b => b.onclick = () => { const x = T(b, 'words'); x.f.words = ''; x.f.title = ''; x.r = askRun(x.f); paint(); });
+        $$('[data-word]', box).forEach(b => b.onclick = () => { const x = T(b, 'word'), w = b.dataset.w, l = askWords(x.f); x.out = x.out || [];
+          if (b.dataset.back) { x.out = x.out.filter(o => o !== w); l.push(w); } else { if (l.length === 1) return toast('Keep at least one note'); x.out.push(w); l.splice(l.indexOf(w), 1); }
+          x.f.words = l.join('|'); x.r = askRun(x.f); paint(); });
         $$('[data-when]', box).forEach(b => b.onclick = () => { const x = T(b, 'when');
           pickList('Which time?', `<div class="chip-row wrap">${ASK_TIMES.map((tm, j) => `<button class="chip" data-pick="${j}">${tm[0]}</button>`).join('')}</div>`, (j) => { const [a2, b2] = askTime(ASK_TIMES[+j]); x.f.from = a2; x.f.to = b2; x.f.title = ''; x.r = askRun(x.f); paint(); }); });
         $$('[data-cats]', box).forEach(b => b.onclick = () => { const x = T(b, 'cats');

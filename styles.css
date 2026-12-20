@@ -1088,3 +1088,14 @@ html[data-size=compact] .fab { bottom: calc(16px + var(--safe-b)); width: 54px; 
 .theme-row { flex-wrap: wrap; row-gap: 6px; } .theme-seg { min-width: 0; max-width: 100%; }
 @media (max-width: 360px) { .theme-seg button svg.li { display: none; } .theme-seg button { padding-left: 8px; padding-right: 8px; } }
 .chip-row { flex-wrap: wrap; overflow: visible; }   /* never sideways: chips go to the next line */
+
+/* Home top card: income and expense of the month, side by side */
+.hh-main > .hh-io { display: flex; gap: 8px; margin: 12px 0 4px; font-weight: 400; font-size: 13px; }
+.hh-io em { flex: 1; min-width: 0; font-style: normal; padding: 8px 12px; border-radius: 14px; background: color-mix(in srgb, var(--bg) 55%, transparent); border: 1px solid var(--line); }
+.hh-io i { display: block; font-style: normal; color: var(--muted); font-size: 12px; }
+.hh-io b { display: block; font-size: 17px; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hh-io b.inc { color: var(--inc); } .hh-io b.exp { color: var(--exp); }
+/* Ask: the notes Gemini counted for a question, tap one to leave it out */
+.ask-und { margin: 6px 0 8px; padding: 10px 12px; border-radius: 14px; background: color-mix(in srgb, #8b5cf6 9%, transparent); border: 1px solid color-mix(in srgb, #8b5cf6 25%, transparent); }
+.ask-und small { display: block; margin-bottom: 8px; font-size: 13px; color: var(--muted); } .ask-und small b { color: var(--text); }
+.ask-und .chip { display: inline-flex; align-items: center; gap: 4px; padding: 6px 11px; font-size: 13.5px; }
