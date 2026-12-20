@@ -2153,7 +2153,7 @@
   const newest = () => D().txs.filter(t => t.date <= today() && !(t.splitOf && splitMain(t))).sort(sortTx);
   // the picture of a subscription: its shop logo when shop logos are on, else the category picture
   function subIcon(s) { const t = { type: 'expense', note: s.name, categoryId: s.categoryId }; return txIcon(t, Store.category(s.categoryId) ? catInfo(t) : { emoji: '🔁', icon: 'ticket' }); }
-  // ---------- HOME TIPS: once a day Gemini looks at this month's spending and writes 3 short tips ----------
+  // ---------- HOME TIPS: when this month's entries change (at most every 15 minutes) Gemini looks at this month's spending and writes 3 short tips ----------
   const tipsOn = () => gemOn() && localStorage.getItem('geminiTipsOff') !== '1';
   const tipsCache = () => { try { return JSON.parse(localStorage.getItem('gemTips') || 'null'); } catch (e) { return null; } };
   // totals per category for this month, last month and the 3 months before: no balances, no account names.
@@ -2207,7 +2207,7 @@ ${rows.join('\n')}`;
       const j = await gemCall(gemKey(), {
         contents: [{ role: 'user', parts: [{ text: `You are a friendly helper inside a Sri Lankan person's money app. From the facts below, write up to 3 short tips about their spending this month. Fewer is fine when there is nothing useful to say.
 Each tip: one or two simple English sentences, at most 120 characters, about one category or the whole month. Make them different, for example something that went up, something going well, or one small practical idea.
-Use the notes to understand what the money was really for (for example "Creatine" is gym and fitness, "Saloon" and "Minoxidil" are hair care, "Pol" is coconuts) and talk about that when it helps.
+Use the notes to understand what the money was really for (for example "Protein" is gym and fitness, "Barber" and "Hair oil" are hair care, "Pol" is coconuts) and talk about that when it helps.
 Every number must be copied exactly from the facts. Never add, subtract or work out a new number or percentage yourself. Only say MORE or LESS where the facts say it.
 Write money as "Rs 6,200". Put the most important number or words in **double stars**. Be kind, not preachy. No advice about investments, loans, tax or insurance.
 emoji: one emoji that fits the tip (for example 🍔 for food).
@@ -3798,8 +3798,8 @@ ${audio ? 'Their voice recording is attached.' : 'Text: ' + text}`;
           <h4>Good to know</h4>
           <ul class="gem-notes">
             <li><b>Free:</b> the free key is enough for many entries a day. If you reach the limit, the app uses its own reader until the next day.</li>
-            <li><b>What is sent:</b> what you said (your typed sentence, or your voice recording when you use <b>Tap and talk</b>), your category and account names (with the last digits when you have two at one bank), the notes and categories of your last 25 voice entries, and a short summary of your usual spending from the last 6 months: for each category, the notes or shops you use most and the usual amount. Gemini forgets it after each answer, so this is sent every time. For the <b>daily tips</b>, once a day: how much you spent in each category this month and in the last 3 months, your income this month, what is left to spend, and the notes or shops you used most this month, but no account names. Your account balances are never sent.</li>
-            <li><b>✨ Ask:</b> your question (typed, or your voice recording), with your category and account names and the shop names you often write in notes (so "picme" finds PickMe). Never your entries, amounts or balances: the app finds and adds them up itself. Reminder messages are written on your phone.</li>
+            <li><b>What is sent:</b> what you said (your typed sentence, or your voice recording when you use <b>Tap and talk</b>), your category and account names (with the last digits when you have two at one bank), the notes and categories of your last 25 voice entries, and a short summary of your usual spending from the last 6 months: for each category, the notes or shops you use most and the usual amount. Gemini forgets it after each answer, so this is sent every time. For the <b>daily tips</b>, when your entries change (at most every 15 minutes): how much you spent in each category this month and in the last 3 months, your income this month, what is left to spend, and the notes or shops you used most this month with how much went on each, but no account names. Your account balances are never sent.</li>
+            <li><b>✨ Ask:</b> your question (typed, or your voice recording), with your category and account names and the words in your notes (so "picme" finds PickMe and "hair" finds Barber and Shampoo). Never your entries, amounts or balances: the app finds and adds them up itself. Reminder messages are written on your phone.</li>
             <li><b>Privacy:</b> on the free key, Google may read and keep what is sent, to improve its products. Don't say passwords, card numbers or anything private.</li>
             <li><b>Your key stays on this phone.</b> It is not in your backups. Don't share it with anyone. You can delete it any time in Google AI Studio.</li>
             <li>No internet? The app's own reader works without it.</li>
@@ -4278,7 +4278,7 @@ ${audio ? 'Their voice recording is attached.' : 'Text: ' + text}`;
   function noteWords() {
     const from = isoDate(new Date(Date.now() - 400 * 864e5)), n = new Map();
     for (const t of D().txs) if (t.date >= from && t.note && t.note !== 'Difference' && (t.type === 'expense' || t.type === 'income')) { const k = shopOf(t.note).replace(/\s+/g, ' ').trim().slice(0, 24); if (k.length >= 2 && !/^\d+$/.test(k)) n.set(k, (n.get(k) || 0) + 1); }
-    return [...n.entries()].sort((a, b) => b[1] - a[1]).slice(0, 400).map(([k]) => k);   // also notes used once: "Minoxidil" is hair care
+    return [...n.entries()].sort((a, b) => b[1] - a[1]).slice(0, 400).map(([k]) => k);   // also notes used once: "Hair oil" is hair care
   }
   async function askRead(question, audio) {
     const d = D(), cats = gemCats(), accs = d.accounts.filter(a => !a.hidden || isWho(a)), words = noteWords();
@@ -4300,7 +4300,7 @@ what, one of:
 - forecast: how much they will save or have left by the end of the month.
 - compare: two times side by side ("this month vs last month food", "November ekai December ekai").
 categoryIds: the categories the question is about, from the list (a main category covers its subcategories). [] for all categories.
-words: the notes to count, copied exactly from the list of note words below. Use it when they ask about a shop, app, person, hobby or thing that is not one of the categories, or is only a part of one ("hair", "gym", "PickMe", "Amma", "coconut"). Understand what each note means, in Sinhala, Singlish or English, and put EVERY note that fits: "hair" → Saloon, Minoxidil, Rosemary spray, Shampoo; "gym" → Creatine, Protein, Gym fee; "picme" → PickMe; "pol" or "coconut" → Pol kadanna. Then leave categoryIds []. If a category fits the question well, use categoryIds and leave words []. If no note fits, [].
+words: the notes to count, copied exactly from the list of note words below. Use it when they ask about a shop, app, person, hobby or thing that is not one of the categories, or is only a part of one ("hair", "gym", "PickMe", "Amma", "coconut"). Understand what each note means, in Sinhala, Singlish or English, and put EVERY note that fits: "hair" → Barber, Hair oil, Shampoo; "gym" → Protein, Gym fee; "picme" → PickMe; "pol" or "coconut" → Pol. Then leave categoryIds []. If a category fits the question well, use categoryIds and leave words []. If no note fits, [].
 meant: when words is used, the thing they asked about in one or two English words, like "hair care" or "PickMe". Else "".
 personIds: for owe and remind, the people it is about (accounts marked "a person"). [] for everyone.
 accountIds: only when they ask about one of their accounts ("card eken kiyada giye"). Else [].
