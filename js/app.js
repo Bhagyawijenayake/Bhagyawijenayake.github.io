@@ -1,7 +1,7 @@
 // Main app: screens (Home / Stats / Accounts / More) and the transaction editor.
 (() => {
   const { esc, $, $$, money, short, MONTHS, pad, isoDate, today, parseDate, dayLabel, splitEmoji, colorFor, toast, sheet } = UI;
-  const APP_VERSION = 72;   // bump together with CACHE in sw.js
+  const APP_VERSION = 73;   // bump together with CACHE in sw.js
   const now = new Date();
   const S = {
     tab: 'trans', y: now.getFullYear(), m: now.getMonth(),
@@ -1647,14 +1647,14 @@
     return out;
   }
   const isThisMonth = () => isNow(S.y, S.m);
-  function budgetRows(y, m) {
+  function budgetRows(y, m, tap) {
     const spent = spentByTop(y, m);
     return budgetCats().map(c => {
       const s = spent.get(c.id) || 0, b = +c.budget, p = s / b * 100, st = p >= 100 ? 'over' : p >= 80 ? 'near' : 'ok';
-      const e = splitEmoji(c.name);
-      return { p, html: `<div class="bud-row ${st}"><span class="bud-e">${e.emoji || '🏷️'}</span><div class="bud-mid"><div class="bud-top"><b>${esc(e.label)}</b>
-        <small>${st === 'over' ? `over by ${money(s - b, false)}` : `${money(b - s, false)} left`}</small></div>
-        <div class="bud-bar"><i style="width:${Math.min(100, p)}%"></i></div><small class="bud-sub">${money(s, false)} of ${money(b, false)}</small></div></div>` };
+      const e = budLabel(c), tag = tap ? 'button' : 'div', f = tap ? (n) => m0(Math.round(n)) : (n) => money(n, false);
+      return { p, s, html: `<${tag} class="bud-row ${st}"${tap ? ` data-one="${esc(c.id)}"` : ''}><span class="bud-e">${esc(e.e)}</span><div class="bud-mid"><div class="bud-top"><b>${esc(e.n)}</b>
+        <small>${st === 'over' ? `over by ${f(s - b)}` : `${f(b - s)} left`}${tap ? ' ›' : ''}</small></div>
+        <div class="bud-bar"><i style="width:${Math.min(100, p)}%"></i></div><small class="bud-sub">${f(s)} of ${f(b)}</small></div></${tag}>` };
     }).sort((a, b) => b.p - a.p);
   }
   function budgetsCard() {
@@ -1692,25 +1692,101 @@
         el.querySelector('#safe-bud').onclick = () => { close(); setTimeout(openBudgets, 240); };
       } });
   }
-  function openBudgets(done) {
-    const cats = D().categories.filter(c => c.type === 'expense' && !c.parentId && !c.deleted).sort((x, y) => x.order - y.order);
-    const cur = curMonth(), spent = spentByTop(...cur);
-    // average of the last 3 full months, as a hint
-    const avg = new Map();
-    for (let i = 1; i <= 3; i++) { for (const [k, v] of spentByTop(...monthOf(...cur, i))) avg.set(k, (avg.get(k) || 0) + v / 3); }
-    sheet(`<div class="sheet-body bud-sheet"><h3>Monthly budgets</h3><p class="muted small">Leave empty for no budget. The grey number is what you spent on average over the last 3 months.</p>
-      ${cats.map(c => { const e = splitEmoji(c.name); return `<div class="bud-edit"><span class="bud-e">${e.emoji || '🏷️'}</span><span class="bud-name">${esc(e.label)}
-        <small>this month ${money(spent.get(c.id) || 0, false)} · avg ${money(Math.round(avg.get(c.id) || 0), false)}</small></span>
-        <input class="input" inputmode="decimal" data-bud="${esc(c.id)}" value="${+c.budget > 0 ? +c.budget : ''}" placeholder="—"></div>`; }).join('')}
-      </div><div class="ed-foot"><button class="save-big" id="bud-save">✓ Save budgets</button></div>`, { full: true, onMount: (el, close) => {
-        el.querySelector('#bud-save').onclick = async () => {
-          for (const inp of $$('[data-bud]', el)) {
-            const c = Store.category(inp.dataset.bud), v = parseFloat(inp.value.replace(/,/g, ''));
-            if (v > 0) c.budget = Math.round(v * 100) / 100; else delete c.budget;
-          }
-          await Store.save(); close(); toast('Budgets saved'); render(); if (typeof done === 'function') done();
-        };
-      } });
+  // ---------- MAKE A BUDGET: the app fills it in from the last 3 months, you check it ----------
+  const budStep = (v) => v >= 300 ? 100 : v >= 50 ? 10 : 1;
+  const budUp = (v) => { const s = budStep(v); return Math.ceil(v / s - 1e-9) * s; };
+  const m0 = (n) => Number.isInteger(+n) ? (+n).toLocaleString('en-US') : money(n, false);
+  const budLabel = (c) => { const e = splitEmoji(c.name); return { e: e.emoji || '🏷️', n: e.label.replace(/\s*-\s*(needs|wants)\s*$/i, '') }; };
+  const middle = (l) => { const a = [...l].sort((x, y) => x - y), h = a.length >> 1; return !a.length ? 0 : a.length % 2 ? a[h] : (a[h - 1] + a[h]) / 2; };
+  // what is usual: the middle one of the last 3 full months (one very big month does not count, as it would in an average)
+  function budUsual() {
+    const cur = curMonth(), first = D().txs.reduce((a, t) => !a || t.date < a ? t.date : a, ''), months = [];
+    for (let i = 3; i >= 1; i--) { const p = monthOf(...cur, i); if (first && mEnd(...p) >= first) months.push({ m: p[1], spent: spentByTop(...p), inc: totals(D().txs.filter(t => inPeriod(t, ...p))).inc }); }
+    const all = D().categories.filter(c => c.type === 'expense' && !c.parentId && !c.deleted).sort((x, y) => x.order - y.order);
+    const cats = all.map(c => { const l = months.map(x => Math.round((x.spent.get(c.id) || 0) * 100) / 100); return { c, ...budLabel(c), l, usual: Math.round(middle(l)), nw: catNw(c.id) }; });
+    const total = cats.reduce((s, x) => s + x.usual, 0);
+    for (const x of cats) {
+      const top = Math.max(0, ...x.l);
+      x.fill = x.usual > 0 && x.usual >= total * 0.005;                                          // very small ones only on request
+      x.some = top > 0 && !x.fill && (!x.usual || (top >= total * 0.005 && top >= x.usual * 5));   // a big cost in some months only (bills, a trip)
+      x.last = x.some ? `${m0(Math.round(top))} in ${FULL[months[x.l.lastIndexOf(top)].m]}` : x.usual > 0 ? `Usually ${m0(x.usual)}` : 'Nothing in the last 3 months';
+    }
+    return { months, cats, inc: Math.round(middle(months.map(x => x.inc)) / 100) * 100 };
+  }
+  // usual income = budgets + savings + what has no plan yet
+  function budSum(tot, inc) {
+    if (!(inc > 0)) return `<div class="nb-sum"><div class="nb-top"><small>All budgets together</small><small>a month</small></div><b class="nb-tot">${m0(tot)}</b></div>`;
+    const p = planOf().save, sav = Math.round(p / 100 * inc), free = Math.round((inc - sav - tot) * 100) / 100, w = (v) => Math.min(100, v / Math.max(inc, tot + sav) * 100) + '%';
+    return `<div class="nb-sum"><div class="nb-top"><small>Usual income ${m0(inc)}</small><small>a month</small></div>
+      <div class="nb-bar"><i class="b" style="width:${w(tot)}"></i><i class="s" style="width:${w(sav)}"></i></div>
+      <div class="nb-k"><span><i class="b"></i>Budgets<b>${m0(tot)}</b></span><span><i class="s"></i>Savings ${p}%<b>${m0(sav)}</b></span><span><i></i>${free < 0 ? 'Too much by' : 'Not planned'}<b class="${free < 0 ? 'exp' : ''}">${m0(Math.abs(free))}</b></span></div></div>`;
+  }
+  // mode: 'fill' = suggested numbers, 'pick' = start empty, nothing = the budgets you have (or suggested ones when there are none)
+  function openBudgets(done, mode, toAdd) {
+    const u = budUsual(), has = budgetCats().length > 0, val = new Map(), own = new Set();
+    let fill = false, less = false;
+    if (mode !== 'fill' && mode !== 'pick') mode = has ? '' : 'fill';
+    const suggest = () => { for (const x of u.cats) if (!own.has(x.c.id)) { if (x.fill) val.set(x.c.id, budUp(less && x.nw !== 'need' ? x.usual * 0.9 : x.usual)); else val.delete(x.c.id); } };
+    if (mode === 'fill' && u.cats.some(x => x.fill)) { fill = true; suggest(); }
+    else if (mode !== 'pick') for (const x of u.cats) if (+x.c.budget > 0) val.set(x.c.id, +x.c.budget);
+    sheet(`<div class="same bp nb"><div class="add-top"><button class="add-x" data-a="back" aria-label="Back">‹</button><h3 id="nb-title"></h3></div><div class="same-mid" id="nb-box"></div><div class="same-foot"><button class="save-big" id="bud-save"></button></div></div>`, { full: true, onMount: (el, close) => {
+      const box = el.querySelector('#nb-box'), save = el.querySelector('#bud-save');
+      el.querySelector('[data-a=back]').onclick = close;
+      const row = (x, v) => `<button class="nb-r" data-nb="${esc(x.c.id)}"><span class="bud-e">${esc(x.e)}</span><span class="nb-n">${esc(x.n)}<small>${v ? (x.usual ? `Usually ${m0(x.usual)}` : 'No usual amount') : x.last}</small></span>${v ? `<b>${m0(v)}</b>` : '<b class="add">＋ Add</b>'}</button>`;
+      const group = (t, l, on) => l.length ? `<div class="nb-h">${t}${on ? `<span>${m0(l.reduce((s, x) => s + val.get(x.c.id), 0))}</span>` : ''}</div><div class="nb-l">${l.map(x => row(x, on && val.get(x.c.id))).join('')}</div>` : '';
+      const paint = () => {
+        const top = box.scrollTop, on = u.cats.filter(x => val.has(x.c.id)).sort((a, b) => val.get(b.c.id) - val.get(a.c.id)), off = u.cats.filter(x => !val.has(x.c.id));
+        const some = off.filter(x => x.some), free = off.filter(x => !x.some && x.usual > 0), none = off.filter(x => !x.some && !(x.usual > 0));
+        el.querySelector('#nb-title').textContent = fill ? 'Check your budget' : on.length ? 'My budgets' : 'Pick categories';
+        box.innerHTML = `${budSum(on.reduce((s, x) => s + val.get(x.c.id), 0), u.inc)}
+          ${fill ? `<div class="seg nb-seg"><button data-less="" class="${less ? '' : 'on'}">Same as usual</button><button data-less="1" class="${less ? 'on' : ''}">Spend 10% less</button></div>${less ? '<p class="muted small center nb-note">Needs stay the same. Only the others go down.</p>' : ''}` : ''}
+          ${group('🎈 Wants', on.filter(x => x.nw === 'want'), 1)}${group('✅ Needs', on.filter(x => x.nw === 'need'), 1)}${group('🏷️ Other', on.filter(x => x.nw !== 'want' && x.nw !== 'need'), 1)}
+          ${group(fill ? '🪙 Small costs' : '＋ No budget yet', free)}${group('📅 Not every month', some)}${group('💤 Not used lately', none)}
+          ${!fill && u.cats.some(x => x.fill) ? '<button class="btn block nb-re" id="nb-re">✨ Fill in from my last 3 months</button>' : ''}`;
+        save.textContent = on.length ? `✓ Save ${on.length} budget${on.length > 1 ? 's' : ''}` : '✓ Save with no budgets';
+        $$('[data-nb]', box).forEach(b => b.onclick = () => { const x = u.cats.find(c => c.c.id === b.dataset.nb); editBudget(x, val.get(x.c.id) || 0, u.months, (v) => { own.add(x.c.id); if (v > 0) val.set(x.c.id, v); else val.delete(x.c.id); paint(); }); });
+        $$('[data-less]', box).forEach(b => b.onclick = () => { less = !!b.dataset.less; suggest(); paint(); });
+        const re = box.querySelector('#nb-re'); if (re) re.onclick = () => { fill = true; less = false; own.clear(); suggest(); paint(); box.scrollTop = 0; };
+        box.scrollTop = top;
+      };
+      paint();
+      if (toAdd) { const a = box.querySelector('.nb-r .add'), h = a && a.closest('.nb-l').previousElementSibling; if (h) box.scrollTop = h.offsetTop - box.offsetTop - 8; }
+      save.onclick = async () => {
+        for (const x of u.cats) { const c = Store.category(x.c.id), v = val.get(x.c.id); if (v > 0) c.budget = v; else delete c.budget; }
+        await Store.save(); close(); toast('Budgets saved'); render(); if (typeof done === 'function') done();
+      };
+    } });
+  }
+  // one budget: type it, − / +, or a ready choice. ok(value), 0 = no budget
+  function editBudget(x, now, months, ok) {
+    const low = Math.min(...x.l.filter(v => v > 0)), seen = new Set(), top = Math.max(0, ...x.l);
+    const picks = (x.some ? [['Average', x.l.reduce((a, n) => a + n, 0) / x.l.length], ['Highest', top]] : [['Usual', x.usual], ['10% less', x.usual * 0.9], ['Lowest', low]]).map(([t, v]) => [t, v > 0 && isFinite(v) ? budUp(v) : 0]).filter(([, v]) => v > 0 && !seen.has(v) && seen.add(v));
+    let v = now || (picks[0] ? picks[0][1] : top > 0 ? budUp(top) : 0);
+    sheet(`<div class="sheet-body nb-ed"><div class="nb-eh"><span class="bud-e">${esc(x.e)}</span><h3>${esc(x.n)}</h3><span class="muted small">a month</span></div>
+      <div class="nb-num"><button data-d="-1" aria-label="Less">−</button><input class="nb-in" inputmode="decimal" autocomplete="off" aria-label="Budget a month" placeholder="0"><button data-d="1" aria-label="More">+</button></div><p class="muted small center nb-wk"></p>
+      ${picks.length ? `<div class="nb-c">${picks.map(([t, p]) => `<button data-p="${p}">${t}<b>${m0(p)}</b></button>`).join('')}</div>` : ''}
+      ${top > 0 ? `<p class="muted small nb-l3">Your last ${months.length > 1 ? months.length + ' months' : 'month'}</p><div class="nb-g"></div><div class="nb-m">${months.map(q => `<span>${FULL[q.m].slice(0, 3)}</span>`).join('')}</div><p class="small center nb-say"></p>` : '<p class="muted small center">Nothing spent here in the last 3 months.</p>'}
+      <div class="nb-f"><button class="btn" data-a="none">No budget</button><button class="save-big" data-a="ok">✓ Done</button></div></div>`, { onMount: (el, close) => {
+      const inp = el.querySelector('.nb-in'), g = el.querySelector('.nb-g');
+      const live = (typing) => {
+        if (!typing) inp.value = v ? m0(v) : '';
+        inp.style.fontSize = inp.value.length > 9 ? '27px' : '';
+        const wk = v * 12 / 52, s = budStep(wk); el.querySelector('.nb-wk').textContent = v > 0 ? `About ${m0(Math.round(wk / s) * s)} a week` : 'Type an amount';
+        $$('[data-p]', el).forEach(b => b.classList.toggle('on', +b.dataset.p === v));
+        if (!g) return;
+        const max = Math.max(top, Math.min(v, top * 1.6)), h = (n) => Math.min(100, n / max * 100), over = x.l.filter(n => n > v).length, n = x.l.length;
+        g.innerHTML = x.l.map(q => `<div class="${v > 0 && q > v ? 'o' : ''}" style="height:${h(q)}%"><b>${m0(Math.round(q))}</b></div>`).join('') + (v > 0 ? `<hr style="bottom:${h(v)}%">` : '');
+        el.querySelector('.nb-say').textContent = !(v > 0) ? '' : over ? `With ${m0(v)} you would go over in ${over} of ${n} month${n > 1 ? 's' : ''}.` : n > 1 ? `You stayed inside ${m0(v)} in all ${n} months.` : `You stayed inside ${m0(v)} last month.`;
+      };
+      inp.oninput = () => { const q = parseFloat(inp.value.replace(/,/g, '')); v = q > 0 ? Math.round(q * 100) / 100 : 0; live(true); };
+      inp.onfocus = () => inp.select(); inp.onblur = () => live();
+      inp.onkeydown = (e) => { if (e.key === 'Enter') inp.blur(); };
+      $$('[data-d]', el).forEach(b => b.onclick = () => { const up = +b.dataset.d > 0, s = v >= 20000 ? 1000 : v >= 5000 ? 500 : v >= 300 ? 100 : v >= 50 ? 10 : 1; v = Math.max(0, up ? (Math.floor(v / s + 1e-9) + 1) * s : (Math.ceil(v / s - 1e-9) - 1) * s); live(); });
+      $$('[data-p]', el).forEach(b => b.onclick = () => { v = +b.dataset.p; live(); });
+      el.querySelector('[data-a=none]').onclick = () => { close(); ok(0); };
+      el.querySelector('[data-a=ok]').onclick = () => { close(); ok(v); };
+      live();
+    } });
   }
   // ---------- BUDGET AND SAVINGS: everything in one place (More, or the 🎯 button in Stats) ----------
   const planBar = (p) => `<div class="mp-bar"><i class="needs" style="width:${p.needs}%"></i><i class="wants" style="width:${p.wants}%"></i><i class="saved" style="width:${p.save}%"></i></div>`;
@@ -1719,19 +1795,34 @@
     sheet(`<div class="same bp"><div class="add-top"><button class="add-x" data-a="back" aria-label="Back">‹</button><h3>🎯 Budget and savings</h3></div><div class="same-mid" id="bp-box"></div></div>`, { full: true, onMount: (el, close) => {
       const box = el.querySelector('#bp-box');
       el.querySelector('[data-a=back]').onclick = close;
+      let more = false, open = false, was = 0;
       const again = () => { paint(); render(); };
       const paint = () => {
         const [y, m] = curMonth(), p = planOf(y, m), [ny, nm] = monthOf(y, m, -1), n = planOf(ny, nm), inc = totals(D().txs.filter(t => inPeriod(t, y, m))).inc;
-        const savs = D().accounts.filter(a => !a.hidden && isSavings(a)), rows = budgetRows(y, m), row = (id, e, t, s, v) => `<button class="big-row" id="${id}"><i class="bp-e">${e}</i><span>${t}<small>${s}</small></span>${v}</button>`;
-        box.innerHTML = `<button class="bp-card" id="bp-split"><span class="bp-top"><b>My split</b><em>Change ›</em></span>${planBar(p)}<small>Needs ${p.needs}% · Wants ${p.wants}% · Savings ${p.save}%</small>${planText(n) !== planText(p) ? `<small class="bp-next">From ${FULL[nm]}: ${planText(n)}</small>` : ''}</button>
+        const savs = D().accounts.filter(a => !a.hidden && isSavings(a)), rows = budgetRows(y, m, true), row = (id, e, t, s, v) => `<button class="big-row" id="${id}"><i class="bp-e">${e}</i><span>${t}<small>${s}</small></span>${v}</button>`;
+        const plan = `<button class="bp-card" id="bp-split"><span class="bp-top"><b>My split</b><em>Change ›</em></span>${planBar(p)}<small>Needs ${p.needs}% · Wants ${p.wants}% · Savings ${p.save}%</small>${planText(n) !== planText(p) ? `<small class="bp-next">From ${FULL[nm]}: ${planText(n)}</small>` : ''}</button>
           <p class="add-h">🐷 Savings</p>
           ${row('bp-goal', '🎯', 'Monthly goal', `${p.save}% of your income`, `<b>${inc ? money(Math.round(p.save / 100 * inc), false) : p.save + '%'} ›</b>`)}
           ${row('bp-accs', '🏦', 'Savings accounts', 'Money moved here counts as saved', `<b>${savs.length || 'None'} ›</b>`)}
-          <label class="big-row"><i class="bp-e">👀</i><span>Show savings card<small>In Stats</small></span><span class="switch"><input type="checkbox" id="bp-show" data-save-card ${D().settings.hideSave ? '' : 'checked'}><i></i></span></label>
-          <p class="add-h">📊 Category budgets${rows.length ? ` · ${FULL[m]}` : ''}</p>
-          ${rows.length ? `<button class="bp-card bp-buds" id="bp-buds">${rows.map(r => r.html).join('')}</button>` : '<p class="muted small">No limits yet. For example: Eating out 5,000 a month.</p>'}
-          <button class="btn block" id="bp-add">${rows.length ? '✏️ Change or add a category budget' : '＋ Add a category budget'}</button>
+          <label class="big-row"><i class="bp-e">👀</i><span>Show savings card<small>In Stats</small></span><span class="switch"><input type="checkbox" id="bp-show" data-save-card ${D().settings.hideSave ? '' : 'checked'}><i></i></span></label>`;
+        const used = rows.filter(r => r.s > 0), idle = rows.filter(r => !(r.s > 0)), fold = !more && used.length > 0 && idle.length > 1, top = box.scrollTop;
+        box.innerHTML = rows.length ? `${budSum(budgetCats().reduce((s, c) => s + +c.budget, 0), budUsual().inc)}
+          <p class="add-h">📊 Category budgets · ${FULL[m]}</p>
+          <div class="bp-card bp-buds" id="bp-buds">${[...used, ...(fold ? [] : idle)].map(r => r.html).join('')}${fold ? `<button class="nb-more" id="bp-more">${idle.length} more, nothing spent yet ⌄</button>` : ''}</div>
+          <div class="nb-two"><button class="btn" id="bp-edit">✏️ Change all</button><button class="btn" id="bp-add">＋ Add one more</button></div>
+          <button class="big-row" id="bp-plan" aria-expanded="${open}"><i class="bp-e">🐷</i><span>My split and savings<small>${planText(p)} · ${savs.length || 'no'} savings account${savs.length === 1 ? '' : 's'}</small></span><b>${open ? '⌃' : '›'}</b></button>
+          ${open ? plan : ''}<p class="muted small center">Your entries stay the same when you change this.</p>`
+          : `${plan}
+          <p class="add-h">📊 Category budgets</p>
+          <div class="nb-hero"><h4>✨ Make a budget for me</h4><p>MoneyTalk looks at your last 3 months and fills in every number. You only check them.</p><button class="save-big" id="bp-start">Start</button><button class="btn block" id="bp-pick">Pick categories myself</button></div>
           <p class="muted small center">Your entries stay the same when you change this.</p>`;
+        box.scrollTop = rows.length === was || was > 0 && rows.length ? top : 0; was = rows.length;
+        const on = (id, fn) => { const b = box.querySelector(id); if (b) b.onclick = fn; };
+        on('#bp-more', () => { more = true; paint(); }); on('#bp-plan', () => { open = !open; paint(); if (open) box.querySelector('#bp-plan').scrollIntoView({ block: 'start' }); });
+        on('#bp-edit', () => openBudgets(again)); on('#bp-add', () => openBudgets(again, '', true)); on('#bp-pick', () => openBudgets(again, 'pick'));
+        on('#bp-start', () => budUsual().cats.some(x => x.fill) ? openBudgets(again, 'fill') : (toast('Not enough entries yet. Pick your categories'), openBudgets(again, 'pick')));
+        $$('[data-one]', box).forEach(b => b.onclick = () => { const u = budUsual(), x = u.cats.find(c => c.c.id === b.dataset.one); editBudget(x, +x.c.budget, u.months, async (v) => { const c = Store.category(x.c.id); if (v > 0) c.budget = v; else delete c.budget; await Store.save(); again(); toast(v > 0 ? 'Budget saved' : 'Budget removed'); }); });
+        if (rows.length && !open) return;
         box.querySelector('#bp-split').onclick = () => openPlan(again);
         box.querySelector('#bp-goal').onclick = async () => {
           const v = await UI.prompt('Savings goal (% of income)', String(p.save), 'e.g. 20'); if (v === null || v === '') return;
@@ -1740,7 +1831,6 @@
         };
         box.querySelector('#bp-accs').onclick = () => openSavAccs(again);
         box.querySelector('#bp-show').onchange = async (e) => { D().settings.hideSave = !e.target.checked; await Store.save(); render(); };
-        for (const id of ['#bp-buds', '#bp-add']) { const b = box.querySelector(id); if (b) b.onclick = () => openBudgets(again); }
       };
       paint();
     } });
