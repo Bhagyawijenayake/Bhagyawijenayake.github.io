@@ -1497,14 +1497,11 @@
       <div class="sheet-body"><button class="btn primary block" data-a="see">Look through the entries</button>
         <button class="btn block" data-a="fix">Make the app match the bank</button>
         <button class="link-btn" data-a="hide">Hide until the next bank SMS</button>
-        <p class="muted small">"Make the app match" adds one balance correction. It does not count as spending or income, and you can delete it later.</p></div>`, { full: true, onMount: (el, close) => {
+        <p class="muted small">"Make the app match" adds one balance correction. You choose if it counts as spending or income.</p></div>`, { full: true, onMount: (el, close) => {
         $$('[data-tx]', el).forEach(b => b.onclick = () => { close(); setTimeout(() => openEditor(D().txs.find(t => t.id === b.dataset.tx)), 230); });
         el.querySelector('[data-a=see]').onclick = () => { close(); setTimeout(() => openAccount(id), 230); };
         el.querySelector('[data-a=hide]').onclick = () => { localStorage.setItem('balHide', balKey(x)); close(); render(); };
-        el.querySelector('[data-a=fix]').onclick = async () => {
-          await Store.upsertTx({ type: 'adjust', amount: x.diff, accountId: id, date: x.day, time: Date.now(), note: 'Balance correction (bank SMS)' });
-          close(); toast('The app matches the bank ✓'); render();
-        };
+        el.querySelector('[data-a=fix]').onclick = () => { close(); setTimeout(() => openAdjust(id, { diff: x.diff, date: x.day, note: 'Balance correction (bank SMS)' }), 230); };
       } });
   }
 
@@ -3073,14 +3070,7 @@ ${facts.text}` }] }],
         const bb = el.querySelector('[data-a=bal]'); if (bb) bb.onclick = () => later(() => openBal(id));
         el.querySelector('[data-a=edit]').onclick = () => later(() => editAccount(id));
         el.querySelector('[data-a=add]').onclick = () => later(() => openEditor(null, null, id));
-        el.querySelector('[data-a=adjust]').onclick = async () => {
-          const v = await UI.prompt(`Actual balance of ${a.name}`, bal.toFixed(2));
-          if (v == null || v === '' || isNaN(+v)) return;
-          const diff = +v - bal;
-          if (Math.abs(diff) < 0.005) return;
-          await Store.upsertTx({ type: 'adjust', amount: +diff.toFixed(2), accountId: id, date: today(), time: Date.now(), note: 'Balance adjustment' });
-          toast('Balance updated'); close(); render();
-        };
+        el.querySelector('[data-a=adjust]').onclick = () => later(() => openAdjust(id));
       } });
   }
   // a small copy (max 128 px) of a picture from the phone
@@ -4944,17 +4934,63 @@ ${audio ? 'Their voice recording is attached.' : 'Question: ' + question}`;
     } });
   }
 
-  function editAdjust(tx) {
-    sheet(`<div class="sheet-body"><h3>⚖️ Balance adjustment</h3>
-      <p class="muted">${esc((Store.account(tx.accountId) || {}).name || '')} · ${esc(tx.date)} · <b class="${tx.amount >= 0 ? 'inc' : 'exp'}">${tx.amount >= 0 ? '+' : '−'}${money(Math.abs(tx.amount))}</b></p>
-      <p class="muted small">Adjustments are created when you correct an account balance.</p>
-      <div class="row-btns"><button class="btn ghost" data-a="no">Close</button><button class="btn danger" data-a="del">Delete</button></div></div>`, {
-      onMount: (el, close) => {
-        el.querySelector('[data-a=no]').onclick = close;
-        el.querySelector('[data-a=del]').onclick = async () => { await Store.deleteTx(tx.id); close(); toast('Deleted'); render(); };
-      }
-    });
+  // money that is gone and nobody knows where: its own category, made the first time it is needed
+  async function lostCategory() {
+    const find = () => D().categories.find(c => c.type === 'expense' && !c.deleted && /forgotten spending/i.test(c.name));
+    if (!find()) await Store.upsertCategory({ name: '🤷 Forgotten spending', type: 'expense', parentId: null });
+    return find().id;
   }
+  // Correct a balance, and say what the difference was: real spending / income (with a category), forgotten spending, or only a correction.
+  // opts.diff: the difference is already known (bank SMS). opts.tx: an old adjustment to change.
+  function openAdjust(id, opts = {}) {
+    const a = Store.account(id), bal = Store.balances()[id] || 0, old = opts.tx, fixed = old ? old.amount : opts.diff, person = isPerson(a);
+    let diff = fixed || 0, how = person || old ? 'fix' : 'count', cat = null, side = '', day = old ? old.date : opts.date || today();
+    sheet(`<div class="sheet-body adj"><h3>${IC('scale', 18)} ${old ? 'Balance adjustment' : 'Adjust balance'}</h3>
+      <p class="muted small">${esc(a ? splitEmoji(a.name).label : '')}${old ? ' · ' + esc(dayLabel(old.date)) : ` · the app says ${money(bal)}`}</p>
+      ${fixed == null ? `<label class="lbl">Real balance now</label><input class="input adj-in" inputmode="decimal" value="${bal.toFixed(2)}">` : ''}
+      <div class="adj-more"></div></div>`, { onMount: (el, close) => {
+      const box = el.querySelector('.adj-more'), inp = el.querySelector('.adj-in');
+      const paint = () => {
+        const type = diff < 0 ? 'expense' : 'income', out = type === 'expense', amt = money(Math.abs(diff), false);
+        if (side !== type) { side = type; cat = null; if (how === 'lost') how = 'count'; }
+        if (Math.abs(diff) < 0.005) { box.innerHTML = '<p class="muted small">Type the real balance. The app works out the difference.</p>'; return; }
+        const usual = usualCats(type, 5), shown = !cat || usual.includes(cat) ? usual : [cat, ...usual.slice(0, 4)];
+        const opt = (k, ic, t, d) => `<button class="adj-opt ${how === k ? 'on' : ''}" data-how="${k}" aria-pressed="${how === k}"><i>${IC(ic, 18)}</i><span><b>${t}</b><small>${d}</small></span><em></em></button>`;
+        box.innerHTML = `<div class="adj-diff"><span>${out ? 'Missing money' : 'Extra money'}</span><b class="${out ? 'exp' : 'inc'}">${out ? '−' : '+'}${amt}</b></div>
+          ${person ? '' : `<label class="lbl">What was it?</label>${opt('count', out ? 'receipt' : 'banknote', out ? 'I spent it' : 'I received it', out ? 'Counts as an expense' : 'Counts as income')}
+          ${how === 'count' ? `<div class="chip-row wrap adj-cats">${shown.map(c => `<button class="chip ${cat === c ? 'sel' : ''}" data-cat="${esc(c)}">${esc(catLabel(c))}</button>`).join('')}<button class="chip ghost" data-cat="">More ›</button></div>` : ''}
+          ${out ? opt('lost', 'search', "I don't know", 'Counts as "Forgotten spending"') : ''}
+          ${opt('fix', 'scale', 'Only fix the balance', 'Not in spending, income or budgets')}
+          ${how === 'fix' ? '' : `<button class="big-row adj-day"><i class="badge li-b">${IC('calendar', 20)}</i><span><small>Date</small>${esc(dayLabel(day))}</span><u>›</u></button>`}`}
+          <div class="adj-foot"><button class="btn primary block adj-save" ${how === 'count' && !cat ? 'disabled' : ''}>${how === 'fix' ? (old ? 'Keep as it is' : 'Fix balance') : how === 'lost' ? 'Save as forgotten spending' : !cat ? 'Pick a category' : `Save as ${type}`}</button>
+          ${old ? '<button class="link-btn danger-t adj-del">Delete adjustment</button>' : ''}</div>`;
+        $$('[data-how]', box).forEach(b => b.onclick = () => { how = b.dataset.how; paint(); });
+        $$('[data-cat]', box).forEach(b => b.onclick = () => { if (b.dataset.cat) { cat = b.dataset.cat; paint(); } else pickCategory(type, (c) => { cat = c; paint(); }); });
+        const db = box.querySelector('.adj-day'); if (db) db.onclick = () => chooseDay(day, (v) => { day = v; paint(); });
+        const del = box.querySelector('.adj-del');
+        if (del) del.onclick = async () => { await Store.deleteTx(old.id); close(); toast('Deleted'); render(); };
+        box.querySelector('.adj-save').onclick = async (e) => {
+          e.currentTarget.disabled = true;
+          if (how === 'fix' && old) return close();
+          const t = old ? { ...old } : { accountId: id, date: opts.date || today(), time: Date.now(), note: opts.note || 'Balance adjustment' };
+          if (how === 'fix') Object.assign(t, { type: 'adjust', amount: +diff.toFixed(2) });
+          else {
+            const c = how === 'lost' ? await lostCategory() : cat;
+            Object.assign(t, { type, amount: +Math.abs(diff).toFixed(2), categoryId: c, date: day });
+            const v = out && catNw(c); if (v) t.nw = v;
+          }
+          await Store.upsertTx(t); close(); render();
+          toast(how === 'fix' ? 'Balance updated' : how === 'lost' ? 'Saved as forgotten spending' : `Saved as ${type}`);
+        };
+      };
+      if (inp) {
+        inp.onfocus = () => inp.select();
+        inp.oninput = () => { const v = inp.value.replace(/,/g, '').trim(); diff = v === '' || isNaN(+v) ? 0 : Math.round((+v - bal) * 100) / 100; paint(); };
+      }
+      paint();
+    } });
+  }
+  const editAdjust = (tx) => openAdjust(tx.accountId, { tx });
 
   // ---------- sync with Money Manager ----------
   let importMode = 'merge';
