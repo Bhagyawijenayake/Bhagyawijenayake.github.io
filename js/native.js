@@ -116,7 +116,12 @@ const Native = (() => {
       return 'ok';
     } catch (e) { console.warn('reminders', e); return 'unsupported'; }
   }
-  // subscriptions: one notification at 9 AM the day before each payment (ids 9200-9299)
+  // the buttons under a bill notification
+  const billTypes = (ln) => ln.registerActionTypes({ types: [{ id: 'bill', actions: [{ id: 'paid', title: '✓ Paid' }, { id: 'later', title: 'Remind me tomorrow' }] }, { id: 'bill-low', actions: [{ id: 'paid', title: '✓ Paid' }, { id: 'move', title: 'Move money' }] }] }).catch(() => {});
+  const more = (x) => ({ ...(x.type ? { actionTypeId: x.type } : {}), ...(x.extra ? { extra: x.extra } : {}) });
+  // cb(button, extra): a bill notification or one of its buttons was tapped, also when that opened the app
+  function onBill(cb) { const ln = P('LocalNotifications'); if (ln) ln.addListener('localNotificationActionPerformed', (e) => { const x = e && e.notification && e.notification.extra; if (x && x.bill) cb(e.actionId, x); }); }
+  // bills: notifications at 9 AM on the days they asked for (ids 9200-9299)
   async function setSubs(items) {
     const ln = P('LocalNotifications'); if (!ln) return 'unsupported';
     try {
@@ -124,7 +129,8 @@ const Native = (() => {
       if (old.length) await ln.cancel({ notifications: old });
       if (!items.length) return 'off';
       if (await notifState(false) !== 'granted') return 'denied';
-      await ln.schedule({ notifications: items.map((x, i) => ({ id: 9200 + i, title: x.title, body: x.body, schedule: { at: x.at, allowWhileIdle: true },
+      await billTypes(ln);
+      await ln.schedule({ notifications: items.map((x, i) => ({ id: 9200 + i, title: x.title, body: x.body, ...more(x), schedule: { at: x.at, allowWhileIdle: true },
         isExactNotification: false, smallIcon: 'ic_stat_ledger', iconColor: '#c0603f' })) });
       return 'ok';
     } catch (e) { console.warn('subscriptions', e); return 'unsupported'; }
@@ -136,7 +142,7 @@ const Native = (() => {
       if (((await ln.getPending()).notifications || []).some(n => n.id === id)) await ln.cancel({ notifications: [{ id }] });
       if (!x || !(x.at > new Date())) return 'off';
       if (await notifState(false) !== 'granted') return 'denied';
-      await ln.schedule({ notifications: [{ id, title: x.title, body: x.body, schedule: { at: x.at, allowWhileIdle: true }, isExactNotification: false, smallIcon: 'ic_stat_ledger', iconColor: '#c0603f' }] });
+      await ln.schedule({ notifications: [{ id, title: x.title, body: x.body, ...more(x), schedule: { at: x.at, allowWhileIdle: true }, isExactNotification: false, smallIcon: 'ic_stat_ledger', iconColor: '#c0603f' }] });
       return 'ok';
     } catch (e) { console.warn('notification', e); return 'unsupported'; }
   }
@@ -158,6 +164,13 @@ const Native = (() => {
   function onSmsTap(cb) { const pn = P('PocketNative'); if (pn) pn.addListener('smsTap', cb); }
   // the phone's Back button: without a listener Capacitor only goes back in the page and never leaves the app
   function onBack(cb) { const a = P('App'); if (a) a.addListener('backButton', () => cb(() => a.exitApp())); }
+  // a friend's link opened the app: https://…/add#… or moneytalk://add?d=…
+  function onLink(cb) {
+    const a = P('App'); if (!a) return;
+    const take = (u) => { const m = /^(?:https:\/\/bhagyawijenayake\.github\.io\/add(?:\.html)?\/?#|moneytalk:\/\/add\/?\?d=)([\w-]+)$/.exec(u || ''); if (m) cb(m[1]); };
+    a.addListener('appUrlOpen', (e) => take(e && e.url));
+    if (!sessionStorage.getItem('linkSeen')) { sessionStorage.setItem('linkSeen', '1'); a.getLaunchUrl().then(r => take(r && r.url)).catch(() => {}); }   // only when the app starts, not on every reload
+  }
   function onResume(cb) { const a = P('App'); if (a) a.addListener('resume', cb); }
 
   // ---- bank SMS inbox (full version only; the Google Play version has no SMS permission) ----
@@ -195,6 +208,6 @@ const Native = (() => {
     const pn = P('PocketNative'); if (pn) pn.setBarColor({ color }).catch(() => {});
   }
 
-  return { getPic, onBack, on, ready, get info() { return info; }, saveFile, saveDoc, driveToken, driveClear, safetyCopy, lastCopy, onPause, notifState, setReminders, setSubs, setOne, testNotification,
-    shareText: (text) => P('Share').share({ text }), onShared, onSmsTap, onResume, askSms, smsHealth, openPhone, readSms, statusBar, checkUpdate, installUpdate };
+  return { getPic, onBack, on, ready, get info() { return info; }, saveFile, saveDoc, driveToken, driveClear, safetyCopy, lastCopy, onPause, notifState, setReminders, setSubs, setOne, onBill, testNotification,
+    shareText: (text) => P('Share').share({ text }), onShared, onLink, onSmsTap, onResume, askSms, smsHealth, openPhone, readSms, statusBar, checkUpdate, installUpdate };
 })();

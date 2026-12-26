@@ -1,8 +1,26 @@
-[{
-      "relation": ["delegate_permission/common.handle_all_urls"],
-      "target": {
-        "namespace": "android_app",
-        "package_name": "com.pocketledger.app",
-        "sha256_cert_fingerprints": ["01:99:88:BB:B2:F1:B2:C8:46:F9:52:A4:CA:29:B5:42:8D:C6:64:08:FB:52:ED:E0:EB:E9:AF:0B:12:1A:59:EA"]
-      }
-    }]
+[
+  {
+    "relation": [
+      "delegate_permission/common.handle_all_urls"
+    ],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.pocketledger.app",
+      "sha256_cert_fingerprints": [
+        "01:99:88:BB:B2:F1:B2:C8:46:F9:52:A4:CA:29:B5:42:8D:C6:64:08:FB:52:ED:E0:EB:E9:AF:0B:12:1A:59:EA"
+      ]
+    }
+  },
+  {
+    "relation": [
+      "delegate_permission/common.handle_all_urls"
+    ],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.pocketledger.app.test",
+      "sha256_cert_fingerprints": [
+        "82:C0:28:EF:7D:E0:D2:7D:18:0F:F4:89:A3:D4:49:06:85:2D:EA:C3:FF:0C:11:28:56:34:91:FF:D2:E9:DF:D2"
+      ]
+    }
+  }
+]

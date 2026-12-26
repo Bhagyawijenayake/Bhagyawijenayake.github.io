@@ -144,7 +144,7 @@ const Store = (() => {
       const i = data.txs.findIndex(t => t.id === tx.id);
       if (i >= 0) {
         const old = data.txs[i];
-        for (const k of ['mmUid', 'mmInUid', 'mmPair']) if (old[k] && !(k in tx)) tx[k] = old[k];
+        for (const k of ['mmUid', 'mmInUid', 'mmPair', 'sh', 'shT']) if (old[k] && !(k in tx)) tx[k] = old[k];
         data.txs[i] = tx;
       } else data.txs.push(tx);
     }
@@ -160,6 +160,7 @@ const Store = (() => {
     const fee = t && t.type === 'transfer' && feeTx(t);
     if (fee && fee.id !== id) dropTx(fee.id);
     if (t && t.split) data.txs.filter(x => x.splitOf === id).forEach(x => dropTx(x.id));   // the friends' parts of a shared payment
+    if (t && t.sh) data.settings.shSkip = [...(data.settings.shSkip || []), t.sh].slice(-200);   // deleted here: the friend's next link does not tick it again
     if (t && t.mmUid) {   // remember, so sync removes it in Money Manager too
       (data.mmDeleted = data.mmDeleted || []).push(t.mmUid);
       data.settings.lastDelete = Date.now();
