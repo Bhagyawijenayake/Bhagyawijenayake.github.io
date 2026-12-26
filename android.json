@@ -1,8 +1,8 @@
 {
   "test": {
-    "versionCode": 73,
-    "versionName": "73",
-    "url": "https://github.com/Bhagyawijenayake/Bhagyawijenayake.github.io/releases/download/android-v73/Pocket-Ledger-TEST.apk",
-    "notes": "Make a budget in one tap: the app fills it in from your last 3 months and you check it. Adjust balance now asks what the missing or extra money was, so it can count as an expense or income, or as forgotten spending if you don't know."
+    "versionCode": 74,
+    "versionName": "74",
+    "url": "https://github.com/Bhagyawijenayake/Bhagyawijenayake.github.io/releases/download/android-v74/Pocket-Ledger-TEST.apk",
+    "notes": "Bills: see what is due, get reminders and mark bills paid. Easier start for new people. Send a loan or split to a friend on WhatsApp, and they add it in one tap."
   }
 }
