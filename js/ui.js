@@ -31,7 +31,7 @@ const UI = (() => {
     const m = String(name || '').match(/^(\p{Extended_Pictographic}(?:️|‍\p{Extended_Pictographic}|\p{Emoji_Modifier})*)\s*(.*)$/u);
     return m ? { emoji: m[1], label: m[2] || m[1] } : { emoji: null, label: name || '' };
   }
-  const PALETTE = ['#ff7a59', '#ffb547', '#f7e04b', '#9be15d', '#3ddc97', '#2ec5d3', '#4c9bff', '#8b7bff', '#d77bff', '#ff6fae', '#a7a9b4'];
+  const PALETTE = ['#6a4be0', '#ff9466', '#f2b63d', '#27a982', '#4b9fe8', '#dc6fb2', '#a493f2', '#83cdbf', '#c98a5e', '#7f8bd6', '#b3adc4'];
   const colorFor = (i) => PALETTE[i % PALETTE.length];
 
   // ---- toast ----

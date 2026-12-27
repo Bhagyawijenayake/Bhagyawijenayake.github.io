@@ -1,7 +1,7 @@
 // Main app: screens (Home / Stats / Accounts / More) and the transaction editor.
 (() => {
   const { esc, $, $$, money, short, MONTHS, pad, isoDate, today, parseDate, dayLabel, splitEmoji, colorFor, toast, sheet } = UI;
-  const APP_VERSION = 74;   // bump together with CACHE in sw.js
+  const APP_VERSION = 75;   // bump together with CACHE in sw.js
   const now = new Date();
   const S = {
     tab: 'trans', y: now.getFullYear(), m: now.getMonth(),
@@ -348,11 +348,12 @@
     return out;
   }
   // the friend gave you the money back (or you gave it): a normal transfer, so it is not income or spending
-  function openSettle(id) {
-    const a = Store.account(id), bal = cents(Store.balances()[id] || 0), got = bal > 0, all = Math.abs(bal), accs = homeAccs(), last = localStorage.getItem('lastSettle');
-    let acc = (accs.find(x => x.id === last) || accs.find(x => /cash|wallet/i.test(x.name)) || accs[0] || {}).id, part = false;
+  // back = money marked as lost that came after all: it is owed again, and its expense goes away when this is saved
+  function openSettle(id, back = 0) {
+    const a = Store.account(id), bal = cents((Store.balances()[id] || 0) + back), got = bal > 0, all = Math.abs(bal), accs = homeAccs(), last = localStorage.getItem('lastSettle');
+    let acc = (accs.find(x => x.id === last) || accs.find(x => /cash|wallet/i.test(x.name)) || accs[0] || {}).id, part = back > 0 && back < all;
     sheet(`<div class="sheet-body settle"><h3>🤝 ${got ? `${esc(accLabel(a))} gave you` : `You gave ${esc(accLabel(a))}`}</h3><div id="st-box"></div><button class="save-big" data-a="ok">✓ Save</button></div>`, { onMount: (el, close) => {
-      const box = el.querySelector('#st-box'); let v = all, busy = false;
+      const box = el.querySelector('#st-box'); let v = part ? back : all, busy = false;
       const sum = () => { const r = cents(all - v); box.querySelector('#st-sum').innerHTML = !(v > 0) || r < 0 ? `<div class="sp-sum bad">Type an amount up to ${money(all)}</div>` : `<div class="sp-sum">✓ ${esc(accLabel(a))}: ${r ? `<b>${money(r)}</b> still open` : 'settled'}<br>✓ Not counted as ${got ? 'income' : 'spending'}</div>`; };
       const paint = () => {
         box.innerHTML = `<div class="seg sp-seg"><button data-p="" class="${part ? '' : 'on'}">All · ${money(all, false)}</button><button data-p="1" class="${part ? 'on' : ''}">Only a part</button></div>
@@ -367,9 +368,60 @@
         if (busy) return; if (!acc) return toast('Add an account first'); if (!(v > 0) || v > all + 0.004) return toast('Check the amount');
         busy = true; localStorage.setItem('lastSettle', acc);
         const t = { type: 'transfer', amount: v, date: today(), time: Date.now(), note: 'Settled', accountId: got ? id : acc, toAccountId: got ? acc : id }; await Store.upsertTx(t);
+        if (back) for (const x of lostList(id)) await Store.deleteTx(x.id);
         close(); render(); setTimeout(() => offerShare(t), 700); toast(v >= all ? `🎉 Settled with ${accLabel(a)}` : `Saved · ${money(cents(all - v))} still open`);
       };
       paint();
+    } });
+  }
+  // money a person will not pay back: an expense paid from their account, in its own category (made the first time it is needed)
+  const LOST = /lost loans/i;
+  const isLost = (t) => t.type === 'expense' && !!t.lost && isPerson(Store.account(t.accountId));
+  const lostList = (id) => D().txs.filter(t => isLost(t) && t.accountId === id);
+  const lostOf = (id) => cents(lostList(id).reduce((s, t) => s + t.amount, 0));
+  async function loanLostCategory() {
+    const find = () => D().categories.find(c => c.type === 'expense' && !c.deleted && LOST.test(c.name));
+    if (!find()) await Store.upsertCategory({ name: '💔 Lost loans', type: 'expense', parentId: null });
+    return find().id;
+  }
+  function openLost(id) {
+    const a = Store.account(id), all = cents(Store.balances()[id] || 0), nm = accLabel(a);
+    let part = false, v = all, cat = null, day = today(), busy = false;
+    sheet(`<div class="sheet-body settle"><h3>💔 ${esc(nm)} won't pay back</h3><p class="muted small">${esc(nm)} owes you ${money(all)}</p><div id="lo-box"></div><button class="save-big" data-a="ok">Save as expense</button></div>`, { onMount: (el, close) => {
+      const box = el.querySelector('#lo-box');
+      const sum = () => { const r = cents(all - v); box.querySelector('#lo-sum').innerHTML = !(v > 0) || r < 0 ? `<div class="sp-sum bad">Type an amount up to ${money(all)}</div>` : `<div class="sp-sum">✓ Your spending: <b>+${money(v)}</b><br>✓ ${esc(nm)}: ${r ? `still owes you <b>${money(r)}</b>` : 'nothing left to pay'}</div>`; };
+      const paint = () => {
+        box.innerHTML = `<div class="seg sp-seg"><button data-p="" class="${part ? '' : 'on'}">All · ${money(all, false)}</button><button data-p="1" class="${part ? 'on' : ''}">Only a part</button></div>
+          ${part ? `<input class="input st-in" inputmode="decimal" autocomplete="off" placeholder="How much is lost?" value="${v || ''}">` : ''}
+          <p class="add-h">Category</p><button class="big-row" data-a="cat"><i class="badge li-b">${cat ? esc(splitEmoji(Store.category(cat).name).emoji || '🏷') : '💔'}</i><span>${cat ? esc(splitEmoji(Store.category(cat).name).label) : 'Lost loans<small>Added by the app</small>'}</span><em>Change ›</em></button>
+          <button class="big-row" data-a="day"><i class="badge li-b">${IC('calendar', 20)}</i><span><small>Date</small>${esc(dayLabel(day))}</span><u>›</u></button><div id="lo-sum"></div>`;
+        $$('[data-p]', box).forEach(b => b.onclick = () => { part = !!b.dataset.p; v = part ? 0 : all; paint(); const i = box.querySelector('.st-in'); if (i) i.focus(); });
+        box.querySelector('[data-a=cat]').onclick = () => pickCategory('expense', (c) => { cat = c; paint(); });
+        box.querySelector('[data-a=day]').onclick = () => chooseDay(day, (x) => { day = x; paint(); });
+        const i = box.querySelector('.st-in'); if (i) i.oninput = () => { v = cents(parseFloat(i.value.replace(/,/g, '')) || 0); sum(); };
+        sum();
+      };
+      el.querySelector('[data-a=ok]').onclick = async () => {
+        if (busy) return; if (!(v > 0) || v > all + 0.004) return toast('Check the amount');
+        busy = true; const c = cat || await loanLostCategory();
+        await Store.upsertTx({ type: 'expense', amount: v, accountId: id, categoryId: c, date: day, time: Date.now(), note: `${nm} didn't pay back`, lost: true });
+        close(); render(); toast('Saved as an expense');
+      };
+      paint();
+    } });
+  }
+  // they paid after all: the expense goes away, then the normal "gave you" screen
+  function openLostBack(id) {
+    const nm = accLabel(Store.account(id)), v = lostOf(id), there = (Store.balances()[id] || 0) + v < 0.005;   // there: the payment was already added by hand or by a link
+    sheet(`<div class="sheet-body settle"><h3>🎉 ${esc(nm)} paid after all?</h3><p class="muted small">Take ${money(v)} out of your spending</p>
+      <div class="sp-sum">✓ The ${money(v)} expense is removed<br>✓ ${there ? `The payment is already in ${esc(nm)}'s account` : 'Next: choose where the money came'}</div><button class="save-big" data-a="ok">Yes, ${esc(nm)} paid</button><div class="sh-links"><button class="link-btn" data-a="no">Not yet</button></div></div>`, { onMount: (el, close) => {
+      let busy = false; el.querySelector('[data-a=no]').onclick = close;
+      el.querySelector('[data-a=ok]').onclick = async () => {
+        if (busy) return; busy = true;
+        if (!there) { close(); return setTimeout(() => openSettle(id, v), 240); }
+        for (const t of lostList(id)) await Store.deleteTx(t.id);
+        close(); render(); toast('Taken out of your spending');
+      };
     } });
   }
   // a ready text; you choose where it goes
@@ -389,7 +441,7 @@
   const shPart = (t, id) => Store.effect(t, id) ? t : splitParts(t).find(p => p.toAccountId === id) || null;
   // what goes in the link: this entry first, then what is still open from before (a link the friend missed is repaired by the next one)
   function shEntries(id, main) {
-    const l = D().txs.filter(t => Store.effect(t, id)).sort((a, b) => sortTx(b, a)); let run = 0, from = 0;
+    const l = D().txs.filter(t => Store.effect(t, id) && !isLost(t)).sort((a, b) => sortTx(b, a)); let run = 0, from = 0;
     const before = new Map(); l.forEach((t, i) => { before.set(t, run); run = cents(run + Store.effect(t, id)); if (Math.abs(run) < 0.005 && t !== main && !(main && i > l.indexOf(main))) from = i + 1; });
     const open = l.slice(from).filter(t => t !== main && t.type !== 'adjust').reverse();
     return [...(main ? [main] : []), ...open].slice(0, 6).map(t => {
@@ -403,7 +455,7 @@
     if (!st.shareId) { st.shareId = Share.rid(); dirty = true; }
     for (const e of list) if (!e.t.sh) { e.t.sh = Share.rid(); dirty = true; }
     if (dirty) await Store.save();
-    return Share.url({ id: st.shareId, name: st.shareName, cur: st.currency, bal: cents(Store.balances()[id] || 0), at: Date.now(), list: list.map(e => ({ ...e, sh: e.t.sh })) });
+    return Share.url({ id: st.shareId, name: st.shareName, cur: st.currency, bal: cents((Store.balances()[id] || 0) + lostOf(id)), at: Date.now(), list: list.map(e => ({ ...e, sh: e.t.sh })) });
   }
   function shText(id, e) {
     const a = Store.account(id), bal = cents(Store.balances()[id] || 0), day = e.date === today() ? 'today' : 'on ' + dm(e.date), of = e.note ? ' for ' + e.note : '';
@@ -422,6 +474,7 @@
   const shShared = (out, old) => { const now = [D().txs.find(t => t.id === out.id) || out, ...splitParts(out)]; return now.some(t => t.sh && old.some(o => o.id === t.id && cents(o.amount) !== cents(t.amount))); };
   // after Save: "Tell Sam?"
   function offerShare(t, edited) {
+    if (isLost(t)) return;   // money given up is private: the friend is never told
     const ids = shPeople(t).filter(id => !Store.account(id).shareOff); if (!ids.length) return;
     if (ids.length === 1) return openShareSend(ids[0], t, { edited });
     const sent = new Set();
@@ -568,7 +621,8 @@
         if (move.length) localStorage.setItem('lastSettle', wallet);
         close(); render();
         const me = cents(Store.balances()[acc] || 0), them = -L.bal, newest = L.at >= (Store.account(acc).shLast || 0);
-        if (newest && L.cur === D().settings.currency && Math.abs(me - them) > 0.99) return setTimeout(() => openShareDiff(L, acc, me, them), 260);
+        const full = cents(me + lostOf(acc));   // money I gave up is still open in the friend's app
+        if (newest && L.cur === D().settings.currency && Math.abs(full - them) > 0.99) return setTimeout(() => openShareDiff(L, acc, full, them), 260);
         toast((a.length ? 'Added ✓ ' : 'OK ✓ ') + (Math.abs(me) < 0.005 ? 'All settled' : `${shWord(me, mine())} ${plain(me)}`));
       };
     } });
@@ -2000,7 +2054,7 @@
       const e = budLabel(c), tag = tap ? 'button' : 'div', f = tap ? (n) => m0(Math.round(n)) : (n) => money(n, false);
       return { p, s, html: `<${tag} class="bud-row ${st}"${tap ? ` data-one="${esc(c.id)}"` : ''}><span class="bud-e">${esc(e.e)}</span><div class="bud-mid"><div class="bud-top"><b>${esc(e.n)}</b>
         <small>${st === 'over' ? `over by ${f(s - b)}` : `${f(b - s)} left`}${tap ? ' ›' : ''}</small></div>
-        <div class="bud-bar"><i style="width:${Math.min(100, p)}%"></i></div><small class="bud-sub">${f(s)} of ${f(b)}</small></div></${tag}>` };
+        <div class="bud-bar">${p > 100 ? `<i style="width:${10000 / p}%"></i><u style="width:${100 - 10000 / p}%"></u>` : `<i style="width:${p}%"></i>`}</div><small class="bud-sub">${f(s)} of ${f(b)}</small></div></${tag}>` };
     }).sort((a, b) => b.p - a.p);
   }
   function budgetsCard() {
@@ -2448,6 +2502,15 @@
     const parts = [over ? `<b class="exp">${over} over</b>` : '', near ? `<b class="warn">${near} close</b>` : '', ok ? `${ok} on track` : ''].filter(Boolean);
     return `<button class="bud-line ${over ? 'over' : near ? 'near' : ''}" id="bud-view">🎯 <span>Budgets · ${parts.join(' · ')}</span><i>›</i></button>`;
   }
+  // up to 5 budgets as rings, the fullest first. Orange from 80%, red when over
+  function budgetRings() {
+    const spent = spentByTop(...curMonth()), all = budgetCats().map(c => { const s = spent.get(c.id) || 0, b = +c.budget; return { c, s, b, p: s / b }; }).sort((x, y) => y.p - x.p);
+    if (!all.length) return '';
+    const over = all.filter(x => x.p >= 1).length, C = 2 * Math.PI * 25;
+    return `<div class="home-lbl"><span>Budgets${over ? ` <i class="bg-over">${over} over</i>` : ''}</span> <button id="bud-view">See all</button></div>
+      <div class="bg-row">${all.slice(0, 5).map(x => { const e = budLabel(x.c), st = x.p >= 1 ? 'over' : x.p >= .8 ? 'near' : 'ok';
+        return `<button class="bg-r ${st}" data-ring="${esc(x.c.id)}" data-st="${st}"><span class="bg-c"><svg viewBox="0 0 60 60"><circle cx="30" cy="30" r="25"/><circle class="v" cx="30" cy="30" r="25" stroke-dasharray="${C}" stroke-dashoffset="${C * (1 - Math.min(1, x.p))}"/></svg><em>${esc(e.e)}</em>${st === 'over' ? '<u>!</u>' : ''}</span><b>${esc(e.n)}</b><small>${st === 'over' ? short(x.s - x.b) + ' over' : short(x.b - x.s) + ' left'}</small></button>`; }).join('')}</div>`;
+  }
   function openBudgetView() {
     sheet(`<div class="sheet-body">${budgetsCard()}<div class="row-btns"><button class="btn ghost" id="bv-edit">Edit budgets</button><button class="btn primary" data-a="ok">Done</button></div></div>`,
       { onMount: (el, close) => {
@@ -2743,18 +2806,20 @@ ${facts.text}` }] }],
   function viewHome() {
     const s = monthLeft(), todo = todoList().filter(x => !x.soft).length, bal = Store.balances(), accs = homeAccs(), nx = subNext()[0], latest = newest().filter(t => t.note !== OPENING).slice(0, 4), d = s.was - s.sofar;
     const cmp = !s.was ? '' : Math.abs(d) < 1 ? ' · same as last month by today' : ` · <b class="${d > 0 ? 'inc' : 'exp'}">${money(Math.abs(d), false)} ${d > 0 ? 'less' : 'more'}</b> than last month by today`;
-    const big = !s.inc ? [money(s.exp, false), 'spent this month', ''] : s.left >= 0 ? [money(s.left, false), 'left this month', 'ok'] : [money(-s.left, false), 'over your plan this month', 'bad'];
+    const near = s.inc && s.left >= 0 && s.left < s.inc * 0.1;
+    const big = !s.inc ? [money(s.exp, false), 'spent this month', ''] : s.left >= 0 ? [money(s.left, false), near ? 'left this month. Go slow!' : 'left this month', near ? 'near' : 'ok'] : [money(-s.left, false), 'over your plan this month', 'bad']; const used = s.inc ? Math.max(0, Math.min(100, (s.inc - s.left) / s.inc * 100)) : 0;
     const no = (a) => lastNo(a) && !a.name.includes(lastNo(a)) ? '•• ' + lastNo(a) : ((D().groups.find(g => g.id === a.groupId) || {}).name || '').replace(/^accounts?$/i, '');
     const [cy, cm] = curMonth(), own = ownMonth(), open = D().settings.monthOpen === monthKey(...monthOf(cy, cm, -1)), gone = daysFrom(mStart(cy, cm), today()), to = daysFrom(today(), mEnd(cy, cm)) + 1;
     if (own && s.inc && s.left >= 0) big[1] = open ? 'left until your salary comes' : 'left until salary day';
     const head = `<header class="top"><button class="top-mo" id="home-mo"><h1>${MONTH_FULL[cm]}<span class="mo-dd">${IC('chevron-down', 20)}</span></h1>${oddMonth(cy, cm) ? `<small>${range(cy, cm)}</small>` : ''}</button>
         <span class="top-r">${bakLine()}<button class="ask-pill" id="ask-open" aria-label="Ask about your money">${IC('sparkles', 16)}Ask</button><button class="icon-btn bell" id="bell" aria-label="To do${todo ? ', ' + todo : ''}">${IC('bell', 20)}${todo ? `<i>${todo}</i>` : ''}</button></span></header>`;
-    const heroHtml = `<div class="home-hero ${big[2]}"><button class="hh-main" id="left-open"><b class="hh-big">${big[0]}</b><span>${big[1]}</span><span class="hh-io"><em><i>Income</i><b class="inc">${money(s.inc, false)}</b></em><em><i>Expense</i><b class="exp">${money(s.exp, false)}</b></em></span>${cmp || !s.inc ? `<small>${s.inc ? cmp.replace(/^ · /, '') : `Add your income to see what is left${cmp}`}</small>` : ''}${own ? `<em class="hh-bar"><i style="width:${Math.round(gone / (gone + to) * 100)}%"></i></em><small>${open ? 'Waiting for your salary' : `${to} day${to === 1 ? '' : 's'} left`}</small>` : ''}</button>
+    const heroHtml = `<div class="home-hero ${big[2]}" data-state="${big[2]}"><i class="hh-wash"></i><button class="hh-main" id="left-open"><b class="hh-big" data-roll="hero" data-v="${big[0].replace(/,/g, '')}">${big[0]}</b><span>${big[2] === 'bad' ? IC('triangle-alert', 16) + ' ' : ''}${big[1]}</span>${s.inc ? `<em class="hh-pace"><i style="width:${used}%"></i></em>` : ''}<span class="hh-io"><em><i>Income</i><b data-roll="inc" data-v="${s.inc}">${money(s.inc, false)}</b></em><em><i>Expense</i><b data-roll="exp" data-v="${s.exp}">${money(s.exp, false)}</b></em></span>${cmp || !s.inc ? `<small>${s.inc ? cmp.replace(/^ · /, '') : `Add your income to see what is left${cmp}`}</small>` : ''}${own ? `<em class="hh-bar"><i style="width:${Math.round(gone / (gone + to) * 100)}%"></i></em><small>${open ? 'Waiting for your salary' : `${to} day${to === 1 ? '' : 's'} left`}</small>` : ''}</button>
         ${nx && nx.n <= 31 ? `<button class="hh-next" id="next-sub">${subIcon(nx.s)}<span><b>${esc(nx.s.name)}</b> ${money(nx.s.amount, false)}</span><small>${nx.n < 0 ? 'was due ' : ''}${subWhen(nx.n)}</small></button>` : ''}</div>${finishCard()}`;
     const vp = vPending();
     const B = {
       hero: heroHtml,
       tip: tipCard(),
+      buds: budgetRings(),
       accs: accs.length ? `<div class="home-lbl">Accounts <button id="accs-all">See all</button></div>
       <div class="home-accs">${accs.map(a => `<button class="home-acc" data-hacc="${esc(a.id)}"><span>${accBadge(a)}<span>${esc(splitEmoji(a.name).emoji ? splitEmoji(a.name).label : a.name)}<small>${esc(no(a))}</small></span></span><b class="${(bal[a.id] || 0) < 0 ? 'exp' : ''}">${money(bal[a.id] || 0, false)}</b></button>`).join('')}</div>` : '',
       latest: `<div class="home-lbl">Latest <button id="list-all">See all</button></div>
@@ -2765,8 +2830,8 @@ ${facts.text}` }] }],
       + homeOrder().map(k => B[k] ? `<div class="hblk" data-blk="${k}">${B[k]}</div>` : '').join('');
   }
   // ---------- HOME BLOCKS: hold any block to change their order ----------
-  const HOME_BLOCKS = { hero: ['wallet', 'Top card', 'Left this month and the next bill'], tip: ['lightbulb', 'Tip of the day', 'One Gemini tip'], accs: ['landmark', 'Accounts', 'Your accounts, side by side'], latest: ['list', 'Latest entries', 'Your 4 newest entries'], cards: ['pin', 'Your cards', 'Week check-in and pinned questions'] };
-  const homeOrder = () => { let l = []; try { l = JSON.parse(localStorage.getItem('homeOrder') || '[]'); } catch (e) { l = []; } l = l.filter(k => HOME_BLOCKS[k]); for (const k of Object.keys(HOME_BLOCKS)) if (!l.includes(k)) l.push(k); return l; };
+  const HOME_BLOCKS = { hero: ['wallet', 'Top card', 'Left this month and the next bill'], tip: ['lightbulb', 'Tip of the day', 'One Gemini tip'], buds: ['target', 'Budgets', 'Turns red when you go over'], latest: ['list', 'Latest entries', 'Your 4 newest entries'], accs: ['landmark', 'Accounts', 'Your accounts, side by side'], cards: ['pin', 'Your cards', 'Week check-in and pinned questions'] };
+  const homeOrder = () => { let l = []; try { l = JSON.parse(localStorage.getItem('homeOrder') || '[]'); } catch (e) { l = []; } l = l.filter(k => HOME_BLOCKS[k]); if (l.length && !l.includes('buds')) l.splice(Math.max(l.indexOf('hero'), l.indexOf('tip')) + 1, 0, 'buds'); for (const k of Object.keys(HOME_BLOCKS)) if (!l.includes(k)) l.push(k); return l; };
   function arrangeHome() {
     sheet(`<div class="sheet-body arr"><div class="vo-head"><h3>Arrange Home</h3><button class="add-x" data-a="ok" aria-label="Done">${IC('x', 20)}</button></div>
       <p class="muted small">Drag a block by its handle to move it.</p><div class="arr-list" id="arr"></div>
@@ -2837,6 +2902,7 @@ ${facts.text}` }] }],
     Native.setOne(9300, { at: d, title: 'Your week in MoneyTalk 📊', body: same && w.now ? `${money(w.now)} spent this week · ${weekLine(w).replace(' by today', '')}` : 'Tap to see how your week went' });
   }
   function bindHome(root) {
+    { const bv = $('#bud-view', root); if (bv) bv.onclick = openBudgetView; $$('[data-ring]', root).forEach(b => b.onclick = openBudgetView); }
     bindTxRows(root);
     const on = (id, fn) => { const b = $(id, root); if (b) b.onclick = fn; };
     on('#bell', () => goPage('todo')); on('#ask-open', () => openAsk()); on('#bak-line', () => bakWaits() ? driveBackup(false) : openDrivePage()); on('#left-open', openLeft); on('#home-mo', () => openMyMonths()); on('#next-sub', openSubs);
@@ -3149,7 +3215,7 @@ ${facts.text}` }] }],
         const canDrill = !S.statsParent && D().categories.some(c => c.parentId === it.key);
         return `<button class="stat-row" data-cat="${esc(it.key)}" ${canDrill ? '' : 'data-nodrill="1"'}>
           <span class="pct" style="background:${it.color}">${pct.toFixed(0)}%</span>
-          <span class="stat-name"><span class="stat-title">${Icons.tile(Icons.forName(it.name, type), 'sm', 17, splitEmoji(it.name).emoji)}${esc(splitEmoji(it.name).label)}</span><small>${it.count} transaction${it.count > 1 ? 's' : ''}</small>
+          <span class="stat-name"><span class="stat-title">${Icons.tile(Icons.forName(it.name, type), 'sm', 17, splitEmoji(it.name).emoji)}${esc(splitEmoji(it.name).label)}</span><small>${it.count} transaction${it.count > 1 ? 's' : ''}${(() => { const c = !yearOnly && type === 'expense' && !S.statsParent && Store.category(it.key); return c && +c.budget && it.value > +c.budget ? ` · <b class="st-over">${short(it.value - c.budget)} over budget</b>` : ''; })()}</small>
             <span class="stat-bar"><i style="width:${pct}%;background:${it.color}"></i></span></span>
           <span class="stat-amt">${money(it.value, false)}${canDrill || (!yearOnly && it.key !== '_none') ? ' ›' : ''}</span></button>`;
       }).join('') || '<p class="empty-msg">Nothing here for this period.</p>'}</div>
@@ -3475,12 +3541,13 @@ ${facts.text}` }] }],
     const oweTxt = !isPerson(a) ? '' : bal > 0.004 ? `<p class="inc">${esc(a.name)} owes you ${money(bal)}</p>` : bal < -0.004 ? `<p class="exp">You owe ${esc(a.name)} ${money(-bal)}</p>` : '<p class="muted">All settled ✓</p>';
     sheet(`<div class="sheet-body">${accCard(a, bal)}${oweTxt}${(() => { const x = balDiff(id); return !x ? '' : Math.abs(x.diff) < 1 ? `<p class="muted small">✅ Matches the bank SMS of ${esc(dayLabel(x.day))}</p>` : `<button class="link-btn" data-a="bal">⚖️ ${money(Math.abs(x.diff), false)} different from the bank SMS ›</button>`; })()}
       ${isPerson(a) && Math.abs(bal) > 0.004 ? '<div class="fr-go"><button class="btn primary" data-a="settle">✓ Settle up</button><button class="btn" data-a="msg">💬 Message</button></div>' : ''}
-      <div class="chip-row wrap">${isPerson(a) ? `<button class="chip" data-a="remind">${IC('bell', 15)} ${friendDays(a) ? { 7: '1 week', 14: '2 weeks', 30: '1 month' }[friendDays(a)] || friendDays(a) + ' days' : 'Off'}</button>` : ''}<button class="chip" data-a="adjust">${IC('scale', 15)} Adjust balance</button><button class="chip" data-a="edit">${IC('pencil', 15)} Edit</button>
+      ${lostOf(id) ? `<button class="big-row lost-row" data-a="lostback"><i class="badge li-b">💔</i><span>Lost loans ${money(lostOf(id), false)}<small>Did ${esc(accLabel(a))} pay after all?</small></span><u>›</u></button>` : ''}
+      <div class="chip-row wrap">${isPerson(a) ? `<button class="chip" data-a="remind">${IC('bell', 15)} ${friendDays(a) ? { 7: '1 week', 14: '2 weeks', 30: '1 month' }[friendDays(a)] || friendDays(a) + ' days' : 'Off'}</button>` : ''}${isPerson(a) && bal > 0.004 ? `<button class="chip" data-a="lost">💔 Won't pay back</button>` : ''}<button class="chip" data-a="adjust">${IC('scale', 15)} Adjust balance</button><button class="chip" data-a="edit">${IC('pencil', 15)} Edit</button>
       <button class="chip" data-a="add">${IC('plus', 15)} Add here</button></div></div>
       <div class="list sheet-list">${rows || '<p class="empty-msg">No transactions</p>'}</div>`, { full: true, onMount: (el, close) => {
         const later = (fn) => { close(); setTimeout(fn, 230); };
         $$('[data-tx]', el).forEach(b => b.onclick = () => later(() => openEditor(D().txs.find(t => t.id === b.dataset.tx))));
-        for (const [k, fn] of [['settle', openSettle], ['msg', openFriendMsg], ['remind', openRemind]]) { const b = el.querySelector(`[data-a=${k}]`); if (b) b.onclick = () => later(() => fn(id)); }
+        for (const [k, fn] of [['settle', openSettle], ['msg', openFriendMsg], ['remind', openRemind], ['lost', openLost], ['lostback', openLostBack]]) { const b = el.querySelector(`[data-a=${k}]`); if (b) b.onclick = () => later(() => fn(id)); }
         const bb = el.querySelector('[data-a=bal]'); if (bb) bb.onclick = () => later(() => openBal(id));
         el.querySelector('[data-a=edit]').onclick = () => later(() => editAccount(id));
         el.querySelector('[data-a=add]').onclick = () => later(() => openEditor(null, null, id));
@@ -3865,8 +3932,8 @@ ${facts.text}` }] }],
     const pref = localStorage.getItem('theme') || 'light';
     const t = pref === 'auto' ? (darkQ && darkQ.matches ? 'dark' : 'light') : pref;
     document.documentElement.dataset.theme = t;
-    const m = document.querySelector('meta[name=theme-color]'); if (m) m.content = t === 'dark' ? '#191513' : '#f5eee6';
-    if (Native.on) Native.statusBar(t === 'dark', t === 'dark' ? '#191513' : '#f5eee6');
+    const m = document.querySelector('meta[name=theme-color]'); if (m) m.content = t === 'dark' ? '#131020' : '#f4f2fa';
+    if (Native.on) Native.statusBar(t === 'dark', t === 'dark' ? '#131020' : '#f4f2fa');
   }
   applyTheme();
   // Android: the file is saved on the phone first; sending it somewhere is a choice, not the only way
@@ -4198,9 +4265,9 @@ kind, one of:
 - lend: they lent money to a person ("Nimal ta 3000 ණයට දුන්නා", "lent Nimal 3000").
 - borrow: a person lent money to them ("Nimal මට 5000ක් ණයට දුන්නා").
 - paid_back_to_me: a person paid back money they owed them ("Kasun 2000 return kala", "Kasun 2000 ආපහු දුන්නා").
-- i_paid_back: they paid back money they owed a person ("Tharindu ta 500 dunna" after Tharindu paid for them, "paid Tharindu back").
-- paid_for_me: someone else paid for something of theirs, and they will pay that person later. "mama tharindu ta 500k denna tiyenawa transport walata, office wage ewa" = Tharindu paid 500 for their transport (office), they owe Tharindu: kind paid_for_me, person Tharindu, the category of what was bought (Transport), note "office".
-person: the person's name for lend, borrow, paid_back_to_me, i_paid_back and paid_for_me, in English letters (තරිඳු → Tharindu). Else "".
+- i_paid_back: they paid back money they owed a person ("Kasun ta 500 dunna" after Kasun paid for them, "paid Kasun back").
+- paid_for_me: someone else paid for something of theirs, and they will pay that person later. "mama kasun ta 500k denna tiyenawa transport walata, office wage ewa" = Kasun paid 500 for their transport (office), they owe Kasun: kind paid_for_me, person Kasun, the category of what was bought (Transport), note "office".
+person: the person's name for lend, borrow, paid_back_to_me, i_paid_back and paid_for_me, in English letters (කසුන් → Kasun). Else "".
 accountId: only if they said which of THEIR accounts was used ("cash වලින්", "card එකෙන්", "ComBank එකෙන්", "from Sampath"). For lend and i_paid_back it is where the money left; for income, borrow and paid_back_to_me where it went in. Else "". Never guess.
 A shop, app or company (Keells, Cargills, Arpico, Food City, PickMe, Uber, Daraz, Dialog) is NOT an account, even with "එකෙන්": put it in shop. "Keells එකෙන් 2500ක බඩු ගත්තා" = shop "Keells", note "බඩු".
 toAccountId: only for transfer: the account the money went to. Only an account whose name they really said. When they send money to a person ("Nimalta 5000 transfer kala"), write the person's name in person, exactly as said, and leave toAccountId "" unless that person's account name clearly matches. Never pick a different person.
@@ -4787,7 +4854,7 @@ what, one of:
 - spent: money they spent ("kiyada giye", "කීයද ගියේ"). The usual one.
 - earned: money that came in, like salary.
 - owe: how much people owe them or they owe people ("Nimal mata kiyada denna thiyenne", "who owes me", "mama kaatada naya").
-- remind: they want a message to remind a person to pay back ("Nera ta remind karanna message ekak", "write a reminder to Kasun").
+- remind: they want a message to remind a person to pay back ("Amal ta remind karanna message ekak", "write a reminder to Kasun").
 - biggest: their biggest expenses.
 - count: how many times.
 - top: their top shops or categories ("top 5 shops", "wadiyenma viyadam karapu").
@@ -5260,6 +5327,8 @@ ${audio ? 'Their voice recording is attached.' : 'Question: ' + question}`;
         if (editing && !dup) for (const k of ['shop', 'fx', 'ref']) if (st[k]) out[k] = st[k];   // from a bank SMS
         if (draft && draft.ref && !editing && out.type === 'expense') out.ref = draft.ref;
         if (dup) out.date = today();
+        if (tx && !dup && isLost(tx) && out.type === 'expense' && out.accountId === tx.accountId) out.lost = true;   // still money this person won't pay back
+
         const savedBefore = savedIn(D().txs.filter(t => inPeriod(t, S.y, S.m)));
         if (cut) out.split = { how: sp.how, ...(by ? { by, who: sp.who, val: cut.val } : {}), ...(sp.how === 'percent' ? { pct: sp.pct } : {}) };
         const oldParts = editing && !dup ? splitParts(tx) : [], oldTx = editing ? JSON.parse(JSON.stringify([tx, ...splitParts(tx)])) : null;
@@ -5507,6 +5576,7 @@ ${audio ? 'Their voice recording is attached.' : 'Question: ' + question}`;
     const [v, b] = views[S.tab];
     view.innerHTML = v();
     b(view);
+    setTimeout(() => Motion.after(view, S.tab + S.page), 0);
     $$('.tabbar button').forEach(x => x.classList.toggle('active', x.dataset.tab === S.tab));
     $('#fab').style.display = '';   // it sits in the middle of the tab bar, so it never covers an entry
   }
