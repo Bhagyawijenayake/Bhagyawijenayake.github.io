@@ -1,8 +1,8 @@
 {
   "test": {
-    "versionCode": 74,
-    "versionName": "74",
-    "url": "https://github.com/Bhagyawijenayake/Bhagyawijenayake.github.io/releases/download/android-v74/Pocket-Ledger-TEST.apk",
-    "notes": "Bills: see what is due, get reminders and mark bills paid. Easier start for new people. Send a loan or split to a friend on WhatsApp, and they add it in one tap."
+    "versionCode": 75,
+    "versionName": "75",
+    "url": "https://github.com/Bhagyawijenayake/Bhagyawijenayake.github.io/releases/download/android-v75/Pocket-Ledger-TEST.apk",
+    "notes": "New purple look with modern animations. Budgets show on Home, orange when close and red when you go over. Mark money a person won't pay back."
   }
 }
