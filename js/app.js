@@ -1,7 +1,7 @@
 // Main app: screens (Home / Stats / Accounts / More) and the transaction editor.
 (() => {
   const { esc, $, $$, money, short, MONTHS, pad, isoDate, today, parseDate, dayLabel, splitEmoji, colorFor, toast, sheet } = UI;
-  const APP_VERSION = 75;   // bump together with CACHE in sw.js
+  const APP_VERSION = 76;   // bump together with CACHE in sw.js
   const now = new Date();
   const S = {
     tab: 'trans', y: now.getFullYear(), m: now.getMonth(),
@@ -465,6 +465,18 @@
   }
   // the friend's name without "lend", "loan"… : "Sam lend" → Sam
   const shName = (a) => accLabel(a).replace(/\(.*?\)|\b(lend\w*|lent|loan\w*|borrow\w*|debt|owe[sd]?)\b/gi, ' ').replace(/\s+/g, ' ').trim() || accLabel(a);
+  // my name is the friend's own name: typed in the wrong box, so ask again
+  const shSame = (name, a) => !!name && nameKey(name).length > 1 && nameKey(name) === nameKey(shName(a));
+  const shBadName = (a) => !D().settings.shareName || shSame(D().settings.shareName, a);
+  // More → Your name
+  function openMyName(done) {
+    const st = D().settings;
+    sheet(`<div class="sheet-body sh"><h3>Your name</h3><p class="muted small">Friends see it when you send them a loan or a split. Type your own name, not your friend's.</p>
+      <input class="input" id="mn-in" maxlength="24" autocomplete="name" placeholder="Your own name" value="${esc(st.shareName || '')}"><div class="sp-sum" id="mn-see"></div><button class="save-big" data-a="ok">✓ Save</button></div>`, { onMount: (el, close) => {
+      const i = el.querySelector('#mn-in'), see = () => { const v = Share.clean(i.value, 24); el.querySelector('#mn-see').innerHTML = `Your friend sees: <b>${esc(v || '…')} lent you Rs. 500</b>`; }; i.oninput = see; see();
+      el.querySelector('[data-a=ok]').onclick = async () => { const v = Share.clean(i.value, 24); if (!v) { i.focus(); return toast('Type your name first'); } st.shareName = v; await Store.save(); close(); toast('Saved. Your next links say ' + v); if (done) done(); else render(); };
+    } });
+  }
   const SH_TAP = '\n\nTap to add it to your MoneyTalk:\n';
   const waOpen = (text) => window.open('https://wa.me/?text=' + encodeURIComponent(text), '_blank');   // opens WhatsApp, or its page when it is not installed
   const balLine = (who, was, now) => { const same = was * now >= 0, v = Math.abs(now) > 0.004 ? now : was;
@@ -490,7 +502,7 @@
     const a = Store.account(id), who = shName(a), list = shEntries(id, main), e = list[0], bal = cents(Store.balances()[id] || 0), st = D().settings, last = main && D().txs.filter(t => Store.effect(t, id)).sort(sortTx)[0] === main;
     const did = !tx ? '' : e.k === 's' ? (e.a > 0 ? `${who}'s part is ${rs(e.a)}` : `${who} paid ${rs(e.a)} for you`) : e.k === 'b' ? (e.a > 0 ? `You paid ${who} back ${rs(e.a)}` : `${who} paid you back ${rs(e.a)}`) : e.a > 0 ? `You lent ${who} ${rs(e.a)}` : `${who} lent you ${rs(e.a)}`;
     sheet(`<div class="sheet-body sh"><div class="sh-top">${accBadge(a, 'big')}<div><h3>${tx ? `✓ ${edited ? 'Updated' : 'Saved'}. Tell ${esc(who)}?` : `Message for ${esc(who)}`}</h3>${did ? `<small>${esc(did)}</small>` : ''}</div></div>${balLine(who, !last || edited ? null : cents(bal - e.a), bal)}
-      ${st.shareName || !e ? '' : `<label class="lbl">Your name, so ${esc(who)} knows it is you</label><input class="input" id="sh-name" maxlength="24" autocomplete="name" placeholder="Your name">`}
+      ${!e ? '' : shBadName(a) ? `<label class="lbl">Your own name, so ${esc(who)} knows it is you</label><input class="input" id="sh-name" maxlength="24" autocomplete="name" placeholder="Not ${esc(who)}'s name">${st.shareName ? `<p class="muted small sh-oops">Your links said they are from "${esc(st.shareName)}". Type your own name to fix it.</p>` : ''}` : `<div class="sh-from"><span>From <b id="sh-me">${esc(st.shareName)}</b></span><button class="link-btn" data-a="me">Change name</button></div>`}
       <label class="lbl">Your message. You can change it</label><textarea class="input sp-msg" id="sh-text" rows="${tx ? 3 : 5}">${esc(open || shText(id, e))}</textarea>
       ${e ? '<p class="muted small">The link to add it goes below your message.</p>' : ''}
       <button class="save-big sh-wa" data-a="wa">${IC('send', 20)} Send on WhatsApp</button>
@@ -498,11 +510,12 @@
       $('#toast').classList.remove('show');   // "Saved" is in the title already
       const go = (send) => async () => {
         const n = el.querySelector('#sh-name');
-        if (n) { const v = Share.clean(n.value, 24); if (!v) { n.focus(); return toast('Type your name first'); } st.shareName = v; await Store.save(); }
+        if (n) { const v = Share.clean(n.value, 24); if (!v) { n.focus(); return toast('Type your name first'); } if (shSame(v, a) && v !== n.dataset.sure) { n.dataset.sure = v; n.focus(); return toast(`That is ${who}'s name. Type your own name. Same name? Tap Send again`); } st.shareName = v; await Store.save(); }
         const text = el.querySelector('#sh-text').value.trim() + (e ? SH_TAP + await shLink(id, list) : '');
         try { await send(text); } catch (err) { if (/abort|cancel/i.test(err.name + ' ' + err.message)) return; try { await navigator.clipboard.writeText(text); toast('Copied. Paste it in a chat'); } catch (e2) { return toast('Could not open it'); } }
         close(); if (!tx && a.shareOff) await Store.upsertAccount({ id, shareOff: false }); if (onSent) onSent();
       };
+      const me = el.querySelector('[data-a=me]'); if (me) me.onclick = () => openMyName(() => { el.querySelector('#sh-me').textContent = st.shareName; });
       el.querySelector('[data-a=wa]').onclick = go(async (t) => { waOpen(t); });
       el.querySelector('[data-a=other]').onclick = go((t) => Native.on ? Native.shareText(t) : navigator.share ? navigator.share({ text: t }) : Promise.reject(new Error('no share')));
       el.querySelector('[data-a=no]').onclick = close;
@@ -544,20 +557,54 @@
   }
   // the website and the Android app keep their own entries, so on the website you can move the link to the app
   const shInApp = (raw) => { location.href = `intent://add?d=${raw}#Intent;scheme=moneytalk;end`; };
+  // the account whose total is what the friend's app says, before or after the new entry (only when it is one account)
+  function shByTotal(L) {
+    const bal = Store.balances(), now = -L.bal, was = cents(L.list[0].a - L.bal), hit = (v) => Math.abs(v) < 0.005 ? [] : D().accounts.filter(a => isPerson(a) && Math.abs(cents((bal[a.id] || 0) + lostOf(a.id)) - v) < 0.005);
+    const l = [...new Set([...hit(was), ...hit(now)])]; return l.length === 1 ? l[0].id : null;
+  }
+  // cur = the account used until now (undefined = the first link from this friend). Nothing is ticked when the app can't tell
   function openShareWho(L, cur, done) {
-    const bal = Store.balances(), ppl = friends(cur ? [cur] : []), guess = cur !== undefined ? cur : personAcc(L.name); let pick = guess || null;
+    const first = cur === undefined, bal = Store.balances(), e = L.list[0], ppl = friends(cur ? [cur] : []), byName = first ? personAcc(L.name) : null, byTotal = first && !byName ? shByTotal(L) : null, guess = first ? byName || byTotal : cur; let pick = guess || (first ? undefined : null);
     if (guess && !ppl.some(a => a.id === guess)) ppl.push(Store.account(guess));
     ppl.sort((a, b) => (b.id === guess) - (a.id === guess));
-    const say = (a) => { const v = cents(bal[a.id] || 0); return [v > 0 ? `Owes you ${plain(v)}` : v < 0 ? `You owe ${plain(v)}` : 'Nothing open', cur === undefined && a.id === guess ? 'name matches' : ''].filter(Boolean).join(' · '); };
-    sheet(`<div class="sheet-body sh">${shHead(L, `Which account is ${L.name}?`, `First link from ${L.name}. Asked only once`)}<div id="sw-l"></div>
-      <div class="sp-sum">✓ Your old balance and entries stay</div><button class="save-big" data-a="ok">Next</button><div class="sh-links"><button class="link-btn" data-a="no">I don't know this person</button></div></div>`, { onMount: (el, close) => {
+    const own = D().settings.shareName && nameKey(D().settings.shareName) === nameKey(L.name);
+    const say = (a) => { const v = cents(bal[a.id] || 0); return [v > 0 ? `Owes you ${plain(v)}` : v < 0 ? `You owe ${plain(v)}` : 'Nothing open', first && a.id === guess ? (byName ? 'name matches' : 'same total') : ''].filter(Boolean).join(' · '); };
+    sheet(`<div class="sheet-body sh">${shHead(L, 'Who sent you this link?', first ? 'Asked only once for each friend' : 'Pick the right person')}
+      <div class="sh-said"><small>The link says</small><b>${esc(shTitle(L, e))} ${esc(L.cur)} ${plain(e.a)}</b><small>${esc([e.note, dayLabel(e.date)].filter(Boolean).join(' · '))}</small></div>
+      ${own ? `<div class="sp-sum bad">"${esc(L.name)}" is your own name. Maybe your friend typed it by mistake. Pick the friend who sent it.</div>` : ''}
+      <p class="add-h">Tap this person in your accounts</p><div id="sw-l"></div>
+      <button class="save-big" data-a="ok">Next</button><div class="sh-links"><button class="link-btn" data-a="no">${first ? "I don't know this person" : 'Cancel'}</button></div></div>`, { onMount: (el, close) => {
+      const ok = el.querySelector('[data-a=ok]');
       const paint = () => { el.querySelector('#sw-l').innerHTML = ppl.map(a => `<button class="big-row ${a.id === pick ? 'on' : ''}" data-p="${esc(a.id)}">${accBadge(a)}<span>${esc(accLabel(a))}<small>${say(a)}</small></span>${a.id === pick ? '<u>✓</u>' : ''}</button>`).join('')
-          + `<button class="big-row acc-new ${pick ? '' : 'on'}" data-p=""><i class="badge">${IC('plus', 20)}</i><span>New account "${esc(L.name)}"</span>${pick ? '' : '<u>✓</u>'}</button>`;
+          + `<button class="big-row acc-new ${pick === null ? 'on' : ''}" data-p=""><i class="badge">${IC('plus', 20)}</i><span>Not in my list<small>Make a new account "${esc(L.name)}"</small></span>${pick === null ? '<u>✓</u>' : ''}</button>`;
+        ok.textContent = pick === undefined ? 'Pick a person first' : pick ? `Yes, it is ${accLabel(Store.account(pick))}` : 'Make a new account'; ok.classList.toggle('wait', pick === undefined);
         $$('[data-p]', el).forEach(b => b.onclick = () => { pick = b.dataset.p || null; paint(); }); };
       paint();
-      el.querySelector('[data-a=ok]').onclick = () => { close(); setTimeout(() => done(pick), 230); };
+      ok.onclick = () => { if (pick === undefined) return toast('Tap the person who sent it'); close(); setTimeout(() => done(pick), 230); };
       el.querySelector('[data-a=no]').onclick = close;
     } });
+  }
+  // the wrong person was picked before: the entries that came by link move to the right one. My own entries stay
+  const shCame = (id) => D().txs.filter(t => t.shT && !t.mineSh && !t.lost && !t.split && (t.accountId === id || t.toAccountId === id));
+  async function shMove(L, from, to) {
+    const l = shCame(from); to = to || await shNewAcc(L.name);
+    for (const t of l) { if (t.accountId === from) t.accountId = to; if (t.toAccountId === from) t.toAccountId = to; t.utime = Date.now(); }
+    const a = Store.account(from), b = Store.account(to); a.shareIds = (a.shareIds || []).filter(i => i !== L.id); b.shareIds = [...new Set([...(b.shareIds || []), L.id])]; b.shLast = Math.max(a.shLast || 0, b.shLast || 0);
+    const empty = !D().txs.some(t => t.accountId === from || t.toAccountId === from); if (empty) a.hidden = true; a.utime = b.utime = Date.now();
+    await Store.save(); return { n: l.length, to, empty };
+  }
+  async function shNewAcc(name) {
+    const g = [...D().groups].sort((x, y) => x.order - y.order), gr = g.find(x => KINDS.person[2].test(x.name)) || g.find(x => /other/i.test(x.name)) || g[g.length - 1], n = { name, groupId: gr && gr.id, hidden: false, person: true, savings: false };
+    await Store.upsertAccount(n); return n.id;
+  }
+  // "Wrong person?": pick again. done(id) when the links go to another account from now on
+  function shFix(L, acc, done) {
+    openShareWho(L, acc, async (id) => {
+      if (id === acc) return done(acc);
+      const n = shCame(acc).length, was = accLabel(Store.account(acc)), now = id ? accLabel(Store.account(id)) : L.name;
+      if (n && !await UI.confirm(`Move to ${now}?`, `${n} ${n > 1 ? 'entries' : 'entry'} from links ${n > 1 ? 'are' : 'is'} in "${was}". ${n > 1 ? 'They go' : 'It goes'} to "${now}". What you typed yourself stays.`, 'Move')) return done(acc);
+      const r2 = await shMove(L, acc, id); render(); toast(`Moved to ${now} ✓${r2.empty ? ` "${was}" is empty and hidden now` : ''}`); setTimeout(() => done(r2.to), 260);
+    });
   }
   // what each entry in the link means here. acc = the friend's account (null = a new one)
   function shItems(L, acc) {
@@ -574,13 +621,17 @@
       return x;
     });
   }
-  function openShareAdd(L, acc) {
+  function openShareAdd(link, acc) {
+    // the friend is called what I call them, also when the name in the link is wrong
+    const L = { ...link }, named = () => { L.name = acc ? shName(Store.account(acc)) : link.name; }, known = !!acc && (Store.account(acc).shareIds || []).includes(link.id); named();
     let items = shItems(L, acc), wallet = null, busy = false; const cat = {}, main = items[0], accs = homeAccs(), last = localStorage.getItem('lastSettle'), mine = () => acc ? accLabel(Store.account(acc)) : L.name;
     wallet = (accs.find(x => x.id === last) || accs.find(x => /cash|wallet/i.test(x.name)) || accs[0] || {}).id || null;
-    items.forEach(x => { if (x.e.k === 's' && x.v < 0) cat[x.i] = guessCategory(x.e.note, x.e.date) || (D().categories.find(c => c.type === 'expense' && !c.deleted && splitEmoji(c.name).label.toLowerCase() === x.e.note.toLowerCase()) || {}).id || null; });
+    const setCats = () => items.forEach(x => { if (x.e.k === 's' && x.v < 0 && !cat[x.i]) cat[x.i] = guessCategory(x.e.note, x.e.date) || (D().categories.find(c => c.type === 'expense' && !c.deleted && splitEmoji(c.name).label.toLowerCase() === x.e.note.toLowerCase()) || {}).id || null; });
+    setCats();
     const fresh = () => items.some(x => x.st !== 'done');
     if (!fresh()) return sheet(`<div class="sheet-body sh">${shHead(L, 'Already added ✓', `${shTitle(L, main.e)} ${plain(main.e.a)} · ${dm(main.e.date)}`)}<div class="sp-sum">Nothing was added again.<br>${(b => Math.abs(b) < 0.005 ? 'All settled ✓' : `${esc(shWord(b, mine()))}: <b>${money(Math.abs(b))}</b>`)(cents(Store.balances()[acc] || 0))}</div>
-      <button class="save-big" data-a="ok">OK</button><div class="sh-links"><button class="link-btn" data-a="see">See the entry</button></div></div>`, { onMount: (el, close) => {
+      <button class="save-big" data-a="ok">OK</button><div class="sh-links"><button class="link-btn" data-a="see">See the entry</button>${known && main.t.shT ? '<button class="link-btn" data-a="fix">Wrong person?</button>' : ''}</div></div>`, { onMount: (el, close) => {
+      const fx = el.querySelector('[data-a=fix]'); if (fx) fx.onclick = () => { close(); setTimeout(() => shFix(link, acc, () => {}), 230); };
       el.querySelector('[data-a=ok]').onclick = close; el.querySelector('[data-a=see]').onclick = () => { close(); setTimeout(() => openEditor(main.t), 230); }; } });
     sheet(`<div class="sheet-body sh"><div id="sa-box"></div><button class="save-big" data-a="ok"></button><div class="sh-links"><button class="link-btn" data-a="no">Not mine</button>${!Native.on && /android/i.test(navigator.userAgent) ? '<button class="link-btn" data-a="open">Open in the Android app</button>' : ''}</div></div>`, { full: !D().txs.length, onMount: (el, close) => {
       const box = el.querySelector('#sa-box'), ok = el.querySelector('[data-a=ok]');
@@ -608,7 +659,7 @@
         $$('[data-too]', box).forEach(b => b.onclick = () => { const x = items[+b.dataset.too]; x.st = 'new'; x.on = true; x.t = null; paint(); });
         $$('[data-cut]', box).forEach(b => b.onclick = () => { const x = items[+b.dataset.cut]; x.cut = !x.cut; paint(); });
         $$('[data-cat]', box).forEach(b => b.onclick = () => { const i = b.dataset.cat; if (b.dataset.id) { cat[i] = b.dataset.id; return paint(); } pickCategory('expense', (id) => { cat[i] = id; paint(); }, '', items[i].e.note); });
-        box.querySelector('[data-a=who]').onclick = () => openShareWho(L, acc, (id) => { acc = id; items = shItems(L, acc); paint(); });
+        box.querySelector('[data-a=who]').onclick = () => { const set = (id) => { acc = id; named(); items = shItems(L, acc); setCats(); paint(); }; if (known) shFix(link, acc, set); else openShareWho(link, acc, set); };
         const w = box.querySelector('[data-a=wal]'); if (w) w.onclick = () => chooseAccount(wAsk, { cur: wallet, type: 'transfer', skip: acc }, (id) => { wallet = id; paint(); });
       };
       paint();
@@ -630,13 +681,13 @@
   // everything from one link in one save
   async function shSave(L, items, acc, wallet, cat, onAcc) {
     const d = D(), now = Date.now(), st = d.settings;
-    if (!acc) { const g = [...d.groups].sort((x, y) => x.order - y.order), gr = g.find(x => KINDS.person[2].test(x.name)) || g.find(x => /other/i.test(x.name)) || g[g.length - 1]; const n = { name: L.name, groupId: gr && gr.id, hidden: false, person: true, savings: false }; await Store.upsertAccount(n); acc = n.id; onAcc(acc); }
+    if (!acc) { acc = await shNewAcc(L.name); onAcc(acc); }
     for (const x of d.accounts) if (x.shareIds && x.id !== acc) x.shareIds = x.shareIds.filter(i => i !== L.id);
     const p = Store.account(acc); p.shareIds = [...new Set([...(p.shareIds || []), L.id])]; p.shLast = Math.max(p.shLast || 0, L.at);
     const skip = new Set(st.shSkip || []), add = [];
     for (const x of items) {
       const { e, v } = x, amt = Math.abs(v), sh = { sh: e.sh, shT: L.at };
-      if (x.st === 'typed') Object.assign(x.t, sh);
+      if (x.st === 'typed') Object.assign(x.t, sh, { mineSh: true });
       else if (x.st === 'chg' && x.on) Object.assign(x.t, { amount: amt, shT: L.at, utime: now });
       else if (x.st === 'new' && !x.on) skip.add(e.sh);
       else if (x.st === 'new') {
@@ -3713,6 +3764,7 @@ ${facts.text}` }] }],
         ${[['logos', 'landmark', 'Bank logos'], ['shopPics', 'store', 'Shop logos']].map(([k, e, l]) => `<div class="theme-row"><span class="theme-lbl">${menuIc(e)}${l}</span><div class="seg small theme-seg"><button data-logo-set="${k}" data-v="1" class="${d.settings[k] ? 'on' : ''}">Show</button><button data-logo-set="${k}" data-v="" class="${d.settings[k] ? '' : 'on'}">Hide</button></div></div>`).join('')}
         <button id="m-ai">${menuIc('sparkles')}<span>Smart voice (Gemini)<small>${gemOn() ? 'On · Gemini reads what you say' : gemKey() ? 'Off · using the app\'s own reader' : 'Free · understands Sinhala better · tap to set up'}</small></span></button>
         <button id="m-remind">${menuIc('clock')}<span>Daily reminder<small>${esc(remSummary(remGet()))}</small></span></button>
+        <button id="m-name">${menuIc('user')}<span>Your name<small>${d.settings.shareName ? `Friends see "${esc(d.settings.shareName)}" on your links` : 'For links you send to friends'}</small></span></button>
         <button id="m-cur">${menuIc('coins')}<span>Currency symbol<small>Now: ${esc(d.settings.currency)}</small></span></button>
         <button id="m-wipe" class="danger-t">${menuIc('trash-2', 'danger-ic')}<span>Erase all data<small>Start again from zero</small></span></button>
       </div>
@@ -3893,6 +3945,7 @@ ${facts.text}` }] }],
     $$('[data-size-pick]', root).forEach(b => b.onclick = () => { localStorage.setItem('size', b.dataset.sizePick); document.documentElement.dataset.size = b.dataset.sizePick; render(); });
     const td = $('#m-tidy', root); if (td) td.onclick = openTidy;
     $('#m-subs', root).onclick = openSubs;
+    $('#m-name', root).onclick = () => openMyName();
     $('#m-cur', root).onclick = async () => {
       const v = await UI.prompt('Currency symbol', D().settings.currency); if (!v) return;
       D().settings.currency = v; await Store.save(); render();

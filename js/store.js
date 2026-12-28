@@ -144,7 +144,7 @@ const Store = (() => {
       const i = data.txs.findIndex(t => t.id === tx.id);
       if (i >= 0) {
         const old = data.txs[i];
-        for (const k of ['mmUid', 'mmInUid', 'mmPair', 'sh', 'shT']) if (old[k] && !(k in tx)) tx[k] = old[k];
+        for (const k of ['mmUid', 'mmInUid', 'mmPair', 'sh', 'shT', 'mineSh']) if (old[k] && !(k in tx)) tx[k] = old[k];
         data.txs[i] = tx;
       } else data.txs.push(tx);
     }

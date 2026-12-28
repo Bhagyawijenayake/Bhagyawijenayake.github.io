@@ -1233,3 +1233,9 @@ html[data-theme] .summary :is(label, b, small, .inc, .exp) { color: #fff !import
 html[data-theme] :is(.bars, .leg) { --exp: #ff9466; }
 @media (max-width: 360px) { html[data-theme] .summary { padding: 13px; } html[data-theme] .summary b { font-size: 13.5px; } }
 .sheet-wrap:has(.sheet > .add) .sheet-backdrop { pointer-events: none; }   /* a quick tap while Add opens must not close it */
+/* long account names wrap, big amounts get smaller: nothing is cut on the three Home cards */
+html[data-theme] .home-acc { justify-content: space-between; container-type: inline-size; } html[data-theme] .home-acc > span { gap: 4px 7px; flex-wrap: wrap; } html[data-theme] .home-accs { align-items: stretch; }
+html[data-theme] .home-acc > span > span { white-space: normal; overflow: visible; font-size: 12px; line-height: 1.15; overflow-wrap: break-word; } html[data-theme] .home-acc > b { font-size: min(14.5px, 14.6cqw); white-space: nowrap; }
+/* links from friends: who sent it, my own name */
+.sh-said { display: grid; gap: 2px; margin: 0 0 4px; padding: 12px 15px; border-radius: 16px; background: var(--bg3); } .sh-said b { font-size: 17px; overflow-wrap: anywhere; } .sh-said small { color: var(--muted); font-size: 13px; }
+.sh-from { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 12px; font-size: 14.5px; } .sh-from span { overflow-wrap: anywhere; } .sh-from .link-btn { width: auto; min-height: 44px; } .sh-oops { margin: 6px 0 0; } .save-big.wait { opacity: .55; }
