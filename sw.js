@@ -1,6 +1,6 @@
 // Offline cache: the app works without internet after the first visit.
 importScripts('js/emoji.js');   // the list of icon pictures
-const CACHE = 'pocket-ledger-v76', PICS = 'pl-pics-1';
+const CACHE = 'pocket-ledger-v77', PICS = 'pl-pics-1';
 const FILES = ['./', 'index.html', 'add.html', 'styles.css', 'manifest.webmanifest', 'js/store.js', 'js/importer.js', 'js/drive.js', 'js/tidy.js', 'js/sms.js', 'js/templates.js', 'js/emoji.js', 'js/icons.js', 'js/uicons.js', 'js/ui.js', 'js/motion.js', 'js/native.js', 'js/voice.js', 'js/share.js', 'js/app.js',
   'vendor/sql-wasm.js', 'vendor/sql-wasm.wasm', 'icons/icon-192.png', 'icons/icon-512.png'];
 
