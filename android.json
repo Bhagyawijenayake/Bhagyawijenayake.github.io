@@ -1,8 +1,9 @@
 {
   "test": {
-    "versionCode": 77,
-    "versionName": "77",
-    "url": "https://github.com/Bhagyawijenayake/Bhagyawijenayake.github.io/releases/download/android-v77/Pocket-Ledger-TEST.apk",
-    "notes": "Links from friends: old entries stay as they are, the app asks before adding one you already have, and you can undo. Your name on links you send. Long account names fit on Home."
+    "versionCode": 78,
+    "versionName": "78",
+    "url": "https://github.com/Bhagyawijenayake/Bhagyawijenayake.github.io/releases/download/android-v78/Pocket-Ledger-TEST.apk",
+    "notes": "The app is now called MoneyTalk, without TEST. A daily reminder if you added nothing that day (change the time or turn it off in More, Daily reminder). A clearer message when a new version is ready.",
+    "news": ["The app is now called MoneyTalk, without TEST", "A daily reminder if you added nothing that day. Change the time or turn it off in More → Daily reminder", "A clearer message when a new version is ready"]
   }
 }
