@@ -1,6 +1,6 @@
 // Offline cache: the app works without internet after the first visit.
 importScripts('js/emoji.js');   // the list of icon pictures
-const CACHE = 'pocket-ledger-v77', PICS = 'pl-pics-1';
+const CACHE = 'pocket-ledger-v78', PICS = 'pl-pics-1';
 const FILES = ['./', 'index.html', 'add.html', 'styles.css', 'manifest.webmanifest', 'js/store.js', 'js/importer.js', 'js/drive.js', 'js/tidy.js', 'js/sms.js', 'js/templates.js', 'js/emoji.js', 'js/icons.js', 'js/uicons.js', 'js/ui.js', 'js/motion.js', 'js/native.js', 'js/voice.js', 'js/share.js', 'js/app.js',
   'vendor/sql-wasm.js', 'vendor/sql-wasm.wasm', 'icons/icon-192.png', 'icons/icon-512.png'];
 
@@ -41,23 +41,15 @@ self.addEventListener('notificationclick', (e) => {
 });
 
 // background reminder: Android wakes this a few times a day (it decides when)
-const pad2 = (n) => String(n).padStart(2, '0');
 async function reminderCheck() {
   const c = await caches.open('pl-settings');
   const res = await c.match('/__reminder'); if (!res) return;
   const r = await res.json(); if (!r.on) return;
-  const now = new Date();
-  if (!(r.days || []).includes(now.getDay())) return;
-  const hm = pad2(now.getHours()) + ':' + pad2(now.getMinutes());
-  const passed = (r.times || []).filter(t => t <= hm).sort().pop(); if (!passed) return;
-  const day = now.getFullYear() + '-' + pad2(now.getMonth() + 1) + '-' + pad2(now.getDate());
-  const [h, m] = passed.split(':').map(Number);
-  const due = new Date(now.getFullYear(), now.getMonth(), now.getDate(), h, m).getTime();
-  if (r.lastOpen && r.lastOpen >= due) return;                 // you already opened the app after the reminder time
-  const sent = await c.match('/__reminder_sent');
-  const key = day + ' ' + passed;
+  // the app wrote the coming reminders with their text; a day with something added has none, and opening the app writes them again
+  const now = new Date(), x = (r.list || []).filter(i => i.at <= now && new Date(i.at).toDateString() === now.toDateString()).pop(); if (!x) return;
+  const sent = await c.match('/__reminder_sent'), key = String(x.at);
   if (sent && (await sent.text()) === key) return;              // already reminded for this time today
-  await self.registration.showNotification('MoneyTalk', { body: "Time to add today's spending 💰", icon: 'icons/icon-192.png', badge: 'icons/icon-192.png', tag: 'daily-reminder' });
+  await self.registration.showNotification(x.title, { body: x.body, icon: 'icons/icon-192.png', badge: 'icons/icon-192.png', tag: 'daily-reminder' });
   await c.put('/__reminder_sent', new Response(key));
 }
 self.addEventListener('periodicsync', (e) => { if (e.tag === 'daily-reminder') e.waitUntil(reminderCheck()); });

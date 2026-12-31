@@ -1,7 +1,9 @@
 // Main app: screens (Home / Stats / Accounts / More) and the transaction editor.
 (() => {
   const { esc, $, $$, money, short, MONTHS, pad, isoDate, today, parseDate, dayLabel, splitEmoji, colorFor, toast, sheet } = UI;
-  const APP_VERSION = 77;   // bump together with CACHE in sw.js
+  const APP_VERSION = 78;   // bump together with CACHE in sw.js
+  // shown once on the website after it updates itself; write new lines for every version (Android reads "news" in android.json)
+  const WHATS_NEW = ['After an update, this message shows what is new', 'A daily reminder if you added nothing that day. Change the time or turn it off in More → Daily reminder'];
   const now = new Date();
   const S = {
     tab: 'trans', y: now.getFullYear(), m: now.getMonth(),
@@ -2043,17 +2045,68 @@
   // a repeating calendar event; the app also nudges you when you open it and while it's open.
   const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
   const RD = ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'];
+  const REM = () => ({ on: true, times: ['20:00'], days: [0, 1, 2, 3, 4, 5, 6] });   // on until the person turns it off
   function remGet() {
-    try { return Object.assign({ on: false, times: ['21:00'], days: [0, 1, 2, 3, 4, 5, 6] }, JSON.parse(localStorage.getItem('reminder') || '{}')); }
-    catch (e) { return { on: false, times: ['21:00'], days: [0, 1, 2, 3, 4, 5, 6] }; }
+    try { return Object.assign(REM(), JSON.parse(localStorage.getItem('reminder') || '{}')); } catch (e) { return REM(); }
   }
-  const remSet = (r) => { localStorage.setItem('reminder', JSON.stringify(r)); scheduleReminder(); remToWorker(); };   // remToWorker also sets Android reminders
+  const remSet = (r) => { localStorage.setItem('reminder', JSON.stringify(r)); return remRefresh(); };
   const time12 = (t) => { const [h, m] = t.split(':').map(Number); return `${((h + 11) % 12) + 1}:${pad(m)} ${h < 12 ? 'AM' : 'PM'}`; };
   const remSummary = (r) => !r.on ? 'Off' : r.times.map(time12).join(', ') + (r.days.length === 7 ? ' · every day' : ' · ' + r.days.map(d => DAYS[d]).join(' '));
-  const addedToday = () => D().txs.some(t => (t.created && new Date(t.created).toDateString() === new Date().toDateString()));
+  // What the reminder says. How (learned from Duolingo's published work): one real fact, a new line every day,
+  // stronger after some empty days, then it goes quiet. Every line must be TRUE: no invented losses, nothing about stolen or deleted money.
+  // g = days in a row with nothing added (that day too), n = logging streak it would end, left = money left this month when the app was last open
+  function remText(g, n, left, last, turn) {
+    if (last) return ['🔕 Last reminder from us', `${g} days with nothing added. We stop here, but your spending does not. Open MoneyTalk to start again.`];
+    const m = left > 0 ? money(left) : '';
+    const l = g < 2 ? [
+      ['⚠️ Nothing added today', 'Money you don\'t write down is money you lose track of. It takes 10 seconds.'],
+      n > 2 ? [`🔥 Your ${n}-day streak ends at midnight`, 'Add one thing you spent today to save it.'] : ['💸 Where did today\'s money go?', 'Write it down now. Tomorrow you may not remember.'],
+      m ? [`👀 ${m} left this month. Sure?`, 'You added nothing today, so this number can be wrong. Check it now.'] : ['👀 Is your money still OK?', 'You added nothing today, so the app can\'t tell you.'],
+      ['🕳️ Small spending makes big holes', 'Tea, bus, snacks. Add today\'s before you forget it.'],
+    ] : g < 4 ? [
+      [`⚠️ ${g} days with nothing added`, 'You are losing track of your money. Add what you remember now.'],
+      m ? [`🚨 Is ${m} really still left?`, `${g} days are missing. You could be spending too much and not see it.`] : ['🚨 You could be spending too much', `${g} days are missing, so the app can't see it.`],
+      ['😬 Your month has holes in it', `${g} days are missing. The longer you wait, the less you remember.`],
+    ] : [
+      [`🚨 ${g} days without writing your spending`, 'This is how a month\'s money disappears without you noticing.'],
+      ['😟 Can you say where your money went?', `${g} days are empty. Take it back with just one entry.`],
+      ['⏳ Month end will come. Will your money last?', `${g} days are missing, so the app can't warn you.`],
+    ];
+    return l[turn % l.length];
+  }
+  // the next 7 reminder days, each with its text: [{ at, date, title, body }]. A day with something added has none
+  function remPlan() {
+    const r = remGet(), out = []; if (!r.on || (!D().settings.tpl && D().txs.every(t => t.shT))) return out;   // not set up yet
+    const td = today(), days = logDays(), past = [...days].filter(d => d <= td).sort().pop() || addDays(td, -1);
+    const s = D().settings.hideSave ? 0 : logStreak().n, [y, m] = curMonth(), end = mEnd(y, m), ml = monthLeft(), left = ml.inc ? ml.left : 0;
+    for (let i = 0, k = 0; k < 7 && i < 60; i++) {
+      const date = addDays(td, i); if (days.has(date) || !r.days.includes(parseDate(date).getDay())) continue;
+      const ats = [...r.times].sort().map(t => new Date(date + 'T' + t)).filter(at => at > new Date()); if (!ats.length) continue;
+      k++; const g = daysFrom(past, date);
+      ats.forEach((at, j) => { const [title, body] = remText(g, s, date <= end ? left : 0, k === 7 && j === ats.length - 1, Math.round(parseDate(date) / 864e5) + j); out.push({ at: at.getTime(), date, title, body }); });
+    }
+    return out;
+  }
+  const remRefresh = () => Store.ready.then(() => { scheduleReminder(); return remToWorker(); });
+  let remT = null;
+  const remSoon = () => { clearTimeout(remT); remT = setTimeout(() => { remT = null; remRefresh(); }, 600); };   // after every save: something added = no reminder today
+  // Android 13+ needs a yes for notifications: ask once, when nothing else is open
+  async function remAsk() {
+    if (!Native.on || !remGet().on || localStorage.getItem('remAsk') || !D().txs.length) return;
+    if (await Native.notifState(false) !== 'default' || document.querySelector('#sheet-root .sheet-wrap')) return;
+    localStorage.setItem('remAsk', '1');
+    if (await UI.confirm('Remind you every day?', `If you add nothing by ${time12(remGet().times[0])}, MoneyTalk sends you a notification.`, 'Yes, remind me')) { await Native.notifState(true); remRefresh(); }
+  }
+  // a reminder notification, or one of its buttons, was tapped
+  async function remTap(action, x) {
+    await Store.ready; document.querySelectorAll('#sheet-root .sheet-wrap').forEach(w => w.remove());
+    if (action === 'none') { if (x.date === today()) { await checkIn(); render(); return toast('OK, nothing spent today ✓'); } return toast('That reminder was from another day'); }
+    if (action === 'add') return openEditor(null, x.date);
+    if (!logDays().has(today())) openReminderNow(new Date(x.at).toTimeString().slice(0, 5));
+  }
   // the latest reminder time that has already passed today (or null)
   function dueReminder() {
-    const r = remGet(); if (!r.on || !r.days.includes(new Date().getDay())) return null;
+    const r = remGet(); if (!r.on || !r.days.includes(new Date().getDay()) || logDays().has(today())) return null;
     const now = new Date(), hm = pad(now.getHours()) + ':' + pad(now.getMinutes());
     const passed = r.times.filter(t => t <= hm).sort().pop();
     if (!passed) return null;
@@ -2063,31 +2116,24 @@
   let remTimer = null;
   function scheduleReminder() {
     clearTimeout(remTimer);
-    const r = remGet(); if (!r.on) return;
-    const now = new Date();
-    let next = null;
-    for (let i = 0; i < 8 && !next; i++) {
-      const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() + i);
-      if (!r.days.includes(d.getDay())) continue;
-      for (const t of [...r.times].sort()) { const [h, m] = t.split(':').map(Number); const at = new Date(d.getFullYear(), d.getMonth(), d.getDate(), h, m); if (at > now) { next = at; break; } }
-    }
-    if (!next || next - now > 2 ** 31 - 1) return;
+    const x = remPlan()[0]; if (!x || x.at - Date.now() > 2 ** 31 - 1) return;
     remTimer = setTimeout(() => {
-      if (S.tab === 'trans') render();
+      if (S.tab === 'trans' && !document.querySelector('#sheet-root .sheet-wrap')) render();
       if (Native.on) { /* Android shows the notification itself */ }
       else if (window.Notification && Notification.permission === 'granted' && navigator.serviceWorker) {
-        navigator.serviceWorker.ready.then(reg => reg.showNotification('MoneyTalk', { body: "Time to add today's spending 💰", icon: 'icons/icon-192.png', tag: 'daily-reminder' })).catch(() => {});
-      } else toast("⏰ Time to add today's spending");
+        navigator.serviceWorker.ready.then(reg => reg.showNotification(x.title, { body: x.body, icon: 'icons/icon-192.png', tag: 'daily-reminder' })).catch(() => {});
+      } else toast(x.title);
       scheduleReminder();
-    }, next - now + 500);
+    }, x.at - Date.now() + 500);
   }
   // hand the reminder settings to the service worker so it can check in the background
   async function remToWorker() {
     const r = remGet();
-    if (Native.on) return Native.setReminders(r);
+    const list = remPlan();
+    if (Native.on) return Native.setReminders(r.on, list);
     try {
       const c = await caches.open('pl-settings');
-      await c.put('/__reminder', new Response(JSON.stringify({ ...r, lastOpen: Date.now() }), { headers: { 'Content-Type': 'application/json' } }));
+      await c.put('/__reminder', new Response(JSON.stringify({ on: r.on, list }), { headers: { 'Content-Type': 'application/json' } }));
     } catch (er) {}
     try {
       const reg = await navigator.serviceWorker.ready;
@@ -2112,19 +2158,19 @@
   }
   function openReminders() {
     const r = remGet();
-    let nperm = 'default';
+    let nperm = 'default', paint = () => {};
     if (Native.on) Native.notifState(false).then(st => { nperm = st; if (document.querySelector('#rem-body')) paint(); });
     sheet(`<div class="sheet-body rem-sheet"><h3>⏰ Daily reminder</h3><div id="rem-body"></div></div>`, { full: true, onMount: (el, close) => {
       const body = el.querySelector('#rem-body');
-      const paint = () => {
+      paint = () => {
         const perm = Native.on ? nperm : !window.Notification ? 'unsupported' : Notification.permission;
         body.innerHTML = `
-          <label class="check rem-on"><input type="checkbox" id="rem-on" ${r.on ? 'checked' : ''}> Remind me to add my spending</label>
+          <label class="check rem-on"><input type="checkbox" id="rem-on" ${r.on ? 'checked' : ''}> Remind me if I added nothing that day</label>
           <div class="${r.on ? '' : 'rem-off'}">
           <label class="lbl">Times</label>
           <div class="chip-row wrap">${r.times.map((t, i) => `<button class="chip sel" data-rt="${i}">${time12(t)}${r.times.length > 1 ? ' ✕' : ''}</button>`).join('')}
             <label class="chip ghost rem-addtime">＋ Add time<input type="time" id="rem-time"></label></div>
-          <div class="chip-row wrap rem-quick">${['08:00', '13:00', '21:00', '22:00'].filter(t => !r.times.includes(t)).map(t => `<button class="chip" data-qt="${t}">${time12(t)}</button>`).join('')}</div>
+          <div class="chip-row wrap rem-quick">${['13:00', '20:00', '21:00', '22:00'].filter(t => !r.times.includes(t)).map(t => `<button class="chip" data-qt="${t}">${time12(t)}</button>`).join('')}</div>
           <label class="lbl">Days</label>
           <div class="chip-row wrap">${[1, 2, 3, 4, 5, 6, 0].map(d => `<button class="chip day-chip ${r.days.includes(d) ? 'sel' : ''}" data-rd="${d}">${DAYS[d]}</button>`).join('')}</div>
           <div class="rem-card">
@@ -2151,7 +2197,7 @@
           if (i >= 0) { if (r.days.length > 1) r.days.splice(i, 1); } else r.days.push(d);
           r.days.sort(); remSet(r); paint();
         });
-        const al = body.querySelector('#rem-allow'); if (al) al.onclick = async () => { if (Native.on) nperm = await Native.notifState(true); else await Notification.requestPermission(); remToWorker(); paint(); };
+        const al = body.querySelector('#rem-allow'); if (al) al.onclick = async () => { if (Native.on) nperm = await Native.notifState(true); else await Notification.requestPermission(); paint(); };
         body.querySelector('#rem-test').onclick = async () => { await testNotification(); paint(); };
         remToWorker().then(st => { const el2 = body.querySelector('#rem-bg'); if (!el2) return;
           el2.innerHTML = st === 'ok' && Native.on ? '✅ Reminders are set. They arrive on time, even when the app is closed.'
@@ -2650,10 +2696,10 @@
         const b = el.querySelector('#bud-open'); if (b) b.onclick = go;
       } });
   }
-  function openReminderNow(t) {
+  function openReminderNow(t) {   // t: "20:00"
     sheet(`<div class="sheet-body rem-now"><div class="rem-now-e">⏰</div><h3>Time to add today's spending</h3>
-      <p class="muted">Your ${time12(t)} reminder${addedToday() ? ' · you already added something today' : ''}</p>
-      <div class="row-btns"><button class="btn ghost" data-a="done">Done for today</button><button class="btn primary" data-a="add">＋ Add now</button></div></div>`,
+      <p class="muted">Your ${time12(t)} reminder</p>
+      <div class="row-btns"><button class="btn ghost" data-a="done">I spent nothing</button><button class="btn primary" data-a="add">＋ Add now</button></div></div>`,
       { onMount: (el, close) => {
         const dismiss = () => localStorage.setItem('remDismissed', today() + ' ' + t);
         el.querySelector('[data-a=done]').onclick = async () => { dismiss(); await checkIn(); close(); render(); celebrateStreak(); };
@@ -3094,8 +3140,9 @@ ${facts.text}` }] }],
     for (const { s, d, n } of subSoon()) out.push({ e: '🔁', t: `${esc(s.name)} ${n < 0 ? 'was' : 'is'} due ${subWhen(n)}`, s: about(s, n >= 0), u: n > 1 ? 'View' : 'Paid?', go: () => n > 1 ? openSubs() : openPaid(s),
       hide: () => localStorage.setItem('subHide', JSON.stringify([...subHidden(), subHide({ s, d, n })].slice(-40))) });
     for (const f of friendsLate(bals)) out.push({ e: '🤝', t: `${esc(accLabel(f.a))} owes you ${money(f.bal, false)}`, s: `Open for ${f.n} days`, u: 'Open', go: () => openAccount(f.a.id), hide: () => friendHide(f.a.id) });
-    if (rem) out.push({ e: '⏰', t: addedToday() ? 'Anything else today?' : "Add today's spending", s: `Your ${time12(rem)} reminder`, u: 'Open', go: () => openReminderNow(rem), hide: () => localStorage.setItem('remDismissed', today() + ' ' + rem) });
+    if (rem) out.push({ e: '⏰', t: "Add today's spending", s: `Your ${time12(rem)} reminder`, u: 'Open', go: () => openReminderNow(rem), hide: () => localStorage.setItem('remDismissed', today() + ' ' + rem) });
     for (const { s, n } of subNext().filter(x => x.n > Math.max(1, ...billRem(x.s)) && x.n <= 14).slice(0, 4)) out.push({ part: 'Coming up', soft: true, e: '🔁', t: `${esc(s.name)} ${subWhen(n)}`, s: about(s), u: 'View', go: openSubs });
+    if (upd) out.push({ part: 'Checks', e: '<img class="upd-i" src="icons/icon-192.png" alt="">', t: `Version ${esc(upd.versionName)} is ready`, s: `You have version ${APP_VERSION}`, u: 'Update', go: () => nativeUpdate(true) });
     const bak = backupWarn(); if (bak) out.push({ part: 'Checks', ...bak });
     if (off) out.push({ part: 'Checks', e: '⚖️', t: `${esc(accLabel(off.a))} doesn't match the bank`, s: `Bank SMS ${money(off.b.bal, false)} · app ${money(off.app, false)}`, u: 'Check', go: () => openBal(off.a.id) });
     const shops = async (v) => { D().settings.shopPics = v; await Store.save(); render(); toast(v ? 'Shop logos are on' : 'You can turn them on in More → Shop logos'); };
@@ -3968,15 +4015,42 @@ ${facts.text}` }] }],
     } catch (err) { toast('Could not check: ' + err.message); }
   }
 
+  // the update message: logo, version, what is new. Answers true for the main button
+  let upd = null, updT = null;   // upd: a newer Android version that waits (also under the bell)
+  function updSheet({ title, sub, news, safe, ok, later }) {
+    return new Promise(res => sheet(`<div class="sheet-body upd"><img src="icons/icon-192.png" alt=""><h3>${esc(title)}</h3><p class="upd-v">${esc(sub)}</p>
+      <ul>${news.filter(Boolean).map(x => `<li>${esc(x)}</li>`).join('')}</ul>${safe ? `<p class="upd-s">${esc(safe)}</p>` : ''}
+      <div class="row-btns">${later ? '<button class="btn ghost" data-a="no">Later</button>' : ''}<button class="btn primary" data-a="yes">${esc(ok)}</button></div></div>`, { onMount: (el, close) => {
+      const no = el.querySelector('[data-a=no]'); if (no) no.onclick = () => { res(false); close(); };
+      el.querySelector('[data-a=yes]').onclick = () => { res(true); close(); };
+    } }));
+  }
+  // the website updates by itself: say so once, when nothing else is open. New people never see it
+  function webUpdated() {
+    if (Native.on) return;
+    const seen = +localStorage.getItem('seenVer') || 0, mark = () => localStorage.setItem('seenVer', APP_VERSION);
+    if (seen >= APP_VERSION) return;
+    if (inSetup() || (!seen && !D().txs.length)) return mark();
+    if (document.querySelector('#sheet-root .sheet-wrap')) return;   // next time
+    mark(); updSheet({ title: 'MoneyTalk is updated', sub: `You now have version ${APP_VERSION}`, news: WHATS_NEW, ok: 'OK' });
+  }
+
   // Android app (install-it-yourself version): download the newer APK and open Android's installer
   async function nativeUpdate(manual) {
     try {
       if (manual) toast('Checking for update…');
       const u = await Native.checkUpdate();
       if (!u) return;
-      if (!u.newer) { if (manual) toast(`You have the latest version (${Native.info.version || APP_VERSION}) ✓`); return; }
-      if (!manual) { const k = today() + ' ' + u.versionCode; if (localStorage.getItem('updNag') === k || document.querySelector('#sheet-root .sheet-wrap')) return; localStorage.setItem('updNag', k); }
-      if (!await UI.confirm(`Update to version ${u.versionName}?`, (u.notes ? u.notes + ' ' : '') + 'Your data stays. Android will ask you to confirm the update.', 'Update')) return;
+      const had = !!upd; upd = u.newer ? u : null;
+      if (had !== !!upd && S.tab === 'trans' && !S.searching && !document.querySelector('#sheet-root .sheet-wrap')) render();   // the bell shows it too
+      if (!u.newer) { if (manual) toast(`You have the latest version (${APP_VERSION}) ✓`); return; }
+      if (!manual) {
+        const k = today() + ' ' + u.versionCode; if (localStorage.getItem('updNag') === k || inSetup()) return;
+        // something is open (you may be typing): try again in a minute
+        if (document.querySelector('#sheet-root .sheet-wrap')) { clearTimeout(updT); updT = setTimeout(() => nativeUpdate(false), 60e3); return; }
+        localStorage.setItem('updNag', k);
+      }
+      if (!await updSheet({ title: `Version ${u.versionName} is ready`, sub: `You have version ${APP_VERSION}`, news: Array.isArray(u.news) ? u.news : [u.notes], safe: 'Your data stays. Android asks you to confirm.', ok: 'Update now', later: true })) return;
       manual = true;   // from here on, show any problem
       toast('Downloading update…');
       await safetyCopyNow();
@@ -5714,8 +5788,8 @@ ${audio ? 'Their voice recording is attached.' : 'Question: ' + question}`;
   }
   $$('.tabbar button').forEach(b => b.onclick = () => { if (b.dataset.tab === 'trans') return goPage('home'); S.tab = b.dataset.tab; S.searching = false; window.scrollTo(0, 0); render(); });
   $('#fab').onclick = () => openEditor(null);
-  scheduleReminder(); remToWorker();
-  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { scheduleReminder(); remToWorker(); if (S.tab === 'trans' && !document.querySelector('.sheet-wrap.open')) render(); } });
+  remRefresh(); Native.onDaily(remTap);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { remRefresh(); if (S.tab === 'trans' && !document.querySelector('.sheet-wrap.open')) render(); } });
   // SMS handed to the app: from Share (?sms=...) or from an automation app (#sms=... — the part after # never leaves the phone)
   function sharedSms() {
     let txt = '';
@@ -5762,9 +5836,12 @@ ${audio ? 'Their voice recording is attached.' : 'Question: ' + question}`;
     if (localStorage.getItem('voiceOpen') === '1' && (vPending() || localStorage.getItem('voiceDraft'))) setTimeout(() => openVoice(), 300);
     armAutoBackup();
     checkSms();
+    setTimeout(webUpdated, 1500);
+    Store.onSave = remSoon;
     if (Native.on) {
-      Store.onSave = () => { if (D().txs.length) localStorage.removeItem('erased'); clearTimeout(copyT); copyT = setTimeout(() => { safetyCopyNow(); subNotify(); }, 5000); };
-      Native.onPause(() => { if (copyT) safetyCopyNow(); });
+      setTimeout(remAsk, 2500);
+      Store.onSave = () => { remSoon(); if (D().txs.length) localStorage.removeItem('erased'); clearTimeout(copyT); copyT = setTimeout(() => { safetyCopyNow(); subNotify(); }, 5000); };
+      Native.onPause(() => { if (remT) { clearTimeout(remT); remT = null; remRefresh(); } if (copyT) safetyCopyNow(); });
       offerCopy(); safetyCopyNow(); subNotify(); Native.onBill(billTap);
     }
     if (Native.on) Native.ready.then(() => { setTimeout(() => nativeUpdate(false), 4000); Native.onResume(() => nativeUpdate(false)); });

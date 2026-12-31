@@ -91,33 +91,34 @@ const Native = (() => {
   function onPause(cb) { const a = P('App'); if (a) a.addListener('pause', cb); }
 
   // ---- reminders: real Android notifications that fire even when the app is closed ----
-  const RID = 9000;   // reminder notification ids: 9000 + day*10 + time index
+  const RID = 9000;   // reminder notification ids: 9000-9099
   async function notifState(ask) {
     const ln = P('LocalNotifications'); if (!ln) return 'unsupported';
     let p = (await ln.checkPermissions()).display;
     if (ask && p !== 'granted') p = (await ln.requestPermissions()).display;
     return p === 'granted' ? 'granted' : p === 'denied' ? 'denied' : 'default';
   }
-  async function setReminders(r) {
+  // list: [{ at, date, title, body }]. One after the other, so a slow older call can't bring back a reminder that is no longer needed
+  let remQ = Promise.resolve();
+  const setReminders = (on, list) => (remQ = remQ.then(() => putReminders(on, list)));
+  async function putReminders(on, list) {
     const ln = P('LocalNotifications'); if (!ln) return 'unsupported';
     try {
-      const pend = await ln.getPending();
-      const old = (pend.notifications || []).filter(n => n.id >= RID && n.id < RID + 100).map(n => ({ id: n.id }));
+      const old = ((await ln.getPending()).notifications || []).filter(n => n.id >= RID && n.id < RID + 100).map(n => ({ id: n.id }));
       if (old.length) await ln.cancel({ notifications: old });
-      if (!r.on) return 'off';
+      if (!on) return 'off';
       if (await notifState(false) !== 'granted') return 'denied';
-      const list = [];
-      r.days.forEach(d => r.times.forEach((t, i) => {
-        const [hour, minute] = t.split(':').map(Number);
-        list.push({ id: RID + d * 10 + i, title: 'MoneyTalk', body: "Time to add today's spending 💰",
-          schedule: { on: { weekday: d + 1, hour, minute }, allowWhileIdle: true }, isExactNotification: false, smallIcon: 'ic_stat_ledger', iconColor: '#c0603f' });
-      }));
-      if (list.length) await ln.schedule({ notifications: list });
+      await noteTypes(ln);
+      const l = list.filter(x => x.at > Date.now()).slice(0, 100);
+      if (l.length) await ln.schedule({ notifications: l.map((x, i) => ({ id: RID + i, title: x.title, body: x.body, largeBody: x.body, actionTypeId: 'daily', extra: { daily: 1, date: x.date, at: x.at },
+        schedule: { at: new Date(x.at), allowWhileIdle: true }, isExactNotification: false, smallIcon: 'ic_stat_ledger', iconColor: '#5b3bd1' })) });
       return 'ok';
     } catch (e) { console.warn('reminders', e); return 'unsupported'; }
   }
+  // cb(button, extra): a daily reminder or one of its buttons was tapped
+  function onDaily(cb) { const ln = P('LocalNotifications'); if (ln) ln.addListener('localNotificationActionPerformed', (e) => { const x = e && e.notification && e.notification.extra; if (x && x.daily) cb(e.actionId, x); }); }
   // the buttons under a bill notification
-  const billTypes = (ln) => ln.registerActionTypes({ types: [{ id: 'bill', actions: [{ id: 'paid', title: '✓ Paid' }, { id: 'later', title: 'Remind me tomorrow' }] }, { id: 'bill-low', actions: [{ id: 'paid', title: '✓ Paid' }, { id: 'move', title: 'Move money' }] }] }).catch(() => {});
+  const noteTypes = (ln) => ln.registerActionTypes({ types: [{ id: 'daily', actions: [{ id: 'add', title: '＋ Add now' }, { id: 'none', title: 'I spent nothing' }] }, { id: 'bill', actions: [{ id: 'paid', title: '✓ Paid' }, { id: 'later', title: 'Remind me tomorrow' }] }, { id: 'bill-low', actions: [{ id: 'paid', title: '✓ Paid' }, { id: 'move', title: 'Move money' }] }] }).catch(() => {});
   const more = (x) => ({ ...(x.type ? { actionTypeId: x.type } : {}), ...(x.extra ? { extra: x.extra } : {}) });
   // cb(button, extra): a bill notification or one of its buttons was tapped, also when that opened the app
   function onBill(cb) { const ln = P('LocalNotifications'); if (ln) ln.addListener('localNotificationActionPerformed', (e) => { const x = e && e.notification && e.notification.extra; if (x && x.bill) cb(e.actionId, x); }); }
@@ -129,7 +130,7 @@ const Native = (() => {
       if (old.length) await ln.cancel({ notifications: old });
       if (!items.length) return 'off';
       if (await notifState(false) !== 'granted') return 'denied';
-      await billTypes(ln);
+      await noteTypes(ln);
       await ln.schedule({ notifications: items.map((x, i) => ({ id: 9200 + i, title: x.title, body: x.body, ...more(x), schedule: { at: x.at, allowWhileIdle: true },
         isExactNotification: false, smallIcon: 'ic_stat_ledger', iconColor: '#c0603f' })) });
       return 'ok';
@@ -208,6 +209,6 @@ const Native = (() => {
     const pn = P('PocketNative'); if (pn) pn.setBarColor({ color }).catch(() => {});
   }
 
-  return { getPic, onBack, on, ready, get info() { return info; }, saveFile, saveDoc, driveToken, driveClear, safetyCopy, lastCopy, onPause, notifState, setReminders, setSubs, setOne, onBill, testNotification,
+  return { getPic, onBack, on, ready, get info() { return info; }, saveFile, saveDoc, driveToken, driveClear, safetyCopy, lastCopy, onPause, notifState, setReminders, onDaily, setSubs, setOne, onBill, testNotification,
     shareText: (text) => P('Share').share({ text }), onShared, onLink, onSmsTap, onResume, askSms, smsHealth, openPhone, readSms, statusBar, checkUpdate, installUpdate };
 })();
