@@ -1,9 +1,12 @@
 {
   "test": {
-    "versionCode": 78,
-    "versionName": "78",
-    "url": "https://github.com/Bhagyawijenayake/Bhagyawijenayake.github.io/releases/download/android-v78/Pocket-Ledger-TEST.apk",
-    "notes": "The app is now called MoneyTalk, without TEST. A daily reminder if you added nothing that day (change the time or turn it off in More, Daily reminder). A clearer message when a new version is ready.",
-    "news": ["The app is now called MoneyTalk, without TEST", "A daily reminder if you added nothing that day. Change the time or turn it off in More → Daily reminder", "A clearer message when a new version is ready"]
+    "versionCode": 79,
+    "versionName": "79",
+    "url": "https://github.com/Bhagyawijenayake/Bhagyawijenayake.github.io/releases/download/android-v79/Pocket-Ledger-TEST.apk",
+    "notes": "New: Projects. See the profit or loss of a shop, a YouTube channel, a job or an investment. It is off at first: turn it on in More, Projects.",
+    "news": [
+      "New: Projects. See the profit or loss of a shop, a YouTube channel, a job or an investment",
+      "It is off at first. Turn it on in More → Projects"
+    ]
   }
 }
