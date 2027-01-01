@@ -7,7 +7,7 @@ const Tidy = (() => {
   const NW = /\s*-\s*(needs?|wants?)\s*$/i;
   // is there anything to tidy on this phone?
   function needed(d) {
-    return d.categories.some(c => !c.deleted && !c.parentId &&
+    return d.categories.some(c => !c.deleted && !c.pj && !c.parentId &&
       (NW.test(c.name) || /lending|lend repayment/i.test(c.name)));
   }
 
@@ -15,7 +15,7 @@ const Tidy = (() => {
     const log = { renamed: [], created: [], moved: [], removed: [], lending: [], accounts: [], corrections: [] };
     const now = Date.now();
     const live = (c) => c && !c.deleted;
-    const top = (type, re) => d.categories.find(c => live(c) && c.type === type && !c.parentId && re.test(lc(c.name)));
+    const top = (type, re) => d.categories.find(c => live(c) && !c.pj && c.type === type && !c.parentId && re.test(lc(c.name)));
     const subsOf = (p) => d.categories.filter(c => c.parentId === p.id);
     const touch = (c) => { c.utime = now; };
     const rename = (c, name, nw) => {
@@ -26,7 +26,7 @@ const Tidy = (() => {
     };
     const remove = (c) => { if (!c) return; [c, ...subsOf(c)].forEach(x => { if (!x.deleted) { x.deleted = true; touch(x); } }); log.removed.push(c.name); };
     // ---------- "Food - Needs" → Food, marked as a Need ----------
-    for (const c of d.categories.filter(c => live(c) && !c.parentId && NW.test(c.name)))
+    for (const c of d.categories.filter(c => live(c) && !c.pj && !c.parentId && NW.test(c.name)))
       rename(c, c.name.replace(NW, '').trim(), c.nw || (/need/i.test(c.name.match(NW)[1]) ? 'need' : 'want'));
     const E = (re) => top('expense', re), I = (re) => top('income', re);
 

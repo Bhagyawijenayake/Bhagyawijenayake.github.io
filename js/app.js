@@ -1,9 +1,9 @@
 // Main app: screens (Home / Stats / Accounts / More) and the transaction editor.
 (() => {
   const { esc, $, $$, money, short, MONTHS, pad, isoDate, today, parseDate, dayLabel, splitEmoji, colorFor, toast, sheet } = UI;
-  const APP_VERSION = 78;   // bump together with CACHE in sw.js
+  const APP_VERSION = 79;   // bump together with CACHE in sw.js
   // shown once on the website after it updates itself; write new lines for every version (Android reads "news" in android.json)
-  const WHATS_NEW = ['After an update, this message shows what is new', 'A daily reminder if you added nothing that day. Change the time or turn it off in More → Daily reminder'];
+  const WHATS_NEW = ['New: Projects. See the profit or loss of a shop, a YouTube channel, a job or an investment', 'It is off at first. Turn it on in More → Projects'];
   const now = new Date();
   const S = {
     tab: 'trans', y: now.getFullYear(), m: now.getMonth(),
@@ -13,6 +13,24 @@
   };
   const D = () => Store.get();
   const monthKey = (y = S.y, m = S.m) => `${y}-${pad(m + 1)}`;
+
+  // ---------- PROJECTS (helpers): a shop, a channel or an investment with its own profit or loss ----------
+  // Off until you turn it on in More (settings.projects). A project has its own categories: a main category with pj = the project's id.
+  // So an entry belongs to a project by its category, and splits, bills, bank SMS, voice and backups need nothing special.
+  // D().projects = [{ id, name, kind, count, done, worth: [{ d, v, at }], created }]. count = its money is also in your own month
+  const pjAll = () => D().projects || [], pjOn = () => !!D().settings.projects, pjGet = (id) => pjAll().find(p => p.id === id) || null;
+  const pjActive = () => pjOn() ? pjAll().filter(p => !p.done) : [];
+  const pjOfCat = (id) => { const top = id && Store.topCategory(id); return top && top.pj && pjGet(top.pj) ? top.pj : null; };
+  const pjOf = (t) => t && (t.type === 'expense' || t.type === 'income') ? pjOfCat(t.categoryId) : null;
+  const pjApart = (id) => { const p = pjGet(pjOfCat(id)); return !!p && !p.count; };   // its money stays out of your own month
+  const pjLive = (c) => { const top = c && Store.topCategory(c.id); return !top || !top.pj || pjActive().some(p => p.id === top.pj); };   // can be picked now
+  const pjName = (p) => splitEmoji(p.name).label || p.name, pjEmoji = (p) => splitEmoji(p.name).emoji || '📁';
+  // your own money: everything except the projects that do not count in your month
+  function myTxs() {
+    const off = new Set(pjAll().filter(p => !p.count).map(p => p.id)); if (!off.size) return D().txs;
+    const out = new Set(D().categories.filter(c => { const top = Store.topCategory(c.id); return top && off.has(top.pj); }).map(c => c.id));
+    return out.size ? D().txs.filter(t => !out.has(t.categoryId)) : D().txs;
+  }
 
   // ---------- helpers ----------
   function catInfo(tx) {
@@ -30,14 +48,14 @@
   }
   // Need / Want: a transaction's own tag, else its category's default (or the old "- Needs"/"- Wants" name)
   function catNw(catId) {
-    const top = Store.topCategory(catId); if (!top) return null;
+    const top = Store.topCategory(catId); if (!top || top.pj) return null;   // a project's costs are not a need or a want
     if (/(bank|transfer|atm)\s*(fee|charge)/i.test(Store.category(catId).name) && (top.id !== catId || !top.nw)) return 'need';   // bank fees can't be avoided
     const own = Store.category(catId).nw; if (top.id !== catId && own) return own === 'ask' ? null : own;
     if (top.nw === 'need' || top.nw === 'want') return top.nw;
     if (top.nw === 'ask') return null;
     return /needs/i.test(top.name) ? 'need' : /wants/i.test(top.name) ? 'want' : null;
   }
-  const nwOf = (tx) => tx.type === 'expense' ? (tx.nw || catNw(tx.categoryId)) : null;
+  const nwOf = (tx) => tx.type === 'expense' ? (pjOfCat(tx.categoryId) ? 'need' : tx.nw || catNw(tx.categoryId)) : null;
   const isPerson = (a) => !!a && (a.person || /people|lend|loan|debt|owe/i.test((D().groups.find(g => g.id === a.groupId) || {}).name || ''));
   // the little picture in front of an account: bank colour + short name, a person's first letter, or an emoji
   function accLook(a) {
@@ -120,7 +138,7 @@
   const sameDay = (y, m) => { const d = addDays(mStart(y, m), daysFrom(mStart(...curMonth()), today())), e = mEnd(y, m); return d < e ? d : e; };
 
   const PAY = /salar|\bwages?\b|\bpay ?(roll|day|che(ck|que))\b/i;
-  const isSalary = (t) => t.type === 'income' && PAY.test([t.note, t.shop, (Store.category(t.categoryId) || {}).name, (Store.topCategory(t.categoryId) || {}).name].join(' '));
+  const isSalary = (t) => t.type === 'income' && !pjOfCat(t.categoryId) && PAY.test([t.note, t.shop, (Store.category(t.categoryId) || {}).name, (Store.topCategory(t.categoryId) || {}).name].join(' '));
   // the salary nearest to the usual first day of a month (typed or from an SMS, it is the same)
   function salaryNear(y, m) {
     const u = usualStart(y, m), a = addDays(u, -10), b = addDays(u, FAR), td = today();
@@ -382,7 +400,7 @@
   const lostList = (id) => D().txs.filter(t => isLost(t) && t.accountId === id);
   const lostOf = (id) => cents(lostList(id).reduce((s, t) => s + t.amount, 0));
   async function loanLostCategory() {
-    const find = () => D().categories.find(c => c.type === 'expense' && !c.deleted && LOST.test(c.name));
+    const find = () => D().categories.find(c => c.type === 'expense' && !c.deleted && !c.pj && LOST.test(c.name));
     if (!find()) await Store.upsertCategory({ name: '💔 Lost loans', type: 'expense', parentId: null });
     return find().id;
   }
@@ -669,7 +687,7 @@
     const L = { ...link }, named = () => { L.name = acc ? shName(Store.account(acc)) : link.name; }, known = !!acc && (Store.account(acc).shareIds || []).includes(link.id); named();
     const items = shItems(L, acc); let wallet = null, busy = false; const cat = {}, main = items[0], accs = homeAccs(), last = localStorage.getItem('lastSettle'), mine = () => acc ? accLabel(Store.account(acc)) : L.name;
     wallet = (accs.find(x => x.id === last) || accs.find(x => /cash|wallet/i.test(x.name)) || accs[0] || {}).id || null;
-    const setCats = () => items.forEach(x => { if (x.e.k === 's' && x.v < 0 && !cat[x.i]) cat[x.i] = guessCategory(x.e.note, x.e.date) || (D().categories.find(c => c.type === 'expense' && !c.deleted && splitEmoji(c.name).label.toLowerCase() === x.e.note.toLowerCase()) || {}).id || null; });
+    const setCats = () => items.forEach(x => { if (x.e.k === 's' && x.v < 0 && !cat[x.i]) cat[x.i] = guessCategory(x.e.note, x.e.date) || (D().categories.find(c => c.type === 'expense' && !c.deleted && !c.pj && splitEmoji(c.name).label.toLowerCase() === x.e.note.toLowerCase()) || {}).id || null; });
     setCats();
     if (ans && main.st !== 'done') { main.like = null; main.whole = null; if (ans.how === 'diff') main.st = 'new'; else { main.st = ans.how === 'rep' ? 'rep' : 'typed'; main.t = ans.t; main.was = Store.effect(ans.t, acc); } }
     const fresh = () => items.some(x => x.st !== 'done' && x.st !== 'skip'), again = (how, t) => openShareAdd(link, acc, { how, t });
@@ -812,7 +830,8 @@
     const c = catInfo(t);
     const acc = Store.account(t.accountId);
     const paid = t.split && !extra ? paidOf(t) : t.amount; if (paid !== t.amount) extra = `<small>paid ${money(paid, false)}</small>`;
-    const meta = [t.split && '👥 ' + splitNames(t), c.sub, t.type !== 'transfer' && acc && !(t.split && t.split.by) ? accLabel(acc) : '', t.note, t.shop, t.fx, (t.tags || []).map(g => '#' + g).join(' ')].filter(Boolean).map(esc).join(' · ');
+    const pj = pjOn() && S.page !== 'pj' && pjGet(pjOf(t));
+    const meta = (pj ? `<b class="tx-pj">${esc(pj.name)}</b> · ` : '') + [t.split && '👥 ' + splitNames(t), c.sub, t.type !== 'transfer' && acc && !(t.split && t.split.by) ? accLabel(acc) : '', t.note, t.shop, t.fx, (t.tags || []).map(g => '#' + g).join(' ')].filter(Boolean).map(esc).join(' · ');
     const sign = t.type === 'income' ? '+' : t.type === 'expense' ? '−' : t.type === 'adjust' ? (t.amount >= 0 ? '+' : '−') : '';
     return `<button class="tx" data-tx="${esc(t.id)}">
       ${txIcon(t, c)}
@@ -821,12 +840,12 @@
   }
   function bindTxRows(root) { $$('[data-tx]', root).forEach(b => b.onclick = () => openEditor(D().txs.find(t => t.id === b.dataset.tx))); }
 
-  function dayGroups(list) {
+  function dayGroups(list, sum) {   // sum = the entries that count in the day's total
     const by = new Map();
     for (const t of list) { if (!by.has(t.date)) by.set(t.date, []); by.get(t.date).push(t); }
     let html = '';
     for (const [date, ts] of by) {
-      const tt = totals(ts);
+      const tt = totals(sum ? ts.filter(t => sum.has(t)) : ts);
       html += `<section class="day" id="day-${date}"><header class="day-h"><span>${esc(dayLabel(date))}</span>
         <span class="day-tot">${tt.inc ? `<span class="inc">+${short(tt.inc)}</span>` : ''}${tt.exp ? `<span class="exp">−${short(tt.exp)}</span>` : ''}</span></header>
         ${ts.map(t => txRow(t)).join('')}</section>`;
@@ -835,8 +854,8 @@
   }
 
   // ---------- FILTER ----------
-  const F = { types: [], cats: [], accs: [], nw: [], tags: [], shops: [], min: '', max: '', period: 'month' };
-  const filterCount = () => F.types.length + F.cats.length + F.accs.length + F.nw.length + F.tags.length + F.shops.length + (F.min !== '' ? 1 : 0) + (F.max !== '' ? 1 : 0) + (F.period !== 'month' ? 1 : 0);
+  const F = { types: [], cats: [], accs: [], nw: [], tags: [], shops: [], pjs: [], min: '', max: '', period: 'month' };
+  const filterCount = () => F.types.length + F.cats.length + F.accs.length + F.nw.length + F.tags.length + F.shops.length + F.pjs.length + (F.min !== '' ? 1 : 0) + (F.max !== '' ? 1 : 0) + (F.period !== 'month' ? 1 : 0);
   const filterOn = () => filterCount() > 0;
   function inFilterPeriod(t) {
     return F.period === 'all' ? true : F.period === 'year' ? inPeriod(t, S.y, null) : inPeriod(t, S.y, S.m);
@@ -844,6 +863,7 @@
   function matchFilter(t) {
     if (F.types.length && !F.types.includes(t.type)) return false;
     if (F.cats.length) { const top = t.categoryId && Store.topCategory(t.categoryId); if (!top || !F.cats.includes(top.id)) return false; }
+    if (F.pjs.length && !F.pjs.includes(pjOf(t))) return false;
     if (F.accs.length && !F.accs.includes(t.accountId) && !F.accs.includes(t.toAccountId)) return false;
     if (F.nw.length) { if (t.type !== 'expense') return false; if (!F.nw.includes(nwOf(t) || 'none')) return false; }
     if (F.shops.length) { const s = shopFor(t); if (!s || !F.shops.includes(s.k)) return false; }
@@ -861,6 +881,7 @@
     F.nw.forEach(v => chips.push(['nw', v, v === 'need' ? '✅ Need' : v === 'want' ? '🎈 Want' : 'Not set']));
     F.cats.forEach(v => chips.push(['cats', v, nm(Store.category(v))]));
     F.accs.forEach(v => chips.push(['accs', v, Store.account(v) ? accLabel(Store.account(v)) : '?']));
+    F.pjs.forEach(v => chips.push(['pjs', v, (pjGet(v) || { name: '?' }).name]));
     F.shops.forEach(v => chips.push(['shops', v, '🛍️ ' + shopTitle(v)]));
     F.tags.forEach(v => chips.push(['tags', v, '#' + v]));
     if (F.min !== '') chips.push(['min', '', '≥ ' + money(+F.min, false)]);
@@ -885,7 +906,7 @@
           const few = allShops ? shops.slice(0, 60) : shops.filter((s, i) => i < 10 || draft.shops.includes(s[0]));
           for (const k of draft.shops) if (!few.some(s => s[0] === k)) few.push([k, shopTitle(k), 0]);
           const types = draft.types.length ? draft.types : ['expense', 'income'];
-          const cats = d.categories.filter(c => !c.parentId && !c.deleted && types.includes(c.type)).sort((a, b) => a.type.localeCompare(b.type) || a.order - b.order);
+          const cats = d.categories.filter(c => !c.parentId && (!c.deleted && !c.pj || draft.cats.includes(c.id)) && types.includes(c.type)).sort((a, b) => a.type.localeCompare(b.type) || a.order - b.order);
           const accs = d.accounts.filter(a => !a.hidden).sort((a, b) => a.order - b.order);
           body.innerHTML = `
             <label class="lbl">Period</label><div class="chip-row">
@@ -894,6 +915,7 @@
             <label class="lbl">Need or Want</label><div class="chip-row wrap">${chip('nw', 'need', '✅ Need')}${chip('nw', 'want', '🎈 Want')}${chip('nw', 'none', 'Not set')}</div>
             ${allTags().length ? `<label class="lbl">Tag</label><div class="chip-row wrap">${allTags().map(g => chip('tags', g, '#' + esc(g))).join('')}</div>` : ''}
             ${few.length ? `<label class="lbl">Shop or note</label><div class="chip-row wrap">${few.map(s => chip('shops', s[0], esc(s[1]))).join('')}${!allShops && shops.length > few.length ? '<button class="chip ghost" data-moreshops>More ▾</button>' : ''}</div>` : ''}
+            ${pjOn() && pjAll().length ? `<label class="lbl">Project</label><div class="chip-row wrap">${pjAll().map(p => chip('pjs', p.id, esc(p.name))).join('')}</div>` : ''}
             <label class="lbl">Category</label><div class="chip-row wrap">${cats.map(c => { const s = splitEmoji(c.name); return chip('cats', c.id, `<span class="chip-ic">${s.emoji || Icons.emoji(Icons.forName(c.name, c.type))}</span>${esc(s.label)}`); }).join('')}</div>
             <label class="lbl">Account</label><div class="chip-row wrap">${accs.map(a => chip('accs', a.id, accName(a))).join('')}</div>
             <label class="lbl">Amount</label><div class="amt-range">
@@ -908,7 +930,7 @@
           paintCount();
         };
         const paintCount = () => { el.querySelector('#fs-apply').textContent = `Show ${count()} transactions`; };
-        el.querySelector('#fs-reset').onclick = () => { Object.assign(draft, { types: [], cats: [], accs: [], nw: [], tags: [], shops: [], min: '', max: '', period: 'month' }); paint(); };
+        el.querySelector('#fs-reset').onclick = () => { Object.assign(draft, { types: [], cats: [], accs: [], nw: [], tags: [], shops: [], pjs: [], min: '', max: '', period: 'month' }); paint(); };
         el.querySelector('#fs-apply').onclick = () => {
           const num = (v) => { const n = parseFloat(String(v).replace(/,/g, '')); return n >= 0 ? String(n) : ''; };
           draft.min = num(body.querySelector('#fs-min').value); draft.max = num(body.querySelector('#fs-max').value);
@@ -950,7 +972,7 @@
   }
   const tplRule = (shop) => { const l = D().settings.tpl || []; for (const t of TEMPLATES) if (t.id !== 'basic' && l.includes(t.id)) { const r = t.sms.find(([re]) => re.test(shop)); if (r) return r[1]; } return null; };
   // a category by the name it had in the template (it may have another name now)
-  const catByKey = (key) => { const k = key.toLowerCase(), live = D().categories.filter(c => c.type === 'expense' && !c.deleted && (!c.parentId || !(Store.category(c.parentId) || { deleted: true }).deleted)), is = (f) => live.find(c => String(f(c) || '').toLowerCase() === k); const c = is(c => c.tk) || is(c => splitEmoji(c.name).label.trim()); return c ? c.id : null; };
+  const catByKey = (key) => { const k = key.toLowerCase(), live = D().categories.filter(c => c.type === 'expense' && !c.deleted && !c.pj && (!c.parentId || !(Store.category(c.parentId) || { deleted: true }).deleted)), is = (f) => live.find(c => String(f(c) || '').toLowerCase() === k); const c = is(c => c.tk) || is(c => splitEmoji(c.name).label.trim()); return c ? c.id : null; };
   const hmOf = (t) => { const w = new Date(t.time || 0); return isoDate(w) === t.date ? pad(w.getHours()) + ':' + pad(w.getMinutes()) : null; };
   // the template is not sure (a weekend ride): the choices to show
   function askCats(shop, date, hm) {
@@ -960,14 +982,14 @@
   // ref = the phone number a reload was for: what you chose for that number wins, and a choice for another number does not count
   function guessCategory(shop, date, hm, ref) {
     if (!shop) return null;
-    const last = ref && D().txs.filter(t => t.type === 'expense' && t.ref === ref && t.categoryId).sort(sortTx)[0], lc = last && Store.category(last.categoryId); if (lc && !lc.deleted) return lc.id;
+    const last = ref && D().txs.filter(t => t.type === 'expense' && t.ref === ref && t.categoryId).sort(sortTx)[0], lc = last && Store.category(last.categoryId); if (lc && !lc.deleted && pjLive(lc)) return lc.id;
     const k = shopKey(shop), d = D(), r = tplRule(shop), slot = r && r.on ? slotOf(r.on, date, hm) : '';
     if (k.length >= 3) {
-      const past = d.txs.filter(t => t.type === 'expense' && t.categoryId && !t.ref && shopKey(shopText(t)) === k && (!slot || slotOf(r.on, t.date, hmOf(t)) === slot)).sort(sortTx)[0];
+      const past = d.txs.filter(t => t.type === 'expense' && t.categoryId && !t.ref && shopKey(shopText(t)) === k && pjLive(Store.category(t.categoryId)) && (!slot || slotOf(r.on, t.date, hmOf(t)) === slot)).sort(sortTx)[0];
       if (past && Store.category(past.categoryId) && !Store.category(past.categoryId).deleted) return past.categoryId;
     }
     if (r) { const v = slot ? r[slot] : r; if (Array.isArray(v)) { if (askCats(shop, date, hm).length > 1) return null; } else { const c = catByKey(v); if (c) return c; } }
-    const live = (c) => c && !c.deleted, cats = d.categories.filter(c => live(c) && c.type === 'expense' && (!c.parentId || live(Store.category(c.parentId))));
+    const live = (c) => c && !c.deleted, cats = d.categories.filter(c => live(c) && !c.pj && c.type === 'expense' && (!c.parentId || live(Store.category(c.parentId))));
     const label = (c) => splitEmoji(c.name).label.toLowerCase().trim();
     const rule = SHOP_RULES.find(([re]) => re.test(shop)); if (!rule) return null;
     for (const w of rule.slice(1)) {
@@ -982,7 +1004,7 @@
     const n = new Map(), live = (c) => c && !c.deleted;
     for (const t of D().txs) if (t.type === type && t.categoryId && shopKey(shopText(t)) === k) {
       const c = Store.category(t.categoryId);
-      if (live(c) && (!c.parentId || live(Store.category(c.parentId)))) n.set(c.id, (n.get(c.id) || 0) + 1);
+      if (live(c) && pjLive(c) && (!c.parentId || live(Store.category(c.parentId)))) n.set(c.id, (n.get(c.id) || 0) + 1);
     }
     return [...n].sort((a, b) => b[1] - a[1]);
   }
@@ -1305,18 +1327,22 @@
   }
   const smsMissing = (d) => !(d.amount > 0) ? 'amount' : !d.accountId && !d.newBank ? 'account'
     : d.type === 'transfer' ? (!d.toAccountId || d.toAccountId === d.accountId ? 'to' : '') : !d.categoryId ? 'category' : '';
-  const catLabel = (id) => { const c = Store.category(id); if (!c) return ''; const top = Store.topCategory(id), s = splitEmoji(top.name); return `${s.emoji || Icons.emoji(Icons.forName(top.name, top.type))} ${top.id === id ? s.label : splitEmoji(c.name).label}`.trim(); };
+  const catLabel = (id, plain) => { const c = Store.category(id); if (!c) return ''; const top = Store.topCategory(id), s = splitEmoji(top.name), p = !plain && pjGet(pjOfCat(id)); return `${s.emoji || Icons.emoji(Icons.forName(top.name, top.type))} ${top.id === id ? s.label : splitEmoji(c.name).label}`.trim() + (p ? ` · ${pjName(p)}` : ''); };
 
   function pickList(title, html, onPick) {
     sheet(`<div class="sheet-body"><h3>${esc(title)}</h3>${html}</div>`, { onMount: (el, close) => {
       $$('[data-pick]', el).forEach(b => b.onclick = () => { close(); onPick(b.dataset.pick); });
     } });
   }
-  function pickCategory(type, onPick, turn, note) {
-    const cats = D().categories.filter(c => c.type === type && !c.deleted), tops = cats.filter(c => !c.parentId).sort((a, b) => a.order - b.order);
-    const hist = note ? shopHistory(note, type).slice(0, 2) : [];   // the 2 categories this shop had most
-    pickList('Pick a category', (hist.length ? `<label class="lbl">${esc(shopOf(note))} <span class="lbl-hint">you used before</span></label><div class="chip-row wrap pick-hist">${hist.map(([id, n]) => `<button class="chip pick-top" data-pick="${esc(id)}">${esc(catLabel(id))} (${n})</button>`).join('')}</div>` : '') + tops.map(t => `<div class="pick-cat"><button class="chip pick-top" data-pick="${esc(t.id)}">${esc(catLabel(t.id))}</button>${
-      cats.filter(c => c.parentId === t.id).sort((a, b) => a.order - b.order).map(c => `<button class="chip ghost" data-pick="${esc(c.id)}">${esc(splitEmoji(c.name).label)}</button>`).join('')}</div>`).join('')
+  // o.pj = only this project's categories; else your own first, then those of each project
+  function pickCategory(type, onPick, turn, note, o = {}) {
+    const cats = D().categories.filter(c => c.type === type && !c.deleted), tops = cats.filter(c => !c.parentId && (o.pj ? c.pj === o.pj : !c.pj)).sort((a, b) => a.order - b.order);
+    const hist = note ? shopHistory(note, type).filter(([id]) => !o.pj || pjOfCat(id) === o.pj).slice(0, 2) : [];   // the 2 categories this shop had most
+    const row = (t) => `<div class="pick-cat"><button class="chip pick-top" data-pick="${esc(t.id)}">${esc(catLabel(t.id, true))}</button>${
+      cats.filter(c => c.parentId === t.id).sort((a, b) => a.order - b.order).map(c => `<button class="chip ghost" data-pick="${esc(c.id)}">${esc(splitEmoji(c.name).label)}</button>`).join('')}</div>`;
+    const pjs = o.pj || o.own ? '' : pjActive().map(p => { const l = pjCats(p.id, type); return l.length ? `<label class="lbl">${esc(p.name)}</label><div class="chip-row wrap">${l.map(c => `<button class="chip" data-pick="${esc(c.id)}">${esc(catLabel(c.id, true))}</button>`).join('')}</div>` : ''; }).join('');
+    pickList('Pick a category', (hist.length ? `<label class="lbl">${esc(shopOf(note))} <span class="lbl-hint">you used before</span></label><div class="chip-row wrap pick-hist">${hist.map(([id, n]) => `<button class="chip pick-top" data-pick="${esc(id)}">${esc(catLabel(id, !!o.pj))} (${n})</button>`).join('')}</div>` : '')
+      + (o.pj ? `<div class="chip-row wrap">${tops.map(c => `<button class="chip" data-pick="${esc(c.id)}">${esc(catLabel(c.id, true))}</button>`).join('')}</div>` : tops.map(row).join('')) + pjs
       + (turn ? `<button class="link-btn" data-pick="turn">${turn}</button>` : ''), onPick);
   }
   function pickAccount(title, skip, onPick, turn) {
@@ -1687,10 +1713,10 @@
     const months = [];
     for (let i = yearOnly ? 11 : 5; i >= 0; i--) {
       const d = new Date(S.y, (yearOnly ? 11 : S.m) - i, 1);
-      months.push({ l: MONTHS[d.getMonth()], v: D().txs.filter(t => has(t) && inPeriod(t, d.getFullYear(), d.getMonth())).reduce((s, t) => s + t.amount, 0) });
+      months.push({ l: MONTHS[d.getMonth()], v: myTxs().filter(t => has(t) && inPeriod(t, d.getFullYear(), d.getMonth())).reduce((s, t) => s + t.amount, 0) });
     }
     const max = Math.max(1, ...months.map(x => x.v));
-    const list = D().txs.filter(t => has(t) && inPeriod(t, S.y, yearOnly ? null : S.m)).sort(sortTx);
+    const list = myTxs().filter(t => has(t) && inPeriod(t, S.y, yearOnly ? null : S.m)).sort(sortTx);
     sheet(`<div class="sheet-body"><h3>#${esc(tag)}</h3>
       <p class="muted">${yearOnly ? S.y : MONTHS[S.m] + ' ' + S.y} · ${list.length} ${list.length === 1 ? "entry" : "entries"} · <b>${money(list.reduce((s, t) => s + t.amount, 0))}</b></p>
       <div class="tag-months">${months.map((x, i) => `<div class="${!yearOnly && i === months.length - 1 ? 'cur' : ''}"><small>${x.v ? short(x.v) : ''}</small><i style="height:${x.v ? Math.max(3, x.v / max * 74) : 0}px"></i><span>${x.l}</span></div>`).join('')}</div></div>
@@ -1925,7 +1951,7 @@
   }
   // the category a ready bill usually belongs to
   function billCat(p, name) {
-    const cats = D().categories.filter(c => c.type === 'expense' && !c.deleted && (!c.parentId || !(Store.category(c.parentId) || { deleted: true }).deleted)), lab = (c) => splitEmoji(c.name).label.trim();
+    const cats = D().categories.filter(c => c.type === 'expense' && !c.deleted && !c.pj && (!c.parentId || !(Store.category(c.parentId) || { deleted: true }).deleted)), lab = (c) => splitEmoji(c.name).label.trim();
     const hit = p && p[3] && (cats.find(c => c.parentId && p[3].test(lab(c))) || cats.find(c => p[3].test(lab(c)))); return (hit || (SUB_SHOP.test(name || '') && (cats.find(c => /^streaming|^software/i.test(lab(c)) && !/ai/i.test(name)) || cats.find(c => /subscri/i.test(lab(c))))) || cats.find(c => !c.parentId && /^(bills?|utilities)\b/i.test(lab(c))) || {}).id || null;
   }
   function openSubFind() {
@@ -2212,11 +2238,11 @@
   }
 
   // ---------- BUDGETS · SAFE TO SPEND · TAGGING ----------
-  const budgetCats = () => D().categories.filter(c => c.type === 'expense' && !c.parentId && !c.deleted && +c.budget > 0).sort((x, y) => x.order - y.order);
+  const budgetCats = () => D().categories.filter(c => c.type === 'expense' && !c.parentId && !c.deleted && !c.pj && +c.budget > 0).sort((x, y) => x.order - y.order);
   // spending per top category for one month
   function spentByTop(y, m) {
     const out = new Map();
-    for (const t of D().txs) if (t.type === 'expense' && inPeriod(t, y, m)) {
+    for (const t of myTxs()) if (t.type === 'expense' && inPeriod(t, y, m)) {
       const top = t.categoryId && Store.topCategory(t.categoryId); if (!top) continue;
       out.set(top.id, (out.get(top.id) || 0) + t.amount);
     }
@@ -2242,14 +2268,14 @@
   }
   // what's left this month: income − spent − still to pay − savings goal. Always the real month, whatever month is on screen
   function monthLeft() {
-    const [y, m] = curMonth(), list = D().txs.filter(t => inPeriod(t, y, m)), tt = totals(list), spent = spentByTop(y, m);
-    const end = mEnd(y, m), bills = subNext().filter(x => x.d <= end && !x.s.toId);   // subscriptions not paid yet
+    const [y, m] = curMonth(), list = myTxs().filter(t => inPeriod(t, y, m)), tt = totals(list), spent = spentByTop(y, m);
+    const end = mEnd(y, m), bills = subNext().filter(x => x.d <= end && !x.s.toId && !pjApart(x.s.categoryId));   // subscriptions not paid yet
     const inCat = (id) => bills.filter(x => (x.s.categoryId && Store.topCategory(x.s.categoryId) || {}).id === id).reduce((a, x) => a + x.s.amount, 0);
     let reserve = 0;   // Need budgets not used yet (rent, bills…), without the subscriptions already counted
     for (const c of budgetCats()) if (catNw(c.id) === 'need') reserve += Math.max(0, +c.budget - (spent.get(c.id) || 0) - inCat(c.id));
     const toPay = bills.reduce((a, x) => a + x.s.amount, 0), saved = Math.max(0, savedIn(list)), goal = saveTarget() / 100 * tt.inc;
     // last month up to the same day
-    const pm = monthOf(y, m, 1), upto = sameDay(...pm), was = totals(D().txs.filter(t => inPeriod(t, ...pm) && t.date <= upto)).exp;
+    const pm = monthOf(y, m, 1), upto = sameDay(...pm), was = totals(myTxs().filter(t => inPeriod(t, ...pm) && t.date <= upto)).exp;
     const sofar = totals(list.filter(t => t.date <= today())).exp;
     return { inc: tt.inc, exp: tt.exp, bills, toPay, reserve, saved, goal, left: tt.inc - tt.exp - toPay - reserve - Math.max(goal, saved), was, sofar };
   }
@@ -2277,8 +2303,8 @@
   // what is usual: the middle one of the last 3 full months (one very big month does not count, as it would in an average)
   function budUsual() {
     const cur = curMonth(), first = D().txs.reduce((a, t) => !a || t.date < a ? t.date : a, ''), months = [];
-    for (let i = 3; i >= 1; i--) { const p = monthOf(...cur, i); if (first && mEnd(...p) >= first) months.push({ m: p[1], spent: spentByTop(...p), inc: totals(D().txs.filter(t => inPeriod(t, ...p))).inc }); }
-    const all = D().categories.filter(c => c.type === 'expense' && !c.parentId && !c.deleted).sort((x, y) => x.order - y.order);
+    for (let i = 3; i >= 1; i--) { const p = monthOf(...cur, i); if (first && mEnd(...p) >= first) months.push({ m: p[1], spent: spentByTop(...p), inc: totals(myTxs().filter(t => inPeriod(t, ...p))).inc }); }
+    const all = D().categories.filter(c => c.type === 'expense' && !c.parentId && !c.deleted && !c.pj).sort((x, y) => x.order - y.order);
     const cats = all.map(c => { const l = months.map(x => Math.round((x.spent.get(c.id) || 0) * 100) / 100); return { c, ...budLabel(c), l, usual: Math.round(middle(l)), nw: catNw(c.id) }; });
     const total = cats.reduce((s, x) => s + x.usual, 0);
     for (const x of cats) {
@@ -2374,7 +2400,7 @@
       let more = false, open = false, was = 0;
       const again = () => { paint(); render(); };
       const paint = () => {
-        const [y, m] = curMonth(), p = planOf(y, m), [ny, nm] = monthOf(y, m, -1), n = planOf(ny, nm), inc = totals(D().txs.filter(t => inPeriod(t, y, m))).inc;
+        const [y, m] = curMonth(), p = planOf(y, m), [ny, nm] = monthOf(y, m, -1), n = planOf(ny, nm), inc = totals(myTxs().filter(t => inPeriod(t, y, m))).inc;
         const savs = D().accounts.filter(a => !a.hidden && isSavings(a)), rows = budgetRows(y, m, true), row = (id, e, t, s, v) => `<button class="big-row" id="${id}"><i class="bp-e">${e}</i><span>${t}<small>${s}</small></span>${v}</button>`;
         const plan = `<button class="bp-card" id="bp-split"><span class="bp-top"><b>My split</b><em>Change ›</em></span>${planBar(p)}<small>Needs ${p.needs}% · Wants ${p.wants}% · Savings ${p.save}%</small>${planText(n) !== planText(p) ? `<small class="bp-next">From ${FULL[nm]}: ${planText(n)}</small>` : ''}</button>
           <p class="add-h">🐷 Savings</p>
@@ -2457,7 +2483,7 @@
 
   // untagged spending: tap Need or Want on each
   function openTagger(y, m) {
-    const pick = () => D().txs.filter(t => t.type === 'expense' && inPeriod(t, y, m) && !nwOf(t)).sort(sortTx);
+    const pick = () => myTxs().filter(t => t.type === 'expense' && inPeriod(t, y, m) && !nwOf(t)).sort(sortTx);
     sheet(`<div class="sheet-body tag-sheet"><h3>Tag your spending</h3><p class="muted small">Was it something you needed, or a want? This makes your money plan accurate.</p><div id="tag-list"></div></div>`,
       { full: true, onMount: (el, close) => {
         const paint = () => {
@@ -2500,13 +2526,13 @@
   }
   // day dots: wants spending per day vs a daily wants allowance (income × wants share ÷ days)
   function wantsAllowance(y, m) {
-    let inc = totals(D().txs.filter(t => inPeriod(t, y, m))).inc;
-    if (!inc) inc = totals(D().txs.filter(t => inPeriod(t, ...monthOf(y, m, 1)))).inc;
+    let inc = totals(myTxs().filter(t => inPeriod(t, y, m))).inc;
+    if (!inc) inc = totals(myTxs().filter(t => inPeriod(t, ...monthOf(y, m, 1)))).inc;
     return inc * planOf(y, m).wants / 100 / daysIn(y, m);
   }
   function dayStates(y, m) {
     const days = daysIn(y, m), from = mStart(y, m), allow = wantsAllowance(y, m), td = today(), wants = {};
-    for (const t of D().txs) if (t.type === 'expense' && inPeriod(t, y, m) && nwOf(t) === 'want') wants[t.date] = (wants[t.date] || 0) + t.amount;
+    for (const t of myTxs()) if (t.type === 'expense' && inPeriod(t, y, m) && nwOf(t) === 'want') wants[t.date] = (wants[t.date] || 0) + t.amount;
     const out = [];
     for (let i = 0; i < days; i++) {
       const ds = addDays(from, i), w = wants[ds] || 0;
@@ -2539,7 +2565,7 @@
   const piggy = (p) => `<span class="pig"><svg viewBox="0 0 44 44"><circle cx="22" cy="22" r="19" class="pig-bg"/><circle cx="22" cy="22" r="19" class="pig-fg" stroke-dasharray="${(p * 119.4).toFixed(1)} 200"/></svg><span>🐷</span></span>`;
   function savingCard() {
     if (!isThisMonth() || D().settings.hideSave) return '';
-    const list = D().txs.filter(t => inPeriod(t, S.y, S.m)), tt = totals(list);
+    const list = myTxs().filter(t => inPeriod(t, S.y, S.m)), tt = totals(list);
     const saved = Math.max(0, savedIn(list)), goal = saveTarget(S.y, S.m) / 100 * tt.inc, p = goal ? Math.min(1, saved / goal) : 0;
     const ls = logStreak(), gs = greenStreak(), { out, allow } = dayStates(S.y, S.m), jar = jarPending();
     return `<div class="save-card">
@@ -2590,14 +2616,14 @@
   function afterSaveFx(out, before) {
     const to = out.type === 'transfer' && Store.account(out.toAccountId), from = Store.account(out.accountId);
     if (to && isSavings(to) && !isSavings(from)) {
-      const list = D().txs.filter(t => inPeriod(t, S.y, S.m)), tt = totals(list), goal = saveTarget(S.y, S.m) / 100 * tt.inc, now = savedIn(list);
+      const list = myTxs().filter(t => inPeriod(t, S.y, S.m)), tt = totals(list), goal = saveTarget(S.y, S.m) / 100 * tt.inc, now = savedIn(list);
       setTimeout(() => coinDrop('🐷', `+${money(out.amount, false)} saved`), 300);
       if (goal && now >= goal && before < goal) setTimeout(() => { confetti(); toast('🎉 You reached this month\'s savings goal!'); }, 1300);
     }
     celebrateStreak();
   }
   function openSkip() {
-    const wants = D().categories.filter(c => c.type === 'expense' && !c.parentId && !c.deleted && catNw(c.id) === 'want').sort((x, y) => x.order - y.order);
+    const wants = D().categories.filter(c => c.type === 'expense' && !c.parentId && !c.deleted && !c.pj && catNw(c.id) === 'want').sort((x, y) => x.order - y.order);
     let cat = null;
     sheet(`<div class="sheet-body skip-sheet"><h3>🙅 I skipped it</h3><p class="muted small">Wanted to buy something but didn't? Add it here. It goes into your skipped jar until you move it to savings.</p>
       <label class="lbl">How much would it have cost?</label>
@@ -2711,7 +2737,7 @@
   const tplLabel = (n) => splitEmoji(n).label.trim().toLowerCase();
   // everything the picked templates would add: [{ name, type, nw, subs: [{ name, nw }] }] and savings accounts. Nothing twice
   function tplBuild(st) {
-    const live = st.fresh ? [] : D().categories.filter(c => !c.deleted && (!c.parentId || !(Store.category(c.parentId) || { deleted: true }).deleted));
+    const live = st.fresh ? [] : D().categories.filter(c => !c.deleted && !c.pj && (!c.parentId || !(Store.category(c.parentId) || { deleted: true }).deleted));
     const have = { expense: new Set(), income: new Set() }, tops = [], save = []; for (const c of live) have[c.type].add(tplLabel(c.name));
     const exists = (n, type) => live.some(c => c.type === type && !c.parentId && tplLabel(c.name) === tplLabel(n));
     const add = (name, type, nw, subs) => {
@@ -2736,7 +2762,7 @@
   }
   async function tplApply(st) {
     const d = D(), { tops, save } = tplBuild(st), off = (k) => st.off.has(k), now = Date.now();
-    if (st.fresh) d.categories = [];
+    if (st.fresh) d.categories = d.categories.filter(c => c.pj);
     let order = Math.max(0, ...d.categories.map(c => c.order || 0)), n = 0;
     for (const t of tops) {
       const kt = t.type + t.name; let p = t.old && d.categories.find(c => c.type === t.type && !c.parentId && !c.deleted && tplLabel(c.name) === tplLabel(t.name));
@@ -2880,8 +2906,8 @@
   // ---------- HOME: only the important things ----------
   const MONTH_FULL = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
   function goPage(p) {
-    if (p !== 'list') Object.assign(F, { types: [], cats: [], accs: [], nw: [], tags: [], shops: [], min: '', max: '', period: 'month' });
-    Object.assign(S, { tab: 'trans', page: p, searching: false, search: '', homeMode: 'list' }); window.scrollTo(0, 0); render();
+    if (p !== 'list') Object.assign(F, { types: [], cats: [], accs: [], nw: [], tags: [], shops: [], pjs: [], min: '', max: '', period: 'month' });
+    pjMonths = false; Object.assign(S, { tab: 'trans', page: p, searching: false, search: '', homeMode: 'list' }); window.scrollTo(0, 0); render();
   }
   function homeAccs() {   // the accounts you use most come first
     const from = isoDate(new Date(Date.now() - 60 * 864e5)), n = {};
@@ -2902,7 +2928,7 @@
     const byDay = new Map(), wk = new Map(), times = new Map(), notes = new Map(), nums = new Set();
     const r = (v) => Math.round(v || 0), R = (v) => { v = r(v); nums.add(Math.abs(v)); return 'Rs ' + Math.abs(v).toLocaleString('en-US'); };
     const P = (a, b) => { if (!b) return ''; const v = Math.round(Math.abs(a - b) / b * 100); nums.add(v); return ` (${v}%)`; };
-    for (const t of D().txs) if (t.type === 'expense') {
+    for (const t of myTxs()) if (t.type === 'expense') {
       const top = t.categoryId && Store.topCategory(t.categoryId); if (!top) continue;
       if (inPeriod(t, ...pm) && t.date <= upto) byDay.set(top.id, (byDay.get(top.id) || 0) + t.amount);
       if (inPeriod(t, y, m)) {
@@ -2929,7 +2955,7 @@ ${rows.join('\n')}`;
     return got.every(x => { const v = +x.replace(/,/g, ''); return nums.some(n => Math.abs(n - v) <= 1); });
   }
   // this month's entries, in a few characters: when they change, the tips are made again
-  const tipSig = () => { const [y, m] = curMonth(); let n = 0, v = 0; for (const t of D().txs) if ((t.type === 'expense' || t.type === 'income') && inPeriod(t, y, m)) { n++; v += t.amount; } return n + ':' + Math.round(v); };
+  const tipSig = () => { const [y, m] = curMonth(); let n = 0, v = 0; for (const t of myTxs()) if ((t.type === 'expense' || t.type === 'income') && inPeriod(t, y, m)) { n++; v += t.amount; } return n + ':' + Math.round(v); };
   let tipsBusy = false;
   async function tipsLoad() {
     if (!tipsOn() || tipsBusy || !navigator.onLine || D().txs.length < 20) return;
@@ -3000,14 +3026,15 @@ ${facts.text}` }] }],
       <div class="home-accs">${accs.map(a => `<button class="home-acc" data-hacc="${esc(a.id)}"><span>${accBadge(a)}<span>${esc(splitEmoji(a.name).emoji ? splitEmoji(a.name).label : a.name)}<small>${esc(no(a))}</small></span></span><b class="${(bal[a.id] || 0) < 0 ? 'exp' : ''}">${money(bal[a.id] || 0, false)}</b></button>`).join('')}</div>` : '',
       latest: `<div class="home-lbl">Latest <button id="list-all">See all</button></div>
       ${latest.length ? `<section class="day home-latest">${latest.map(t => txRow(t)).join('')}</section>` : '<p class="empty-msg">No entries yet.</p>'}`,
+      pjs: homeProjects(),
       cards: yourCards(),
     };
     return head + (vp ? `<button class="home-vo" id="home-vo">${IC('mic', 18)}<span><b>${vp} voice entr${vp === 1 ? 'y' : 'ies'}</b> not added yet</span><u>Open</u></button>` : '')
       + homeOrder().map(k => B[k] ? `<div class="hblk" data-blk="${k}">${B[k]}</div>` : '').join('');
   }
   // ---------- HOME BLOCKS: hold any block to change their order ----------
-  const HOME_BLOCKS = { hero: ['wallet', 'Top card', 'Left this month and the next bill'], tip: ['lightbulb', 'Tip of the day', 'One Gemini tip'], buds: ['target', 'Budgets', 'Turns red when you go over'], latest: ['list', 'Latest entries', 'Your 4 newest entries'], accs: ['landmark', 'Accounts', 'Your accounts, side by side'], cards: ['pin', 'Your cards', 'Week check-in and pinned questions'] };
-  const homeOrder = () => { let l = []; try { l = JSON.parse(localStorage.getItem('homeOrder') || '[]'); } catch (e) { l = []; } l = l.filter(k => HOME_BLOCKS[k]); if (l.length && !l.includes('buds')) l.splice(Math.max(l.indexOf('hero'), l.indexOf('tip')) + 1, 0, 'buds'); for (const k of Object.keys(HOME_BLOCKS)) if (!l.includes(k)) l.push(k); return l; };
+  const HOME_BLOCKS = { hero: ['wallet', 'Top card', 'Left this month and the next bill'], tip: ['lightbulb', 'Tip of the day', 'One Gemini tip'], buds: ['target', 'Budgets', 'Turns red when you go over'], latest: ['list', 'Latest entries', 'Your 4 newest entries'], pjs: ['chart-column', 'Projects', 'Profit or loss of your projects'], accs: ['landmark', 'Accounts', 'Your accounts, side by side'], cards: ['pin', 'Your cards', 'Week check-in and pinned questions'] };
+  const homeOrder = () => { let l = []; try { l = JSON.parse(localStorage.getItem('homeOrder') || '[]'); } catch (e) { l = []; } l = l.filter(k => HOME_BLOCKS[k]); if (l.length && !l.includes('buds')) l.splice(Math.max(l.indexOf('hero'), l.indexOf('tip')) + 1, 0, 'buds'); if (l.length && !l.includes('pjs')) l.splice(l.indexOf('latest') + 1, 0, 'pjs'); for (const k of Object.keys(HOME_BLOCKS)) if (!l.includes(k)) l.push(k); return l; };
   function arrangeHome() {
     sheet(`<div class="sheet-body arr"><div class="vo-head"><h3>Arrange Home</h3><button class="add-x" data-a="ok" aria-label="Done">${IC('x', 20)}</button></div>
       <p class="muted small">Drag a block by its handle to move it.</p><div class="arr-list" id="arr"></div>
@@ -3015,7 +3042,7 @@ ${facts.text}` }] }],
       ${localStorage.getItem('weekCardOff') === '1' ? `<button class="link-btn" id="arr-week">${IC('calendar-check', 14)} Show the week check-in again</button>` : ''}
       <button class="btn primary block" data-a="ok">Done</button></div>`, { onMount: (el, close) => {
       const box = el.querySelector('#arr');
-      const paint = (order) => { box.innerHTML = order.map(k => `<div class="arr-row" data-k="${k}"><span class="arr-h" aria-label="Drag">${IC('grip-vertical', 22)}</span><i>${IC(HOME_BLOCKS[k][0], 20)}</i><span><b>${HOME_BLOCKS[k][1]}</b><small>${HOME_BLOCKS[k][2]}</small></span></div>`).join(''); bind(); };
+      const paint = (order) => { box.innerHTML = order.filter(k => k !== 'pjs' || homeProjects()).map(k => `<div class="arr-row" data-k="${k}"><span class="arr-h" aria-label="Drag">${IC('grip-vertical', 22)}</span><i>${IC(HOME_BLOCKS[k][0], 20)}</i><span><b>${HOME_BLOCKS[k][1]}</b><small>${HOME_BLOCKS[k][2]}</small></span></div>`).join(''); bind(); };
       const save = () => { localStorage.setItem('homeOrder', JSON.stringify($$('.arr-row', box).map(r => r.dataset.k))); render(); };
       function bind() {
         $$('.arr-row', box).forEach(row => {
@@ -3049,7 +3076,7 @@ ${facts.text}` }] }],
   function weekNums() {
     const t = today(), d = parseDate(t), dow = (d.getDay() + 6) % 7, mon = isoDate(new Date(d.getTime() - dow * 864e5));   // the week starts on Monday
     const pMon = isoDate(new Date(parseDate(mon).getTime() - 7 * 864e5)), pTo = isoDate(new Date(parseDate(t).getTime() - 7 * 864e5));
-    const sp = (a, b) => D().txs.filter(x => x.type === 'expense' && x.date >= a && x.date <= b && x.note !== 'Difference').reduce((s, x) => s + x.amount, 0);
+    const sp = (a, b) => myTxs().filter(x => x.type === 'expense' && x.date >= a && x.date <= b && x.note !== 'Difference').reduce((s, x) => s + x.amount, 0);
     return { now: sp(mon, t), was: sp(pMon, pTo), day: dow, sunday: dow === 6 };
   }
   function weekLine(w) {
@@ -3088,7 +3115,8 @@ ${facts.text}` }] }],
       goPage('list');
     });
     $$('[data-hacc]', root).forEach(b => b.onclick = () => openAccount(b.dataset.hacc));
-    on('#home-vo', () => openVoice());
+    on('#home-vo', () => openVoice()); on('#pj-all', () => { S.pjMore = false; goPage('pjs'); });
+    $$('[data-pj]', root).forEach(b => b.onclick = () => pjOpen(b.dataset.pj));
     $$('[data-yc]', root).forEach(b => b.onclick = () => { const id = b.dataset.yc; if (id === 'bills') return openSubs(); if (id === 'week') { const [a, c] = [isoDate(new Date(parseDate(today()).getTime() - ((parseDate(today()).getDay() + 6) % 7) * 864e5)), today()]; return openAsk(null, { q: 'This week', f: { what: 'spent', cats: [], people: [], accs: [], words: '', from: a, to: c, title: 'This week' } }); }
       const p = pins().find(x => x.id === id); if (p) openAsk(null, p); });
     $$('[data-ycx]', root).forEach(b => b.onclick = () => { const id = b.dataset.ycx; if (id === 'bills') { localStorage.setItem('billCardHide', billSig(subNext().filter(x => x.n <= 7))); toast('Hidden until the next bill comes near'); } else if (id === 'week') { localStorage.setItem('weekCardOff', '1'); weekNotify(); toast('Hidden. Hold any block on Home to bring it back'); } else { pinsSave(pins().filter(x => x.id !== id)); toast('Removed from Home'); } render(); });
@@ -3145,6 +3173,8 @@ ${facts.text}` }] }],
     if (upd) out.push({ part: 'Checks', e: '<img class="upd-i" src="icons/icon-192.png" alt="">', t: `Version ${esc(upd.versionName)} is ready`, s: `You have version ${APP_VERSION}`, u: 'Update', go: () => nativeUpdate(true) });
     const bak = backupWarn(); if (bak) out.push({ part: 'Checks', ...bak });
     if (off) out.push({ part: 'Checks', e: '⚖️', t: `${esc(accLabel(off.a))} doesn't match the bank`, s: `Bank SMS ${money(off.b.bal, false)} · app ${money(off.app, false)}`, u: 'Check', go: () => openBal(off.a.id) });
+    for (const p of pjActive()) { const w = pjWorth(p)[0], s = w || p.kind === 'invest' ? pjSum(p) : null; if (!s || !s.n || bakHidden('pj' + p.id) || (w && daysFrom(w.d, today()) < 30)) continue;
+      out.push({ part: 'Projects', soft: true, e: esc(pjEmoji(p)), t: `What is ${esc(pjName(p))} worth now?`, s: w ? `Last time ${money(w.v, false)} on ${dm(w.d)}` : 'To see its profit or loss', u: 'Update', go: () => pjWorthSheet(p), hide: () => bakHide('pj' + p.id, 30) }); }
     const shops = async (v) => { D().settings.shopPics = v; await Store.save(); render(); toast(v ? 'Shop logos are on' : 'You can turn them on in More → Shop logos'); };
     if (names) out.push({ part: 'Idea', soft: true, e: '🛍️', t: 'Show shop logos?', s: `${esc(names)} · loaded from their own websites`, u: 'Show', go: () => shops(true), hide: () => shops(false) });
     return out;
@@ -3175,7 +3205,7 @@ ${facts.text}` }] }],
   }
   // entries without a category: the likely ones as buttons, one tap each
   function openSort() {
-    const often = (type) => { const n = new Map(); for (const t of D().txs) if (t.type === type) { const c = Store.category(t.categoryId); if (c && !c.deleted) n.set(c.id, (n.get(c.id) || 0) + 1); } return [...n].sort((a, b) => b[1] - a[1]).map(x => x[0]); };
+    const often = (type) => { const n = new Map(); for (const t of D().txs) if (t.type === type) { const c = Store.category(t.categoryId); if (c && !c.deleted && pjLive(c)) n.set(c.id, (n.get(c.id) || 0) + 1); } return [...n].sort((a, b) => b[1] - a[1]).map(x => x[0]); };
     const top = { expense: often('expense'), income: often('income') };
     sheet('<div class="sheet-body tag-sheet"><h3>Pick a category</h3><div id="sort-list"></div></div>', { full: true, onMount: (el, close) => {
       const box = el.querySelector('#sort-list');
@@ -3199,6 +3229,8 @@ ${facts.text}` }] }],
   // ---------- ALL ENTRIES: months, calendar, filter, search ----------
   function viewTrans() {
     if (inSetup()) return viewSetup();
+    if (S.page === 'pj' && !pjGet(S.pj)) S.page = 'pjs'; if (/^pjs?$/.test(S.page) && !pjOn()) S.page = 'home';
+    if (S.page === 'pjs') return viewProjects(); if (S.page === 'pj') return viewProject();
     if (!D().txs.length) return emptyState();
     if (filterOn() || S.searching) S.page = 'list';
     return S.page === 'todo' ? viewTodo() : S.page === 'list' ? viewList() : viewHome();
@@ -3206,7 +3238,8 @@ ${facts.text}` }] }],
   function viewList() {
     const all = D().txs;
     const list = all.filter(t => (filterOn() ? inFilterPeriod(t) && matchFilter(t) : inPeriod(t, S.y, S.m)) && !hidePart(t)).sort(sortTx);
-    const tt = totals(list);
+    const own = filterOn() || S.searching ? null : new Set(myTxs()), mine = own ? list.filter(t => own.has(t)) : list, apart = list.length - mine.length;   // project money is not in the month's numbers
+    const tt = totals(mine);
     let body;
     if (S.searching && S.search.trim()) {
       const q = S.search.trim().toLowerCase();
@@ -3219,9 +3252,9 @@ ${facts.text}` }] }],
       body = `<div class="search-sum">${found.length} found · <span class="inc">+${money(ft.inc, false)}</span> · <span class="exp">−${money(ft.exp, false)}</span></div>` +
         (found.length ? dayGroups(found) : `<p class="empty-msg">No matches</p>`);
     } else if (S.homeMode === 'calendar') {
-      body = calendar(list);
+      body = calendar(mine);
     } else {
-      body = list.length ? dayGroups(list.slice(0, 600)) : filterOn() ? `<p class="empty-msg">Nothing matches these filters.</p>`
+      body = list.length ? dayGroups(list.slice(0, 600), own) : filterOn() ? `<p class="empty-msg">Nothing matches these filters.</p>`
         : `<p class="empty-msg">No transactions in ${MONTHS[S.m]} ${S.y}.<br>Tap <b>+</b> to add one.</p>`;
     }
     const fc = filterCount();
@@ -3239,12 +3272,14 @@ ${facts.text}` }] }],
       ${S.searching ? '' : `<div class="summary">${fc ? `<small class="filter-note">Filtered · ${list.length} transactions · ${esc(periodLbl)}</small>` : ''}
         <div><label>Income</label><b class="inc">${money(tt.inc, false)}</b></div>
         <div><label>Expenses</label><b class="exp">${money(tt.exp, false)}</b></div>
-        <div><label>Balance</label><b>${money(tt.net, false)}</b></div></div>`}
+        <div><label>Balance</label><b>${money(tt.net, false)}</b></div></div>${apart && pjOn() ? `<button class="link-btn pj-note" id="pj-note">${apart} project entr${apart === 1 ? 'y is' : 'ies are'} not in these numbers ›</button>` : ''}`}
       <div class="list">${body}</div>`;
   }
   function bindTrans(root) {
     if (inSetup()) return bindSetup(root);
+    if (S.page === 'pjs') return bindProjects(root); if (S.page === 'pj') return bindProject(root);
     if (D().txs.length && S.page !== 'list') return S.page === 'todo' ? bindTodo(root) : bindHome(root);
+    const pn = $('#pj-note', root); if (pn) pn.onclick = () => { S.pjMore = false; goPage('pjs'); };
     const th = $('#to-home', root); if (th) th.onclick = () => goPage('home');
     bindMonthNav(root);
     bindTxRows(root);
@@ -3261,7 +3296,7 @@ ${facts.text}` }] }],
       if (k === 'min' || k === 'max') F[k] = ''; else if (k === 'period') F.period = 'month'; else F[k] = F[k].filter(v => v !== b.dataset.fv);
       render();
     });
-    const fcl = $('#f-clear', root); if (fcl) fcl.onclick = () => { Object.assign(F, { types: [], cats: [], accs: [], nw: [], tags: [], shops: [], min: '', max: '', period: 'month' }); render(); };
+    const fcl = $('#f-clear', root); if (fcl) fcl.onclick = () => { Object.assign(F, { types: [], cats: [], accs: [], nw: [], tags: [], shops: [], pjs: [], min: '', max: '', period: 'month' }); render(); };
     $$('[data-day]', root).forEach(b => b.onclick = () => {
       S.homeMode = 'list'; render();
       const el = document.getElementById('day-' + b.dataset.day);
@@ -3306,7 +3341,7 @@ ${facts.text}` }] }],
   }
   function viewStats() {
     const yearOnly = S.statsMode === 'year';
-    const list = D().txs.filter(t => inPeriod(t, S.y, yearOnly ? null : S.m));
+    const list = myTxs().filter(t => inPeriod(t, S.y, yearOnly ? null : S.m));
     const tt = totals(list);
     const type = S.statsType;
     const rows = list.filter(t => t.type === type);
@@ -3321,7 +3356,7 @@ ${facts.text}` }] }],
         key = c.id === top.id ? '_self' : c.id; name = c.id === top.id ? '(no subcategory)' : c.name;
       } else {
         const top = Store.topCategory(t.categoryId);
-        key = top ? top.id : '_none'; name = top ? top.name : 'Uncategorized';
+        key = top ? top.id : '_none'; name = top ? top.name + (pjOfCat(top.id) ? ` · ${pjName(pjGet(top.pj))}` : '') : 'Uncategorized';
       }
       const g = groups.get(key) || { key, name, value: 0, count: 0 };
       g.value += t.amount; g.count++; groups.set(key, g);
@@ -3372,7 +3407,7 @@ ${facts.text}` }] }],
     const series = [];
     for (let i = 5; i >= 0; i--) {
       const d = new Date(S.y, S.m - i, 1);
-      const t2 = totals(D().txs.filter(t => inPeriod(t, d.getFullYear(), d.getMonth())));
+      const t2 = totals(myTxs().filter(t => inPeriod(t, d.getFullYear(), d.getMonth())));
       series.push({ label: MONTHS[d.getMonth()], inc: t2.inc, exp: t2.exp });
     }
 
@@ -3430,7 +3465,7 @@ ${facts.text}` }] }],
     const cr = $('#crumb', root); if (cr) cr.onclick = () => { S.statsParent = null; render(); };
     $$('[data-nwl]', root).forEach(b => b.onclick = () => {
       const k = b.dataset.nwl, yearOnly = S.statsMode === 'year';
-      const list = D().txs.filter(t => t.type === 'expense' && inPeriod(t, S.y, yearOnly ? null : S.m) && (nwOf(t) || 'none') === k).sort(sortTx);
+      const list = myTxs().filter(t => t.type === 'expense' && inPeriod(t, S.y, yearOnly ? null : S.m) && (nwOf(t) || 'none') === k).sort(sortTx);
       sheet(`<div class="sheet-body"><h3>${k === 'need' ? 'Needs' : k === 'want' ? 'Wants' : 'Not set'}</h3>
         <p class="muted">${list.length} transactions · ${money(list.reduce((s, t) => s + t.amount, 0))}</p></div>
         <div class="list sheet-list">${dayGroups(list)}</div>`, { full: true, onMount: (el, close) => {
@@ -3472,7 +3507,7 @@ ${facts.text}` }] }],
   function openCat(id, type = S.statsType, y = S.y, m = S.m) {
     const c = Store.category(id); if (!c) return;
     const top = Store.topCategory(id), isSub = top && top.id !== id, name = splitEmoji(c.name).label;
-    const mine = D().txs.filter(t => { if (t.type !== type) return false; if (isSub) return t.categoryId === id; const p = Store.topCategory(t.categoryId); return p && p.id === id; });
+    const mine = (pjOfCat(id) ? D().txs : myTxs()).filter(t => { if (t.type !== type) return false; if (isSub) return t.categoryId === id; const p = Store.topCategory(t.categoryId); return p && p.id === id; });
     const inM = (back) => { const [a, b] = monthOf(y, m, back); return mine.filter(t => inPeriod(t, a, b)); };
     const live = isNow(y, m), [py, pm] = monthOf(y, m, 1), end = today(), pend = sameDay(py, pm), upto = (l, e) => live ? l.filter(t => t.date <= e) : l;
     const list = inM(0).sort(sortTx), now = sumOf(upto(list, end)), was = sumOf(upto(inM(1), pend)), diff = now - was, whole = (a, b) => oddMonth(a, b) ? range(a, b) : 'whole month';
@@ -3577,19 +3612,19 @@ ${facts.text}` }] }],
   // ---------- MONTHLY RECAP ----------
   // months in a row, ending with this one, where you saved at least your goal
   function goalRun(y, m) {
-    let n = 0; for (; n < 120; n++) { const [a, b] = monthOf(y, m, n), l = D().txs.filter(t => inPeriod(t, a, b)), inc = totals(l).inc; if (!inc || savedIn(l) < saveTarget(a, b) / 100 * inc) break; }
+    let n = 0; for (; n < 120; n++) { const [a, b] = monthOf(y, m, n), l = myTxs().filter(t => inPeriod(t, a, b)), inc = totals(l).inc; if (!inc || savedIn(l) < saveTarget(a, b) / 100 * inc) break; }
     return n;
   }
   function recapOf(y, m) {
-    const list = D().txs.filter(t => inPeriod(t, y, m)), ex = list.filter(t => t.type === 'expense'), [py, pm] = monthOf(y, m, 1), tt = totals(list), cats = [...spentByTop(y, m)].sort((a, b) => b[1] - a[1]), by = new Map();
+    const list = myTxs().filter(t => inPeriod(t, y, m)), ex = list.filter(t => t.type === 'expense'), [py, pm] = monthOf(y, m, 1), tt = totals(list), cats = [...spentByTop(y, m)].sort((a, b) => b[1] - a[1]), by = new Map();
     const shopIn = realShop(); for (const t of ex) { const s = shopIn(t); if (s) { const x = by.get(s.k) || by.set(s.k, { n: s.name, v: 0, t }).get(s.k); x.v += t.amount; } }
-    return { n: ex.length, exp: tt.exp, inc: tt.inc, was: totals(D().txs.filter(t => inPeriod(t, py, pm))).exp, pm, cat: cats[0], shop: [...by.values()].sort((a, b) => b.v - a.v)[0], saved: savedIn(list), goal: saveTarget(y, m) / 100 * tt.inc, run: goalRun(y, m) };
+    return { n: ex.length, exp: tt.exp, inc: tt.inc, was: totals(myTxs().filter(t => inPeriod(t, py, pm))).exp, pm, cat: cats[0], shop: [...by.values()].sort((a, b) => b.v - a.v)[0], saved: savedIn(list), goal: saveTarget(y, m) / 100 * tt.inc, run: goalRun(y, m) };
   }
   // the month that just ended, in the first 10 days of the new one, until you looked at it
   function recapDue() {
     const cur = curMonth(); if (daysFrom(mStart(...cur), today()) > 9) return null;
     const [y, m] = monthOf(...cur, 1); if (localStorage.getItem('recapSeen') === monthKey(y, m)) return null;
-    return D().txs.filter(t => t.type === 'expense' && inPeriod(t, y, m)).length >= 3 ? { y, m } : null;
+    return myTxs().filter(t => t.type === 'expense' && inPeriod(t, y, m)).length >= 3 ? { y, m } : null;
   }
   const recapSeen = (y, m) => { const k = monthKey(y, m); if (k > (localStorage.getItem('recapSeen') || '')) localStorage.setItem('recapSeen', k); };
   function openRecap(y, m) {
@@ -3611,7 +3646,7 @@ ${facts.text}` }] }],
 
   function showCategoryTx(key) {
     const yearOnly = S.statsMode === 'year';
-    const list = D().txs.filter(t => t.type === S.statsType && inPeriod(t, S.y, yearOnly ? null : S.m)).filter(t => {
+    const list = myTxs().filter(t => t.type === S.statsType && inPeriod(t, S.y, yearOnly ? null : S.m)).filter(t => {
       const top = Store.topCategory(t.categoryId);
       if (S.statsParent) return key === '_self' ? t.categoryId === S.statsParent : t.categoryId === key;
       return key === '_none' ? !top : top && top.id === key;
@@ -3644,7 +3679,7 @@ ${facts.text}` }] }],
     const extra = [], next = MILES.find(v => v > nw);
     if (next && nw > 0) extra.push(`🎯 <b>${money(next - nw, false)} to go</b> until ${kShort(next)}. You're ${Math.floor(nw / next * 100)}% there.`);
     let streak = 0;
-    for (let k = 1; k <= 24; k++) { const [yy, mm] = monthOf(y, m, k); let inc = 0, exp = 0, n = 0; for (const x of D().txs) if ((x.type === 'income' || x.type === 'expense') && inPeriod(x, yy, mm)) { n++; if (x.type === 'income') inc += x.amount; else exp += x.amount; } if (!n || inc <= exp) break; streak++; }
+    for (let k = 1; k <= 24; k++) { const [yy, mm] = monthOf(y, m, k); let inc = 0, exp = 0, n = 0; for (const x of myTxs()) if ((x.type === 'income' || x.type === 'expense') && inPeriod(x, yy, mm)) { n++; if (x.type === 'income') inc += x.amount; else exp += x.amount; } if (!n || inc <= exp) break; streak++; }
     if (streak >= 2) extra.push(`💪 <b>${streak} months in a row</b> saving more than you spend.`);
     const old = MILES.filter(v => miles[v] && v !== fresh).pop();
     if (old) { const dd = parseDate(miles[old]); extra.push(`🏅 You crossed <b>${kShort(old)}</b> in ${MONTH_FULL[dd.getMonth()]} ${dd.getFullYear()}. Look how far you've come.`); }
@@ -3882,6 +3917,7 @@ ${facts.text}` }] }],
         <button id="m-restore">${menuIc('rotate-ccw')}<span>Restore backup file<small>Load a .json backup made by this app</small></span></button>
         ${Tidy.needed(d) ? `<button id="m-tidy">${menuIc('wand-sparkles')}<span>Tidy up categories<small>Simpler, cleaner categories — see every change first</small></span></button>` : ''}
         <button id="m-subs">${menuIc('repeat')}<span>Bills and subscriptions<small>${subList().length ? `${subList().length} bill${subList().length > 1 ? 's' : ''} · next: ${esc((() => { const n = subList().map(s => [subDue(s), s.name]).sort()[0]; return n[1] + ', ' + dayLabel(n[0]); })())}` : 'Dialog, electricity, EMI, with a reminder'}</small></span></button>
+        <div class="pj-mrow"><button id="m-pjs">${menuIc('chart-column')}<span>Projects<small>${pjOn() && pjAll().length ? `${pjAll().length} project${pjAll().length === 1 ? '' : 's'} · tap to open` : 'Profit or loss for a business or investment'}</small></span></button><label class="switch"><input type="checkbox" id="m-pjon" aria-label="Projects" ${pjOn() ? 'checked' : ''}><i></i></label></div>
         <button id="m-budget">${menuIc('target')}<span>Budget and savings<small>${planText(planOf())} · ${(n => n ? n + ' category budget' + (n > 1 ? 's' : '') : 'no category budgets')(budgetCats().length)}</small></span></button>
         <button id="m-month">${menuIc('calendar-days')}<span>My months<small>Now: ${range(...curMonth())} · change the dates</small></span></button>
         <button id="m-cats">${menuIc('tag')}<span>Categories<small>Add, rename or remove categories</small></span></button>
@@ -4094,6 +4130,8 @@ ${facts.text}` }] }],
     $('#m-ai', root).onclick = () => openGemini();
     $$('[data-theme-pick]', root).forEach(b => b.onclick = () => { localStorage.setItem('theme', b.dataset.themePick); applyTheme(); render(); });
     $$('[data-logo-set]', root).forEach(b => b.onclick = async () => { D().settings[b.dataset.logoSet] = !!b.dataset.v; await Store.save(); render(); });
+    $('#m-pjon', root).onchange = (e) => pjSwitch(e.target.checked);
+    $('#m-pjs', root).onclick = () => { if (!pjOn()) return pjSwitch(true); S.pjMore = true; goPage('pjs'); };
     $('#m-budget', root).onclick = openBudgetPage;
     $$('[data-size-pick]', root).forEach(b => b.onclick = () => { localStorage.setItem('size', b.dataset.sizePick); document.documentElement.dataset.size = b.dataset.sizePick; render(); });
     const td = $('#m-tidy', root); if (td) td.onclick = openTidy;
@@ -4179,7 +4217,7 @@ ${facts.text}` }] }],
   const nwLabel = (v) => v === 'need' ? '✅ Need' : v === 'want' ? '🎈 Want' : '❔ Ask';
   function manageCategories(type) {
     const render2 = (el) => {
-      const tops = D().categories.filter(c => c.type === type && !c.parentId && !c.deleted).sort((a, b) => a.order - b.order);
+      const tops = D().categories.filter(c => c.type === type && !c.parentId && !c.deleted && !c.pj).sort((a, b) => a.order - b.order);
       el.querySelector('#cat-list').innerHTML = tops.map(t => {
         const subs = D().categories.filter(c => c.parentId === t.id && !c.deleted).sort((a, b) => a.order - b.order);
         const s = splitEmoji(t.name), ik = Icons.forName(t.name, t.type);
@@ -4204,9 +4242,9 @@ ${facts.text}` }] }],
       } });
   }
   // edit (or create) one category: emoji picker, name, Need/Want default, order, remove
-  function editCategory(id, parentId, type, done) {
-    const c = id ? Store.category(id) : { name: '', type, parentId: parentId || null };
-    const isTop = !c.parentId;
+  function editCategory(id, parentId, type, done, pj) {   // pj = a new category of this project
+    const c = id ? Store.category(id) : { name: '', type, parentId: parentId || null, ...(pj ? { pj } : {}) };
+    const isTop = !c.parentId, own = !pjOfCat(id) && !pj;   // own = not a project's: it has Need/Want and a budget
     const parts = splitEmoji(c.name);
     let emoji = parts.emoji || '', label = parts.emoji ? parts.label : (c.name || '');
     let nw = c.nw === 'need' || c.nw === 'want' || c.nw === 'ask' ? c.nw : isTop ? (id && catNw(id) || 'ask') : '';
@@ -4219,8 +4257,8 @@ ${facts.text}` }] }],
         <input class="input ce-type" id="ce-type" maxlength="8" placeholder="🙂" value="">
         ${emoji ? '<button class="link-btn" id="ce-clear">No emoji</button>' : ''}</div>
       <div class="ce-grid">${EMOJI_SETS.map(([t, list]) => `<div class="ce-sec">${t}</div>${list.split(' ').map(e => `<button class="ce-e ${e === emoji ? 'sel' : ''}" data-e="${e}">${e}</button>`).join('')}`).join('')}</div>
-      ${isTop && type === 'expense' ? `<label class="lbl">Monthly budget <span class="lbl-hint">optional</span></label><input class="input" id="ce-bud" inputmode="decimal" value="${+c.budget > 0 ? +c.budget : ''}" placeholder="No budget">` : ''}
-      ${type === 'expense' ? `<label class="lbl">New transactions are</label><div class="seg small ce-nw">${[...(isTop ? [] : ['']), 'need', 'want', 'ask'].map(v => `<button data-nw="${v}" class="${nw === v ? 'on' : ''}">${v ? nwLabel(v) : 'Same'}</button>`).join('')}</div>` : ''}
+      ${own && isTop && type === 'expense' ? `<label class="lbl">Monthly budget <span class="lbl-hint">optional</span></label><input class="input" id="ce-bud" inputmode="decimal" value="${+c.budget > 0 ? +c.budget : ''}" placeholder="No budget">` : ''}
+      ${own && type === 'expense' ? `<label class="lbl">New transactions are</label><div class="seg small ce-nw">${[...(isTop ? [] : ['']), 'need', 'want', 'ask'].map(v => `<button data-nw="${v}" class="${nw === v ? 'on' : ''}">${v ? nwLabel(v) : 'Same'}</button>`).join('')}</div>` : ''}
       ${id ? `<div class="row-btns ce-move"><button class="btn ghost" data-mv="-1">↑ Move up</button><button class="btn ghost" data-mv="1">↓ Move down</button></div>
         <button class="btn danger block" id="ce-del">Remove ${isTop ? 'category' : 'subcategory'}</button>` : ''}
       </div>
@@ -4237,7 +4275,7 @@ ${facts.text}` }] }],
         const clr = el.querySelector('#ce-clear'); if (clr) clr.onclick = () => setEmoji('');
         $$('[data-nw]', el).forEach(b => b.onclick = () => { nw = b.dataset.nw; $$('[data-nw]', el).forEach(x => x.classList.toggle('on', x === b)); });
         $$('[data-mv]', el).forEach(b => b.onclick = async () => {
-          const sibs = D().categories.filter(x => x.type === c.type && (x.parentId || null) === (c.parentId || null) && !x.deleted).sort((p, q) => p.order - q.order);
+          const sibs = D().categories.filter(x => x.type === c.type && (x.parentId || null) === (c.parentId || null) && !x.deleted && (x.pj || null) === (c.pj || null)).sort((p, q) => p.order - q.order);
           const i = sibs.findIndex(x => x.id === id), j = i + +b.dataset.mv;
           if (j < 0 || j >= sibs.length) return toast(b.dataset.mv < 0 ? 'Already first' : 'Already last');
           [sibs[i], sibs[j]] = [sibs[j], sibs[i]];
@@ -4255,35 +4293,263 @@ ${facts.text}` }] }],
           const full = (emoji ? emoji + ' ' : '') + name;
           const bIn = el.querySelector('#ce-bud'), bud = bIn ? parseFloat(bIn.value.replace(/,/g, '')) : 0;
           const applyBud = (cat) => { if (!bIn) return; if (bud > 0) cat.budget = Math.round(bud * 100) / 100; else delete cat.budget; };
-          const subNw = async (cat) => { if (isTop || type !== 'expense') return; cat.nw = nw || undefined; await Store.save(); };   // empty = the same as its category
-          if (id) { await Store.upsertCategory({ id, name: full }); await subNw(Store.category(id)); if (isTop && type === 'expense') { Store.category(id).nw = nw; applyBud(Store.category(id)); await Store.save(); } }
-          else { await Store.upsertCategory({ name: full, type, parentId: c.parentId || null }); await subNw(D().categories[D().categories.length - 1]); if (isTop && type === 'expense') { const nc = D().categories[D().categories.length - 1]; nc.nw = nw; applyBud(nc); await Store.save(); } }
+          const subNw = async (cat) => { if (!own || isTop || type !== 'expense') return; cat.nw = nw || undefined; await Store.save(); };   // empty = the same as its category
+          if (id) { await Store.upsertCategory({ id, name: full }); await subNw(Store.category(id)); if (own && isTop && type === 'expense') { Store.category(id).nw = nw; applyBud(Store.category(id)); await Store.save(); } }
+          else { await Store.upsertCategory({ name: full, type, parentId: c.parentId || null, ...(pj ? { pj } : {}) }); await subNw(D().categories[D().categories.length - 1]); if (own && isTop && type === 'expense') { const nc = D().categories[D().categories.length - 1]; nc.nw = nw; applyBud(nc); await Store.save(); } }
           close(); toast('Saved'); done && done();
         };
         if (!id) setTimeout(() => el.querySelector('#ce-name').focus(), 300);
       } });
   }
 
+  // ---------- PROJECTS: profit or loss ----------
+  // kind: [picture, name, examples, money out, money in]
+  const PJ_KINDS = {
+    store: ['🛍️', 'Online store', 'Products, ads, delivery', ['📦 Products', '📣 Ads', '🚚 Delivery', '🎁 Packing', '💻 Store plan', '💳 Payment fees', '↩️ Refunds'], ['🛒 Sales', '💵 Other income']],
+    channel: ['🎬', 'YouTube channel', 'AI tools, editing, camera', ['🤖 AI tools', '✂️ Editing apps', '📷 Camera and mic', '🖼️ Thumbnails', '📣 Ads'], ['💰 YouTube payments', '🤝 Sponsors', '🎵 Selling music']],
+    biz: ['💼', 'Small business', 'Shop, food, class, service', ['📦 Stock', '🏪 Shop rent', '👥 Wages', '💡 Bills', '🚚 Transport'], ['🛒 Sales', '🛠️ Services']],
+    job: ['💻', 'Freelance job', 'Client pay, tools, tax', ['🛠️ Tools', '📶 Internet', '🧾 Tax', '🤝 Helpers'], ['💰 Client payments']],
+    rent: ['🔑', 'Something I rent out', 'Vehicle, room, house', ['🔧 Repairs', '⛽ Fuel', '📘 Insurance', '🏦 Loan interest'], ['💰 Rent']],
+    invest: ['📈', 'Investment', 'Gold, land, shares, FD', ['🪙 Buying', '💳 Fees', '🧾 Tax'], ['💰 Selling', '🏦 Interest', '💵 Dividends']],
+    other: ['📁', 'Other', 'Start with two categories', ['🧾 Costs'], ['💰 Income']],
+  };
+  const pjCats = (id, type) => D().categories.filter(c => c.pj === id && !c.parentId && !c.deleted && (!type || c.type === type)).sort((a, b) => a.order - b.order);
+  const pjTxs = (id) => D().txs.filter(t => pjOf(t) === id);
+  const pjWorth = (p) => [...(p.worth || [])].sort((a, b) => b.d.localeCompare(a.d) || (b.at || 0) - (a.at || 0));
+  // { inn, out, have, p: profit, n: entries, ask: an investment without "worth today" }
+  // money put in or taken out after the last "worth today" moves that number too, so buying more is not a loss
+  function pjSum(p, list = pjTxs(p.id)) {
+    const t = totals(list), w = pjWorth(p)[0], inv = p.kind === 'invest', r = { inn: t.inc, out: t.exp, n: list.length, have: w ? w.v : 0, when: w ? w.d : '' };
+    if (inv && w) for (const x of list) if (x.date >= w.d && (x.created || 0) > (w.at || 0)) { const c = Store.topCategory(x.categoryId); if (c && c.hold) r.have += x.type === 'expense' ? x.amount : -x.amount; }
+    r.have = cents(Math.max(0, r.have)); r.ask = inv && !w && r.out > r.inn; if (r.ask) r.have = cents(r.out - r.inn);
+    r.p = cents(r.inn - r.out + r.have); return r;
+  }
+  const pjM = (v) => money(v, false).replace(/\.00$/, '');
+  const pjSign = (v) => `${v > 0 ? '+' : v < 0 ? '−' : ''}${pjM(Math.abs(v))}`, pjCls = (v) => v > 0 ? 'pj-g' : v < 0 ? 'pj-x' : '';
+  const pjLine = (p, s) => p.kind === 'invest' ? `Paid ${pjM(s.out)}${s.inn ? ` · Got ${pjM(s.inn)}` : ''}${s.ask ? '' : ` · Worth ${pjM(s.have)}`}` : `In ${pjM(s.inn)} · Out ${pjM(s.out)}`;
+  function pjRow(p) {
+    const s = pjSum(p);
+    return `<button class="pj" data-pj="${esc(p.id)}"><span class="pj-e">${esc(pjEmoji(p))}</span><span class="pj-m"><b>${esc(pjName(p))}</b><small>${s.n ? pjLine(p, s) : 'Nothing added yet'}</small></span>
+      <span class="pj-r ${s.ask ? '' : pjCls(s.p)}">${s.ask ? '?' : pjSign(s.p)}<small>${s.ask ? 'Add its worth' : !s.n && !s.have ? '' : s.p > 0 ? 'Profit' : s.p < 0 ? 'Loss' : 'Even'}</small></span></button>`;
+  }
+  function homeProjects() {
+    const l = pjActive(); if (!l.length || localStorage.getItem('pjHomeOff') === '1') return '';
+    return `<div class="home-lbl">Projects <button id="pj-all">See all</button></div>${l.slice(0, 3).map(pjRow).join('')}`;
+  }
+  const pjHead = (t, right = '') => `<header class="top pj-top"><button class="icon-btn" id="pj-back" aria-label="Back">${IC('arrow-left', 20)}</button><h1>${t}</h1>${right}</header>`;
+  function viewProjects() {
+    const act = pjAll().filter(p => !p.done), done = pjAll().filter(p => p.done), sums = act.map(p => pjSum(p)), tot = cents(sums.reduce((s, x) => s + x.p, 0)), n = (f) => sums.filter(x => !x.ask && f(x.p)).length;
+    return pjHead('Projects') + (act.length ? `<div class="pj-hero ${tot < 0 ? 'bad' : tot > 0 ? 'good' : ''}"><small>All projects together</small><b>${pjSign(tot)}</b><small>${[n(v => v > 0) && `${n(v => v > 0)} in profit`, n(v => v < 0) && `${n(v => v < 0)} in loss`].filter(Boolean).join(' · ') || 'No profit or loss yet'}</small></div>${act.map(pjRow).join('')}`
+      : `<div class="pj-none"><i>📁</i><b>No projects yet</b><small>Make one for a shop, a YouTube channel, a job or an investment. Add what you spend and earn, and see the profit or loss.</small></div>`)
+      + `<button class="btn primary block" id="pj-new">${IC('plus', 18)} New project</button>
+      ${done.length ? `<details class="pj-done"><summary>Finished projects (${done.length})</summary>${done.map(pjRow).join('')}</details>` : ''}
+      ${act.length ? `<label class="big-row pj-home"><i class="badge li-b">${IC('house', 20)}</i><span>Show on Home<small>Your first 3 projects</small></span><span class="switch"><input type="checkbox" id="pj-home" ${localStorage.getItem('pjHomeOff') === '1' ? '' : 'checked'}><i></i></span></label>` : ''}`;
+  }
+  const pjOpen = (id) => { S.pj = id; goPage('pj'); };
+  function bindProjects(root) {
+    $('#pj-back', root).onclick = pjBack;
+    $('#pj-new', root).onclick = () => editProject();
+    $$('[data-pj]', root).forEach(b => b.onclick = () => pjOpen(b.dataset.pj));
+    const h = $('#pj-home', root); if (h) h.onchange = () => { if (h.checked) localStorage.removeItem('pjHomeOff'); else localStorage.setItem('pjHomeOff', '1'); toast(h.checked ? 'Projects show on Home' : 'Hidden from Home'); };
+  }
+  function pjBack() {
+    if (S.page === 'pj') return goPage('pjs');
+    if (S.pjMore) { S.pjMore = false; goPage('home'); S.tab = 'more'; render(); } else goPage('home');
+  }
+  let pjMonths = false;   // all months are shown
+  function viewProject() {
+    const p = pjGet(S.pj), list = pjTxs(p.id).sort(sortTx), s = pjSum(p, list), inv = p.kind === 'invest', back = cents(-s.p), ws = pjWorth(p);
+    const ln = (a, b, c = '', at = '') => `<${at ? 'button' : 'div'} class="pj-ln ${c}" ${at}><span>${a}</span><b>${b}</b></${at ? 'button' : 'div'}>`, col = (v) => `<span class="${pjCls(v)}">${pjSign(v)}</span>`;
+    const pct = s.out ? Math.round(Math.abs(s.p) / s.out * 1000) / 10 : 0;
+    const say = s.ask ? ['You have put in', pjM(s.have), 'Add what it is worth today to see profit or loss', ''] : !s.n && !s.have ? ['Profit so far', '0', 'Add the first money in or out', '']
+      : s.p < 0 ? [inv ? 'Loss if you sell today' : 'Loss so far', pjSign(s.p), inv ? `${pct}% less than you paid` : `Earn ${pjM(back)} more to get your money back`, 'bad']
+      : s.p > 0 ? [inv && s.have ? 'Profit if you sell today' : 'Profit so far', pjSign(s.p), inv && s.out ? `${pct}% more than you paid` : 'You earned back everything you spent', 'good'] : ['Profit so far', '0', 'You have your money back', ''];
+    const by = new Map(), ms = new Map();
+    for (const t of list) { const c = Store.topCategory(t.categoryId), k = by.get(c.id) || { c, v: 0 }; k.v += t.amount; by.set(c.id, k); const [y, m] = monthOfDate(t.date), mk = monthKey(y, m), e = ms.get(mk) || { y, m, v: 0 }; e.v += t.type === 'income' ? t.amount : -t.amount; ms.set(mk, e); }
+    const part = (type) => [...by.values()].filter(x => x.c.type === type).sort((a, b) => b.v - a.v).map(x => ln(esc(catLabel(x.c.id, true)), pjM(x.v), '', `data-pjc="${esc(x.c.id)}"`)).join('');
+    const months = [...ms].sort((a, b) => b[0].localeCompare(a[0])).map(x => x[1]), shown = pjMonths ? months : months.slice(0, 6), outs = part('expense'), ins = part('income');
+    return pjHead(`${esc(pjEmoji(p))} ${esc(pjName(p))}`, `<button class="icon-btn" id="pj-menu" aria-label="Project settings">${IC('settings', 20)}</button>`) + `
+      <div class="pj-hero ${say[3]}"><small>${say[0]}</small><b>${say[1]}</b>${say[2] ? `<small>${say[2]}</small>` : ''}<div class="pj-io">${inv ? `<span>You paid<b>${pjM(s.out)}</b></span>${s.inn ? `<span>You got<b>${pjM(s.inn)}</b></span>` : ''}<span>Worth today<b>${s.ask ? '?' : pjM(s.have)}</b></span>` : `<span>Money in<b>${pjM(s.inn)}</b></span><span>Money out<b>${pjM(s.out)}</b></span>`}</div></div>
+      ${p.done ? '<p class="muted small center">This project is finished. Open it again in its settings to add more.</p>' : `<div class="pj-two">${inv ? `<button data-a="worth">${s.ask ? 'Add worth today' : 'Update worth'}</button><button data-a="sold">I sold some</button>` : ''}<button data-a="in">${IC('plus', 16)} Money in</button><button data-a="out">− Money out</button></div>`}
+      ${s.have && !s.ask ? `<div class="pj-c"><h4>How this is counted</h4>${ln('Money in', pjM(s.inn))}${ln('Money out', '−' + pjM(s.out))}${ln(`What you still have${s.when ? ` <small>${dm(s.when)}</small>` : ''}`, '+' + pjM(s.have), '', p.done ? '' : 'data-a="worth"')}${ln(s.p < 0 ? 'Loss' : 'Profit', col(s.p), 'tot')}</div>` : ''}
+      ${months.length ? `<div class="pj-c"><h4>Month by month</h4>${shown.map(x => ln(`${FULL[x.m]}${x.y === new Date().getFullYear() ? '' : ' ' + x.y}`, inv ? pjSign(x.v) : col(x.v))).join('')}${months.length > shown.length ? '<button class="link-btn" id="pj-mm">Show all months</button>' : ''}</div>` : ''}
+      ${outs ? `<div class="pj-c"><h4>Where the money went</h4>${outs}</div>` : ''}${ins ? `<div class="pj-c"><h4>Where the money came from</h4>${ins}</div>` : ''}
+      ${ws.length > 1 ? `<div class="pj-c"><h4>Worth over time</h4>${ws.slice(0, 12).map(w => ln(`${dm(w.d)} ${w.d.slice(0, 4)}`, pjM(w.v))).join('')}</div>` : ''}
+      ${!inv && !s.have && !p.done && s.n ? `<button class="pj-hint" data-a="worth">${['store', 'biz'].includes(p.kind) ? 'Products not sold yet?' : 'Something you could still sell?'} <b>Add what it is worth ›</b></button>` : ''}
+      ${list.length ? `<div class="home-lbl">Latest <button id="pj-list">See all ${list.length}</button></div><section class="day">${list.slice(0, 5).map(t => txRow(t)).join('')}</section>` : `<button class="pj-hint" id="pj-old">Did you already add some of this money to the app? <b>Put old entries in ›</b></button>`}`;
+  }
+  function bindProject(root) {
+    const p = pjGet(S.pj), on = (q, f) => { const b = $(q, root); if (b) b.onclick = f; }, all = (cat) => { const c = cat && Store.category(cat); goPage('list'); Object.assign(F, { types: c ? [c.type] : [], cats: c ? [c.id] : [], pjs: [p.id], period: 'all' }); render(); };
+    on('#pj-back', pjBack); on('#pj-menu', () => pjMenu(p)); on('#pj-mm', () => { pjMonths = true; render(); }); on('#pj-list', () => all()); on('#pj-old', () => pjOld(p));
+    $$('[data-pjc]', root).forEach(b => b.onclick = () => all(b.dataset.pjc));
+    const go = { in: () => openEditor(null, null, null, null, 'income', p.id), out: () => openEditor(null, null, null, null, 'expense', p.id), worth: () => pjWorthSheet(p), sold: () => pjSold(p) };
+    $$('[data-a]', root).forEach(b => b.onclick = go[b.dataset.a]);
+    bindTxRows(root);
+  }
+  const pjNum = (v) => { const n = parseFloat(String(v).replace(/,/g, '')); return n >= 0 ? cents(n) : null; };
+  const pjSetWorth = (p, v, d = today()) => { p.worth = [...(p.worth || []).filter(w => w.d !== d), { d, v, at: Date.now() }]; };
+  function pjWorthSheet(p) {
+    const s = pjSum(p), inv = p.kind === 'invest';
+    sheet(`<div class="sheet-body"><h3>${inv ? `What is it worth today?` : 'What do you still have?'}</h3><p class="muted small">${inv ? `Type what you would get if you sold all of ${esc(pjName(p))} today.` : 'Products or things you could still sell. Type about what they are worth today.'}</p>
+      <div class="fee-row"><span class="cur">${esc(D().settings.currency)}</span><input class="input" id="pw-in" inputmode="decimal" autocomplete="off" placeholder="0" value="${s.have && !s.ask ? s.have : ''}"></div>
+      ${s.when ? `<p class="muted small">Last time: ${pjM(pjWorth(p)[0].v)} on ${dm(s.when)}</p>` : ''}
+      <button class="btn primary block" data-a="ok">Save</button>${s.when ? '<button class="link-btn" data-a="no">Remove the last one</button>' : ''}</div>`, { onMount: (el, close) => {
+      const inp = el.querySelector('#pw-in'); setTimeout(() => inp.focus(), 300);
+      const ok = async () => { const v = pjNum(inp.value); if (v == null) return toast('Enter an amount'); pjSetWorth(p, v); await Store.save(); close(); render(); toast('Saved'); };
+      el.querySelector('[data-a=ok]').onclick = ok; inp.onkeydown = (e) => { if (e.key === 'Enter') ok(); };
+      const no = el.querySelector('[data-a=no]'); if (no) no.onclick = async () => { const w = pjWorth(p)[0]; p.worth = p.worth.filter(x => x !== w); await Store.save(); close(); render(); toast('Removed'); };
+    } });
+  }
+  function pjSold(p) {
+    let acc = usualAcc('income') || (D().accounts.find(a => !a.hidden) || {}).id, day = today(), busy = false;
+    sheet(`<div class="sheet-body pj-sold"><h3>I sold some</h3><label class="lbl">How much did you get?</label><div class="fee-row"><span class="cur">${esc(D().settings.currency)}</span><input class="input" id="ps-amt" inputmode="decimal" autocomplete="off" placeholder="0"></div>
+      <label class="lbl">What is the rest worth now?</label><div class="fee-row"><span class="cur">${esc(D().settings.currency)}</span><input class="input" id="ps-rest" inputmode="decimal" autocomplete="off" placeholder="0 if you sold everything"></div>
+      <div id="ps-box"></div><button class="save-big" data-a="ok">✓ Save</button></div>`, { onMount: (el, close) => {
+      const box = el.querySelector('#ps-box'), paint = () => {
+        const a = Store.account(acc); box.innerHTML = `<button class="big-row" data-a="acc">${a ? accBadge(a) : '<i class="badge emoji">👛</i>'}<span><small>Into account</small>${a ? esc(accLabel(a)) : 'Pick the account'}</span><u>›</u></button><button class="big-row" data-a="day"><i class="badge li-b">${IC('calendar', 20)}</i><span><small>Date</small>${esc(dayLabel(day))}</span><u>›</u></button>`;
+        box.querySelector('[data-a=acc]').onclick = () => chooseAccount('Into which account?', { cur: acc, type: 'income' }, (id) => { acc = id; paint(); });
+        box.querySelector('[data-a=day]').onclick = () => chooseDay(day, (d) => { day = d; paint(); });
+      }; paint();
+      el.querySelector('[data-a=ok]').onclick = async () => {
+        const v = pjNum(el.querySelector('#ps-amt').value), raw = el.querySelector('#ps-rest').value.trim(), rest = raw ? pjNum(raw) : 0;
+        if (!(v > 0)) return toast('Enter how much you got'); if (rest == null) return toast('Enter what the rest is worth'); if (!Store.account(acc)) return toast('Choose an account'); if (busy) return; busy = true;
+        let c = pjCats(p.id, 'income').find(x => x.hold) || pjCats(p.id, 'income')[0];
+        if (!c) { await Store.upsertCategory({ name: '💰 Selling', type: 'income', parentId: null, pj: p.id, hold: true }); c = D().categories[D().categories.length - 1]; }
+        await Store.upsertTx({ type: 'income', amount: v, date: day, accountId: acc, categoryId: c.id, note: '', time: Date.now() });
+        await new Promise(r => setTimeout(r, 2)); pjSetWorth(p, rest); await Store.save(); close(); render(); toast('Saved');
+      };
+    } });
+  }
+  // a picture for the project
+  function pickEmoji(onPick) {
+    sheet(`<div class="sheet-body ce-sheet"><h3>Pick a picture</h3><input class="input" id="pe-in" maxlength="8" placeholder="Or type any emoji"><div class="ce-grid">${EMOJI_SETS.map(([t, l]) => `<div class="ce-sec">${t}</div>${l.split(' ').map(e => `<button class="ce-e" data-e="${e}">${e}</button>`).join('')}`).join('')}</div></div>`, { full: true, onMount: (el, close) => {
+      $$('[data-e]', el).forEach(b => b.onclick = () => { close(); onPick(b.dataset.e); });
+      const t = el.querySelector('#pe-in'); t.oninput = () => { const e = splitEmoji(t.value + ' x').emoji; if (e) { close(); onPick(e); } };
+    } });
+  }
+  const pjCount = (on) => `<label class="big-row pj-count"><i class="badge li-b">${IC('calendar-check', 20)}</i><span>Count in my month<small>${on ? 'On: this money is in your own monthly income, spending and budgets' : 'Off: this money stays out of your own monthly spending and budgets'}</small></span><span class="switch"><input type="checkbox" data-count ${on ? 'checked' : ''}><i></i></span></label>`;
+  // make a project, or change its name, picture and "Count in my month"
+  function editProject(p) {
+    let kind = 'store', emoji = p ? pjEmoji(p) : '', name = p ? pjName(p) : '', count = !!(p && p.count), off = new Set(), busy = false;
+    sheet(`<div class="same"><div class="add-top"><button class="add-x" data-a="x" aria-label="Close">✕</button><h3>${p ? 'Edit project' : 'New project'}</h3></div><div class="same-mid pj-ed">
+      <div class="ce-head"><button class="ce-big" id="pn-e" aria-label="Pick a picture"></button><input class="input ce-name" id="pn-n" value="${esc(name)}" maxlength="40" autocomplete="off"></div>
+      <div id="pn-box"></div></div><div class="same-foot"><button class="save-big" data-a="ok">${p ? '✓ Save' : 'Create project'}</button></div></div>`, { full: true, onMount: (el, close) => {
+      const box = el.querySelector('#pn-box'), inp = el.querySelector('#pn-n'), big = el.querySelector('#pn-e');
+      const paint = () => {
+        const k = PJ_KINDS[kind]; big.textContent = emoji || k[0]; inp.placeholder = 'Name, e.g. ' + ({ store: 'My online store', channel: 'My YouTube channel', biz: 'My shop', job: 'Website for a client', rent: 'Van for rent', invest: 'Gold coins', other: 'My project' })[kind];
+        const chips = (i) => k[i].map(n => `<button class="chip ${off.has(n) ? '' : 'sel'}" data-c="${esc(n)}">${esc(n)}</button>`).join('');
+        box.innerHTML = (p ? '' : `<p class="add-h">What is it?</p><div class="pj-kinds">${Object.entries(PJ_KINDS).map(([id, x]) => `<button data-k="${id}" class="${id === kind ? 'on' : ''}"><b>${x[0]} ${x[1]}</b><small>${x[2]}</small></button>`).join('')}</div>
+          <p class="add-h">Ready-made categories <small>tap one to leave it out</small></p><div class="pj-c"><h4>Money out</h4><div class="chip-row wrap">${chips(3)}</div><h4>Money in</h4><div class="chip-row wrap">${chips(4)}</div><p class="muted small">You can rename, add or remove them any time.</p></div>`) + pjCount(count);
+        $$('[data-k]', box).forEach(b => b.onclick = () => { kind = b.dataset.k; off = new Set(); paint(); });
+        $$('[data-c]', box).forEach(b => b.onclick = () => { const n = b.dataset.c; if (off.has(n)) off.delete(n); else off.add(n); b.classList.toggle('sel', !off.has(n)); });
+        box.querySelector('[data-count]').onchange = (e) => { count = e.target.checked; const sm = box.querySelector('.pj-count'); sm.outerHTML = pjCount(count); paint(); };
+      }; paint();
+      big.onclick = () => pickEmoji((e) => { emoji = e; big.textContent = e; });
+      el.querySelector('[data-a=x]').onclick = close;
+      el.querySelector('[data-a=ok]').onclick = async () => {
+        const typed = splitEmoji(inp.value.trim()), nm = (typed.emoji ? typed.label : inp.value).trim(); if (!nm) { toast('Give it a name'); inp.focus(); return; } if (busy) return; busy = true;
+        const full = `${typed.emoji || emoji || PJ_KINDS[kind][0]} ${nm}`;
+        if (p) { Object.assign(p, { name: full, count }); await Store.save(); close(); render(); toast('Saved'); return; }
+        const k = PJ_KINDS[kind], d = D(), np = { id: Store.uid(), name: full, kind, count, done: false, worth: [], created: Date.now() }; d.projects = [...pjAll(), np];
+        for (const [i, type] of [[3, 'expense'], [4, 'income']]) for (const n of k[i]) if (!off.has(n)) await Store.upsertCategory({ name: n, type, parentId: null, pj: np.id, ...(kind === 'invest' && n === k[i][0] ? { hold: true } : {}) });
+        await Store.save(); close(); toast('Project created'); pjOpen(np.id);
+      };
+      if (!p) setTimeout(() => inp.focus(), 350);
+    } });
+  }
+  function pjMenu(p) {
+    sheet(`<div class="sheet-body pj-menu"><h3>${esc(pjEmoji(p))} ${esc(pjName(p))}</h3><div class="pj-cw">${pjCount(!!p.count)}</div>
+      ${[['edit', 'pencil', 'Name and picture', ''], ['cats', 'tag', 'Categories', 'Add, rename or remove'], ['old', 'undo-2', 'Put old entries in', 'Entries you already added to the app'], ['done', p.done ? 'rotate-ccw' : 'circle-check', p.done ? 'Open it again' : 'Finish project', p.done ? 'To add more money' : 'Keeps the result, and hides it from the Add screen'], ['del', 'trash-2', 'Delete project', 'Its entries stay as your own entries']]
+        .filter(x => !(p.done && x[0] === 'old')).map(([k, i, t, s]) => `<button class="big-row ${k === 'del' ? 'pj-del' : ''}" data-a="${k}"><i class="badge li-b">${IC(i, 20)}</i><span>${t}${s ? `<small>${s}</small>` : ''}</span><u>›</u></button>`).join('')}</div>`, { onMount: (el, close) => {
+      const later = (f) => { close(); setTimeout(f, 230); }, wrap = el.querySelector('.pj-cw');
+      const sw = () => { wrap.querySelector('[data-count]').onchange = async (e) => { p.count = e.target.checked; await Store.save(); wrap.innerHTML = pjCount(p.count); sw(); render(); toast(p.count ? 'This money is now in your month' : 'This money is now out of your month'); }; }; sw();
+      const go = { edit: () => later(() => editProject(p)), cats: () => later(() => pjCatSheet(p)), old: () => later(() => pjOld(p)),
+        done: async () => { p.done = !p.done; await Store.save(); close(); render(); toast(p.done ? 'Project finished' : 'Project is open again'); },
+        del: async () => {
+          const n = pjTxs(p.id).length;
+          if (!await UI.confirm(`Delete ${pjName(p)}?`, n ? `Its ${n} entr${n === 1 ? 'y stays' : 'ies stay'} in the app as your own, in a category called ${pjName(p)}, and ${n === 1 ? 'counts' : 'count'} in your months. Your account balances do not change.` : 'It has no entries.', 'Delete', true)) return;
+          await pjDelete(p); close(); goPage('pjs'); toast('Project deleted');
+        } };
+      $$('button[data-a]', el).forEach(b => b.onclick = go[b.dataset.a]);
+    } });
+  }
+  // its entries stay: the used categories go under one normal category with the project's name
+  async function pjDelete(p) {
+    const d = D(), used = new Set([...d.txs.map(t => t.categoryId), ...(d.subs || []).map(s => s.categoryId)].filter(Boolean)), now = Date.now();
+    for (const type of ['expense', 'income']) {
+      const mine = d.categories.filter(c => c.pj === p.id && !c.parentId && c.type === type), keep = mine.filter(c => used.has(c.id) || d.categories.some(x => x.parentId === c.id && used.has(x.id)));
+      let top = null; if (keep.length) { await Store.upsertCategory({ name: p.name, type, parentId: null }); top = d.categories[d.categories.length - 1]; }
+      for (const c of mine) { delete c.pj; delete c.hold; c.utime = now; if (keep.includes(c)) { c.parentId = top.id; for (const x of d.categories) if (x.parentId === c.id) { x.parentId = top.id; x.utime = now; } } else c.deleted = true; }
+    }
+    d.projects = pjAll().filter(x => x !== p); await Store.save();
+  }
+  function pjCatSheet(p) {
+    sheet(`<div class="sheet-body"><h3>Categories</h3><p class="muted small">Only for ${esc(pjName(p))}. Tap one to change it.</p><div id="pc-box"></div></div>`, { onMount: (el) => {
+      const paint = () => {
+        el.querySelector('#pc-box').innerHTML = [['expense', 'Money out'], ['income', 'Money in']].map(([type, l]) => `<div class="pj-c"><h4>${l}</h4><div class="chip-row wrap">${pjCats(p.id, type).map(c => `<button class="chip" data-id="${esc(c.id)}">${esc(catLabel(c.id, true))}</button>`).join('')}<button class="chip ghost" data-new="${type}">＋ New</button></div></div>`).join('');
+        $$('[data-id]', el).forEach(b => b.onclick = () => editCategory(b.dataset.id, null, Store.category(b.dataset.id).type, () => { paint(); render(); }));
+        $$('[data-new]', el).forEach(b => b.onclick = () => editCategory(null, null, b.dataset.new, paint, p.id));
+      }; paint();
+    } });
+  }
+  // entries that are already in the app: tick them, then pick one of the project's categories
+  function pjOld(p) {
+    let type = 'expense', q = '', n = 60; const on = new Set();
+    sheet(`<div class="same"><div class="add-top"><button class="add-x" data-a="x" aria-label="Close">✕</button><h3>Put old entries in</h3></div>
+      <div class="pj-oh"><div class="seg small"><button data-t="expense">Money out</button><button data-t="income">Money in</button></div><input class="input" id="po-q" placeholder="Search a note, shop or category" autocomplete="off"></div>
+      <div class="same-mid pj-old" id="po-box"></div><div class="same-foot"><button class="save-big" data-a="ok"></button></div></div>`, { full: true, onMount: (el, close) => {
+      const box = el.querySelector('#po-box'), ok = el.querySelector('[data-a=ok]');
+      const btn = () => { ok.textContent = on.size ? `Pick a category for ${on.size}` : 'Tick the entries'; ok.disabled = !on.size; };
+      const paint = () => {
+        $$('[data-t]', el).forEach(b => b.classList.toggle('on', b.dataset.t === type));
+        const k = q.trim().toLowerCase(), l = D().txs.filter(t => t.type === type && !t.feeOf && !t.lost && pjOf(t) !== p.id && (!k || [catLabel(t.categoryId), t.note, t.shop, String(t.amount), (t.tags || []).join(' ')].join(' ').toLowerCase().includes(k))).sort(sortTx);
+        box.innerHTML = l.slice(0, n).map(t => { const c = catInfo(t); return `<button class="pj-pick ${on.has(t.id) ? 'on' : ''}" data-id="${esc(t.id)}" role="checkbox" aria-checked="${on.has(t.id)}"><i>${IC('check', 15)}</i><span><b>${esc(t.note || c.sub || c.title)}</b><small>${esc([dm(t.date) + (t.date.slice(0, 4) === today().slice(0, 4) ? '' : ' ' + t.date.slice(0, 4)), Store.category(t.categoryId) ? catLabel(t.categoryId).replace(/^\S+ /, '') : c.title].join(' · '))}</small></span><u>${pjM(t.amount)}</u></button>`; }).join('') + (l.length > n ? '<button class="link-btn" id="po-more">Show more</button>' : '') || '<p class="empty-msg">Nothing here</p>';
+        $$('[data-id]', box).forEach(b => b.onclick = () => { const id = b.dataset.id, x = !on.has(id); if (x) on.add(id); else on.delete(id); b.classList.toggle('on', x); b.setAttribute('aria-checked', x); btn(); });
+        const m = box.querySelector('#po-more'); if (m) m.onclick = () => { n += 100; paint(); }; btn();
+      };
+      $$('[data-t]', el).forEach(b => b.onclick = () => { if (type === b.dataset.t) return; type = b.dataset.t; on.clear(); n = 60; paint(); });
+      const inp = el.querySelector('#po-q'); inp.oninput = () => { q = inp.value; n = 60; paint(); };
+      el.querySelector('[data-a=x]').onclick = close;
+      ok.onclick = () => on.size && pickCategory(type, async (id) => {
+        if (id === 'turn') return editCategory(null, null, type, () => ok.onclick(), p.id);
+        const k = on.size; for (const t of D().txs) if (on.has(t.id)) { t.categoryId = id; delete t.nw; t.utime = Date.now(); }
+        await Store.save(); close(); render(); toast(`${k} entr${k === 1 ? 'y' : 'ies'} put in ${pjName(p)}`);
+      }, '＋ New category', null, { pj: p.id });
+      paint();
+    } });
+  }
+  // the switch in More
+  async function pjSwitch(on) {
+    D().settings.projects = on; await Store.save(); render();
+    toast(on ? 'Projects are on' : pjAll().length ? 'Projects are hidden. Nothing is deleted' : 'Projects are off');
+    if (on && !pjAll().length) { S.pjMore = true; goPage('pjs'); }
+  }
+  // which project on the Add screen
+  function pickProject(cur, onPick) {
+    const l = pjAll().filter(p => pjActive().includes(p) || p.id === cur), r = (id, i, t, s) => `<button class="big-row ${id === (cur || '') ? 'on' : ''}" data-pick="${esc(id)}"><i class="badge emoji">${i}</i><span>${esc(t)}${s ? `<small>${s}</small>` : ''}</span>${id === (cur || '') ? '<u>✓</u>' : ''}</button>`;
+    sheet(`<div class="sheet-body"><h3>Which project?</h3>${r('', '👛', 'None', 'Your own money')}${l.map(p => r(p.id, esc(pjEmoji(p)), pjName(p), PJ_KINDS[p.kind] ? PJ_KINDS[p.kind][1] : '')).join('')}</div>`, { onMount: (el, close) => { $$('[data-pick]', el).forEach(b => b.onclick = () => { close(); onPick(b.dataset.pick || null); }); } });
+  }
+
   // ---------- TRANSACTION EDITOR ----------
   // where bank charges go; made once if there is none
   async function feeCategory() {
-    const ex = D().categories.filter(c => c.type === 'expense' && !c.deleted);
+    const ex = D().categories.filter(c => c.type === 'expense' && !c.deleted && !c.pj);
     const c = ex.find(c => /bank\s*fee|transfer\s*fee/i.test(c.name)) || ex.find(c => /\bfees?\b|fines/i.test(c.name));
     if (c) return c;
     await Store.upsertCategory({ name: '💸 Transfer fee', type: 'expense', parentId: null });
     return D().categories[D().categories.length - 1];
   }
   // the categories you use most; the ones for this kind of day and this time come first
-  function usualCats(type, n) {
+  function usualCats(type, n, pj = null) {
     const since = isoDate(new Date(Date.now() - 120 * 864e5)), now = new Date(), weekend = (x) => x.getDay() % 6 === 0, score = new Map();
-    const live = (c) => !!c && !c.deleted && (!c.parentId || live(Store.category(c.parentId)));
+    const live = (c) => !!c && !c.deleted && (Store.topCategory(c.id).pj || null) === pj && (!c.parentId || live(Store.category(c.parentId)));
     for (const t of D().txs) {
       if (t.type !== type || t.feeOf || !t.categoryId || t.date < since) continue;
       const hm = hmOf(t), near = hm && Math.abs(+hm.slice(0, 2) - now.getHours()) <= 2;
       score.set(t.categoryId, (score.get(t.categoryId) || 0) + 1 + (weekend(parseDate(t.date)) === weekend(now) ? 1 : 0) + (near ? 2 : 0));
     }
     const l = [...score].sort((a, b) => b[1] - a[1]).map(x => x[0]).filter(id => live(Store.category(id)));
-    const tops = D().categories.filter(c => c.type === type && !c.parentId && !c.deleted).sort((a, b) => a.order - b.order);
+    const tops = D().categories.filter(c => c.type === type && !c.parentId && !c.deleted && (c.pj || null) === pj).sort((a, b) => a.order - b.order);
     for (const c of tops) if (!l.some(id => Store.topCategory(id).id === c.id)) l.push(c.id);
     return l.slice(0, n);
   }
@@ -4352,17 +4618,23 @@ ${facts.text}` }] }],
   ];
   const vKey = (w) => Voice.flat(Voice.roman(w)).slice(0, 5);
   // the best category for one piece: { id } when sure, { ask: [ids] } when it could be a few
+  // the project they named: "shopify ads 6500"
+  function voiceProject(p) {
+    const said = p.words.map(w => Voice.flat(Voice.roman(w)));
+    for (const x of pjActive()) { const ws = pjName(x).toLowerCase().split(/[^a-z0-9]+/).filter(w => w.length >= 4 && !['store', 'shop', 'project', 'business', 'channel', 'online', 'investment'].includes(w)).map(Voice.flat); if (said.some(r => r.length >= 4 && ws.some(w => r.startsWith(w)))) return x.id; }
+    return null;
+  }
   function voiceCategory(p, type) {
     const d = D(), live = (c) => c && !c.deleted;
-    const cats = d.categories.filter(c => live(c) && c.type === type && (!c.parentId || live(Store.category(c.parentId))));
+    const pj = voiceProject(p), cats = d.categories.filter(c => live(c) && (pj ? c.pj === pj : !c.pj) && c.type === type && (!c.parentId || live(Store.category(c.parentId))));
     const label = (c) => splitEmoji(c.name).label.toLowerCase();
     const hits = new Map();   // category id → set of reasons it matched
     const add = (c, why, said) => { if (!hits.has(c.id)) hits.set(c.id, new Map()); hits.get(c.id).set(why, said); };
     // 1. what you picked before for these words
     const learnt = d.settings.voiceWords || {}, pts = new Map();
-    for (const w of p.words) for (const [id, n] of Object.entries(learnt[vKey(w)] || {})) if (live(Store.category(id)) && Store.category(id).type === type) pts.set(id, (pts.get(id) || 0) + n);
+    for (const w of p.words) for (const [id, n] of Object.entries(learnt[vKey(w)] || {})) if (live(Store.category(id)) && pjLive(Store.category(id)) && (!pj || pjOfCat(id) === pj) && Store.category(id).type === type) pts.set(id, (pts.get(id) || 0) + n);
     const known = [...pts.entries()].sort((a, b) => b[1] - a[1]);
-    if (known.length && (known.length === 1 || known[0][1] >= known[1][1] * 2)) return { id: known[0][0] };
+    if (!pj && known.length && (known.length === 1 || known[0][1] >= known[1][1] * 2)) return { id: known[0][0] };
     // 2. kinds of spending, and names: "අම්මට" → a category called Amma
     const kinds = VOICE_KINDS.filter(([re]) => p.words.some(w => re.test(w)));
     for (const c of cats) {
@@ -4371,6 +4643,8 @@ ${facts.text}` }] }],
       for (const w of p.words) { const r = Voice.flat(Voice.roman(w)); if (r.length >= 3 && words.some(x => x.length >= 3 && r.startsWith(x))) add(c, 'n' + x2(r), r); }
     }
     function x2(r) { return r.slice(0, 4); }
+    if (!hits.size && pj) { const rule = SHOP_RULES.find(([re]) => re.test(p.words.join(' '))), c = rule && rule.slice(1).map(re => cats.find(x => re.test(label(x)))).find(Boolean); if (c) return { id: c.id }; }
+    if (!hits.size && pj) { const l = usualCats(type, 3, pj); return l.length > 1 ? { ask: l } : l.length ? { id: l[0] } : {}; }   // the project is sure, the category is not
     if (!hits.size) return known.length ? { ask: known.slice(0, 3).map(([id]) => id) } : {};
     // a subcategory also counts what its main category matched
     const score = (c) => { const s = new Set((hits.get(c.id) || new Map()).keys()); if (c.parentId) for (const y of (hits.get(c.parentId) || new Map()).keys()) s.add(y); return s.size; };
@@ -4450,7 +4724,9 @@ ${facts.text}` }] }],
     return [...by.entries()].filter(([, e]) => e.n >= 2).sort((a, b) => b[1].n - a[1].n).slice(0, 70)
       .map(([i, e]) => ({ i, cat: cats[i], n: e.n, usual: mid(e.amts), notes: [...e.notes.entries()].sort((a, b) => b[1] - a[1]).slice(0, 5) }));
   }
-  const gemCats = () => { const live = (c) => c && !c.deleted; return D().categories.filter(c => live(c) && (!c.parentId || live(Store.category(c.parentId)))); };
+  const gemCats = () => { const live = (c) => c && !c.deleted; return D().categories.filter(c => live(c) && pjLive(c) && (!c.parentId || live(Store.category(c.parentId)))); };
+  // a project's category is sent with the project's name
+  const gemName = (c) => { const p = pjGet(pjOfCat(c.id)); return (p ? `Project ${pjName(p)} > ` : '') + (c.parentId ? splitEmoji(Store.category(c.parentId).name).label + ' > ' : '') + splitEmoji(c.name).label; };
   function gemProfile(cats) {
     return gemHabits(cats).map(h => `c${h.i} | ${h.notes.map(([k, n]) => `${k} ×${n}`).join(', ') || '-'} | usually ${h.usual}`).join('\n');
   }
@@ -4460,7 +4736,7 @@ ${facts.text}` }] }],
   async function gemRead(text, type, audio) {
     const d = D(), cats = gemCats();
     const accs = d.accounts.filter(a => !a.hidden);
-    const cName = (c) => (c.parentId ? splitEmoji(Store.category(c.parentId).name).label + ' > ' : '') + splitEmoji(c.name).label;
+    const cName = gemName;
     const log = (d.settings.voiceLog || []).filter(x => Store.category(x.c)).slice(-25), prof = gemProfile(cats);
     const prompt = `You turn what a Sri Lankan person said about their money into entries for their money app. They may speak Sinhala, Singlish (Sinhala written in English letters) or English, often mixed, with no full stops.
 Make one entry for each amount of money. Amounts are in rupees: "50ක්", "රුපියල් 500", "පන්සීයක්" (500), "දාහක්" (1000). In Singlish "500k" or "500ක" means 500 rupees (the Sinhala ක්), not 500,000. Only "5k", "1.5k", "දාහ", "thousand" or "lakh" make thousands.
@@ -4478,7 +4754,7 @@ accountId: only if they said which of THEIR accounts was used ("cash වලි�
 A shop, app or company (Keells, Cargills, Arpico, Food City, PickMe, Uber, Daraz, Dialog) is NOT an account, even with "එකෙන්": put it in shop. "Keells එකෙන් 2500ක බඩු ගත්තා" = shop "Keells", note "බඩු".
 toAccountId: only for transfer: the account the money went to. Only an account whose name they really said. When they send money to a person ("Nimalta 5000 transfer kala"), write the person's name in person, exactly as said, and leave toAccountId "" unless that person's account name clearly matches. Never pick a different person.
 accountName and toAccountName: when they name one of their accounts that is NOT in the list below (for example "Sampath eken" and there is no Sampath account), the name as said, in English letters. Else "".
-categoryId: for expense, income and paid_for_me, the best id from the list below. Prefer the most specific subcategory (for example a person's name like Amma). "" if none fits or for the other kinds.
+categoryId: for expense, income and paid_for_me, the best id from the list below. Prefer the most specific subcategory (for example a person's name like Amma). "" if none fits or for the other kinds.${pjActive().length ? ' Categories that start with "Project" belong to one project (a business or investment). Use them only when they name that project or clearly talk about it, or when their past entries show it. When they name a project, use only its categories.' : ''}
 note: a short note in their own words, without the amount, the shop and filler words like "මේ ඔක්කොම කරේ", "ඇඩ් කරන්න".
 daysAgo: 0 today, 1 for ඊයේ (yesterday), 2 for පෙරේදා.
 splitWith and friendPays: when a friend pays part of an expense ("Nimal pays half", "Nimal half denawa", "බාගයක් නිමල් දෙනවා"): splitWith = the friend's name, friendPays = the friend's part in rupees (half the amount for half). amount is always the whole bill. Else "" and 0.
@@ -4565,7 +4841,7 @@ ${audio ? 'Their voice recording is attached.' : 'Text: ' + text}`;
           <h4>Good to know</h4>
           <ul class="gem-notes">
             <li><b>Free:</b> the free key is enough for many entries a day. If you reach the limit, the app uses its own reader until the next day.</li>
-            <li><b>What is sent:</b> what you said (your typed sentence, or your voice recording when you use <b>Tap and talk</b>), your category and account names (with the last digits when you have two at one bank), the notes and categories of your last 25 voice entries, and a short summary of your usual spending from the last 6 months: for each category, the notes or shops you use most and the usual amount. Gemini forgets it after each answer, so this is sent every time. For the <b>daily tips</b>, when your entries change (at most every 15 minutes): how much you spent in each category this month and in the last 3 months, your income this month, what is left to spend, and the notes or shops you used most this month with how much went on each, but no account names. Your account balances are never sent.</li>
+            <li><b>What is sent:</b> what you said (your typed sentence, or your voice recording when you use <b>Tap and talk</b>), your category, account and project names (with the last digits when you have two at one bank), the notes and categories of your last 25 voice entries, and a short summary of your usual spending from the last 6 months: for each category, the notes or shops you use most and the usual amount. Gemini forgets it after each answer, so this is sent every time. For the <b>daily tips</b>, when your entries change (at most every 15 minutes): how much you spent in each category this month and in the last 3 months, your income this month, what is left to spend, and the notes or shops you used most this month with how much went on each, but no account names. Your account balances are never sent.</li>
             <li><b>✨ Ask:</b> your question (typed, or your voice recording), with your category and account names and the words in your notes (so "picme" finds PickMe and "hair" finds Barber and Shampoo). Never your entries, amounts or balances: the app finds and adds them up itself. Reminder messages are written on your phone.</li>
             <li><b>Privacy:</b> on the free key, Google may read and keep what is sent, to improve its products. Don't say passwords, card numbers or anything private.</li>
             <li><b>Your key stays on this phone.</b> It is not in your backups. Don't share it with anyone. You can delete it any time in Google AI Studio.</li>
@@ -5043,7 +5319,7 @@ ${audio ? 'Their voice recording is attached.' : 'Text: ' + text}`;
   // so no entries, amounts or balances are sent. It opens empty every time; the last few questions are kept as "Recent" chips.
   const askRecent = () => { try { return JSON.parse(localStorage.getItem('askRecent') || '[]'); } catch (e) { return []; } };
   const askKeep = (qn) => { const l = [qn, ...askRecent().filter(x => x.toLowerCase() !== qn.toLowerCase())].slice(0, 5); localStorage.setItem('askRecent', JSON.stringify(l)); };
-  const ASK_WHATS = ['spent', 'earned', 'owe', 'biggest', 'count', 'top', 'last', 'average', 'afford', 'forecast', 'compare', 'remind'];
+  const ASK_WHATS = ['spent', 'earned', 'owe', 'biggest', 'count', 'top', 'last', 'average', 'afford', 'forecast', 'compare', 'remind', 'project'];
   // shops and words they use in notes, most used first: so "picme" finds "PickMe"
   function noteWords() {
     const from = isoDate(new Date(Date.now() - 400 * 864e5)), n = new Map();
@@ -5051,8 +5327,8 @@ ${audio ? 'Their voice recording is attached.' : 'Text: ' + text}`;
     return [...n.entries()].sort((a, b) => b[1] - a[1]).slice(0, 400).map(([k]) => k);   // also notes used once: "Hair oil" is hair care
   }
   async function askRead(question, audio) {
-    const d = D(), cats = gemCats(), accs = d.accounts.filter(a => !a.hidden || isWho(a)), words = noteWords();
-    const cName = (c) => (c.parentId ? splitEmoji(Store.category(c.parentId).name).label + ' > ' : '') + splitEmoji(c.name).label;
+    const d = D(), cats = gemCats(), accs = d.accounts.filter(a => !a.hidden || isWho(a)), words = noteWords(), pjs = pjOn() ? pjAll() : [];
+    const cName = gemName;
     const [y, m] = curMonth(), [py, pm] = monthOf(y, m, 1), t = today();
     const prompt = `A person asks a question about their own entries in their money app, in Sinhala, Singlish or English, often mixed. Do not answer it. Turn it into a search the app runs itself.
 Today is ${UI.DAYS[new Date().getDay()]} ${t}. "This month" (මේ මාසේ) is ${mStart(y, m)} to ${mEnd(y, m)}. "Last month" (පහුගිය මාසේ) is ${mStart(py, pm)} to ${mEnd(py, pm)}. "Last 7 days" is ${isoDate(new Date(Date.now() - 6 * 864e5))} to ${t}. "This year" is ${t.slice(0, 4)}-01-01 to ${t}.
@@ -5068,11 +5344,12 @@ what, one of:
 - average: average spending ("dawasakata saamaanyen kiyada", "average per month on food").
 - afford: whether they can spend an amount ("can I afford 3000 shoes", "mata 5000k viyadam karanna puluwanda").
 - forecast: how much they will save or have left by the end of the month.
-- compare: two times side by side ("this month vs last month food", "November ekai December ekai").
+- compare: two times side by side ("this month vs last month food", "November ekai December ekai").${pjs.length ? `
+- project: the profit or loss of one of their projects, or whether it makes money ("is my store in profit", "mage store eka labada", "YouTube eken kiyada hambune"). Only money in or only money out of a project is earned or spent, with the categories of that project.` : ''}
 categoryIds: the categories the question is about, from the list (a main category covers its subcategories). [] for all categories.
 words: the notes to count, copied exactly from the list of note words below. Use it when they ask about a shop, app, person, hobby or thing that is not one of the categories, or is only a part of one ("hair", "gym", "PickMe", "Amma", "coconut"). Understand what each note means, in Sinhala, Singlish or English, and put EVERY note that fits: "hair" → Barber, Hair oil, Shampoo; "gym" → Protein, Gym fee; "picme" → PickMe; "pol" or "coconut" → Pol. Then leave categoryIds []. If a category fits the question well, use categoryIds and leave words []. If no note fits, [].
 meant: when words is used, the thing they asked about in one or two English words, like "hair care" or "PickMe". Else "".
-personIds: for owe and remind, the people it is about (accounts marked "a person"). [] for everyone.
+${pjs.length ? 'projectIds: for project, which of their projects it is about, from the list. [] for all of them.\n' : ''}personIds: for owe and remind, the people it is about (accounts marked "a person"). [] for everyone.
 accountIds: only when they ask about one of their accounts ("card eken kiyada giye"). Else [].
 from and to: dates YYYY-MM-DD. When no time is said: this month for spent, earned, biggest, count, forecast and afford; the last 3 months for top and average; the last 12 months for last; for owe and remind, 2000-01-01 to today.
 vsFrom and vsTo: for compare, the other time (when not said: the one just before). Else "".
@@ -5089,13 +5366,13 @@ ${cats.map((c, i) => `c${i} | ${cName(c)} | ${c.type}`).join('\n')}
 
 Accounts (id | name):
 ${accs.map((a, i) => `a${i} | ${accLabel(a)}${isWho(a) ? ' (a person)' : ''}`).join('\n')}
-${words.length ? `\nNote words they wrote on their entries (most used first): ${words.join(', ')}\n` : ''}
+${pjs.length ? `\nProjects (id | name):\n${pjs.map((p, i) => `p${i} | ${pjName(p)}`).join('\n')}\n` : ''}${words.length ? `\nNote words they wrote on their entries (most used first): ${words.join(', ')}\n` : ''}
 ${audio ? 'Their voice recording is attached.' : 'Question: ' + question}`;
     const S = (tp, extra) => Object.assign({ type: tp }, extra || {}), SA = S('ARRAY', { items: S('STRING') });
     const j = await gemCall(gemKey(), {
       contents: [{ role: 'user', parts: [{ text: prompt }, ...(audio ? [{ inlineData: { mimeType: audio.mime, data: audio.data } }] : [])] }],
       generationConfig: { temperature: 0, responseMimeType: 'application/json', responseSchema: S('OBJECT', { properties: {
-        heard: S('STRING'), what: S('STRING', { enum: ASK_WHATS }), categoryIds: SA, personIds: SA, accountIds: SA, words: SA, meant: S('STRING'),
+        heard: S('STRING'), what: S('STRING', { enum: pjs.length ? ASK_WHATS : ASK_WHATS.filter(w => w !== 'project') }), categoryIds: SA, ...(pjs.length ? { projectIds: SA } : {}), personIds: SA, accountIds: SA, words: SA, meant: S('STRING'),
         from: S('STRING'), to: S('STRING'), vsFrom: S('STRING'), vsTo: S('STRING'), amount: S('NUMBER'), per: S('STRING'), by: S('STRING'), lang: S('STRING'),
         title: S('STRING'), question: S('STRING'), options: SA },
         required: ['heard', 'what', 'categoryIds', 'personIds', 'accountIds', 'words', 'meant', 'from', 'to', 'vsFrom', 'vsTo', 'amount', 'per', 'by', 'lang', 'title', 'question', 'options'] }) },
@@ -5106,7 +5383,7 @@ ${audio ? 'Their voice recording is attached.' : 'Question: ' + question}`;
     const day = (s, dflt) => /^\d{4}-\d\d-\d\d$/.test(s || '') ? s : dflt;
     const what = ASK_WHATS.includes(a.what) ? a.what : 'spent';
     const f = { heard: String(a.heard || question || '').trim(), what,
-      cats: ids(a.categoryIds, cats, 'c'), people: ids(a.personIds, accs, 'a').filter(id => isWho(Store.account(id))), accs: ids(a.accountIds, accs, 'a').filter(id => !isWho(Store.account(id))),
+      cats: ids(a.categoryIds, cats, 'c'), pjs: ids(a.projectIds, pjs, 'p'), people: ids(a.personIds, accs, 'a').filter(id => isWho(Store.account(id))), accs: ids(a.accountIds, accs, 'a').filter(id => !isWho(Store.account(id))),
       words: [...new Set((Array.isArray(a.words) ? a.words : [a.words]).map(w => String(w || '').replace(/\|/g, ' ').trim()).filter(Boolean))].slice(0, 30).join('|'), meant: String(a.meant || '').trim().slice(0, 30), from: day(a.from, mStart(y, m)), to: day(a.to, t), vsFrom: day(a.vsFrom, ''), vsTo: day(a.vsTo, ''),
       amount: Math.max(0, +a.amount || 0), per: ['day', 'week', 'month'].includes(a.per) ? a.per : 'month', by: a.by === 'category' ? 'category' : 'shop',
       lang: ['en', 'si', 'singlish'].includes(a.lang) ? a.lang : 'en', title: String(a.title || '').slice(0, 50),
@@ -5120,13 +5397,15 @@ ${audio ? 'Their voice recording is attached.' : 'Question: ' + question}`;
   function askList(f, from, to) {
     const cats = new Set(f.cats), accs = new Set(f.accs), ws = String(f.words || '').split('|').map(askKey).filter(Boolean), type = f.what === 'earned' ? 'income' : 'expense';
     const inCat = (id) => !cats.size || (!!id && (cats.has(id) || cats.has((Store.topCategory(id) || {}).id)));
-    return D().txs.filter(t => t.type === type && t.date >= from && t.date <= to && t.note !== 'Difference' && !(t.splitOf && splitMain(t)) && inCat(t.categoryId) && (!accs.size || accs.has(t.accountId))
+    const all = ws.length || f.cats.some(pjOfCat) ? D().txs : myTxs();   // money of a project only when they ask about it
+    return all.filter(t => t.type === type && t.date >= from && t.date <= to && t.note !== 'Difference' && !(t.splitOf && splitMain(t)) && inCat(t.categoryId) && (!accs.size || accs.has(t.accountId))
       && (!ws.length || ws.some(w => askKey(t.note).includes(w) || askKey(shopOf(t.note)) === w))).sort(sortTx);
   }
   const askSum = (l) => cents(l.reduce((s, t) => s + t.amount, 0));
   // the search, on this phone
   function askRun(f) {
     const bal = Store.balances();
+    if (f.what === 'project') return { pj: (f.pjs || []).map(pjGet).filter(Boolean).concat((f.pjs || []).length ? [] : pjAll().filter(p => !p.done)).map(p => ({ p, s: pjSum(p) })) };
     if (f.what === 'owe' || f.what === 'remind') {
       const ppl = f.people.length ? f.people : D().accounts.filter(a => isWho(a) && Math.abs(bal[a.id] || 0) > 0.004).map(a => a.id);
       return { owe: ppl.map(id => [id, bal[id] || 0]).sort((a, b) => b[1] - a[1]) };
@@ -5200,6 +5479,7 @@ ${audio ? 'Their voice recording is attached.' : 'Question: ' + question}`;
     if (f.what === 'spent' && !f.words) { const [a, b] = f.from > '2001' ? [f.from, f.to] : askTime(ASK_TIMES[4]); out.push([f.cats.length ? 'Top shops here' : 'Top 5 shops', { ...base, what: 'top', by: 'shop', from: a, to: b }]); }
     if (f.what === 'spent' && f.words) out.push([`When did I last pay for ${askThing(f)}?`, { ...base, what: 'last', from: isoDate(new Date(Date.now() - 365 * 864e5)), to: today() }]);
     if (f.what === 'top') out.push([f.by === 'shop' ? 'By category' : 'By shop', { ...base, by: f.by === 'shop' ? 'category' : 'shop' }]);
+    if (f.what === 'project') { const ps = (f.pjs || []).map(pjGet).filter(Boolean), c = (ps.length ? ps : pjAll().filter(p => !p.done)).flatMap(p => pjCats(p.id, 'expense')).map(x => x.id); if (c.length) { const [a, b] = askTime(ASK_TIMES[7]); out.push(['Where did its money go?', { ...base, what: 'top', by: 'category', cats: c, from: a, to: b }]); } if (ps.length && pjAll().length > 1) out.push(['All my projects', { ...base, pjs: [] }]); return out; }
     if (f.what === 'owe') { out.push(['Write a reminder', { ...base, what: 'remind' }]); }
     if (f.what === 'remind') out.push(['Who else owes me?', { ...base, what: 'owe', people: [] }]);
     if (f.what === 'forecast' || f.what === 'afford') { const [a, b] = askTime(ASK_TIMES[2]); out.push(['Where did my money go?', { ...base, what: 'top', by: 'category', from: a, to: b }]); }
@@ -5209,7 +5489,7 @@ ${audio ? 'Their voice recording is attached.' : 'Question: ' + question}`;
   // pinned questions: small live cards under "Your cards" on Home
   const pins = () => { try { return JSON.parse(localStorage.getItem('askPins') || '[]'); } catch (e) { return []; } };
   const pinsSave = (l) => localStorage.setItem('askPins', JSON.stringify(l));
-  const PINNABLE = ['spent', 'earned', 'count', 'owe', 'average', 'forecast', 'top', 'compare'];
+  const PINNABLE = ['spent', 'earned', 'count', 'owe', 'average', 'forecast', 'top', 'compare', 'project'];
   function pinNow(p) {   // the question again, with today's dates
     const f = { ...p.f }; if (p.tm != null && ASK_TIMES[p.tm]) { const [a, b] = askTime(ASK_TIMES[p.tm]); f.from = a; f.to = b; }
     if (p.vs != null && f.what === 'compare') { const n = daysFrom(f.from, f.to) + 1; f.vsTo = isoDate(new Date(parseDate(f.from).getTime() - 864e5)); f.vsFrom = p.vs === 'month' ? mStart(...monthOf(...curMonth(), 1)) : isoDate(new Date(parseDate(f.from).getTime() - n * 864e5)); if (p.vs === 'month') f.vsTo = mEnd(...monthOf(...curMonth(), 1)); }
@@ -5220,6 +5500,8 @@ ${audio ? 'Their voice recording is attached.' : 'Question: ' + question}`;
     const nm = (id) => esc(accLabel(Store.account(id) || { name: '?' }));
     if (r.owe) { const tot = r.owe.reduce((s, [, v]) => s + Math.max(0, v), 0), me = r.owe.reduce((s, [, v]) => s + Math.min(0, v), 0);
       return { big: money(tot, false), cls: 'inc', sub: r.owe.filter(([, v]) => v > 0.004).slice(0, 3).map(([id, v]) => `${nm(id)} ${money(v, false)}`).join(' · ') + (me < -0.004 ? `${tot ? ' · ' : ''}you owe ${money(-me, false)}` : '') || 'Nobody owes anything ✓', lbl: 'owed to you' }; }
+    if (r.pj) { const l = r.pj, v = cents(l.reduce((s, x) => s + x.s.p, 0)), one = l.length === 1 && l[0]; if (!l.length) return { big: '–', cls: '', lbl: 'No projects yet', sub: '' };
+      return { big: pjSign(v), cls: v > 0 ? 'inc' : v < 0 ? 'exp' : '', lbl: (v > 0 ? 'profit' : v < 0 ? 'loss' : 'no profit or loss yet') + (one ? '' : ' in all'), sub: one ? pjLine(one.p, one.s) : l.slice(0, 3).map(x => `${esc(pjName(x.p))} ${x.s.ask ? '?' : pjSign(x.s.p)}`).join(' · ') }; }
     if (r.plan) {
       if (f.what === 'forecast') return { big: money(Math.abs(r.end), false), cls: r.end >= 0 ? 'inc' : 'exp', lbl: r.s.inc ? (r.end >= 0 ? 'saved by month end' : 'over by month end') : 'add your income to see this', sub: `If you keep spending ${money(r.pace, false)} a day · ${r.left} day${r.left === 1 ? '' : 's'} left` };
       const ok = r.after >= 0;
@@ -5237,7 +5519,7 @@ ${audio ? 'Their voice recording is attached.' : 'Question: ' + question}`;
   }
   const askWords = (f) => String(f.words || '').split('|').filter(Boolean);
   const askThing = (f) => { const t = askWords(f).length > 1 ? f.meant || askWords(f)[0] : f.words; return t ? t[0].toUpperCase() + t.slice(1) : t; };
-  const askTitle = (f) => f.title || [askThing(f) || (f.cats.length ? f.cats.map(id => splitEmoji(catLabel(id)).label || catLabel(id)).join(', ') : ''), { owe: 'Who owes me', remind: 'Reminder', forecast: 'Saving this month', afford: 'Can I afford it?', top: f.by === 'category' ? 'Top categories' : 'Top shops', last: 'Last time', average: 'Average', compare: 'Compare', earned: 'Income', count: 'How many times', biggest: 'Biggest' }[f.what] || (f.words || f.cats.length ? '' : 'Spending'), ['owe', 'remind', 'forecast', 'afford'].includes(f.what) ? '' : askWhen(f)].filter(Boolean).join(' · ');
+  const askTitle = (f) => f.title || [askThing(f) || (f.cats.length ? f.cats.map(id => splitEmoji(catLabel(id)).label || catLabel(id)).join(', ') : ''), { project: f.pjs && f.pjs.length === 1 && pjGet(f.pjs[0]) ? pjName(pjGet(f.pjs[0])) : 'My projects', owe: 'Who owes me', remind: 'Reminder', forecast: 'Saving this month', afford: 'Can I afford it?', top: f.by === 'category' ? 'Top categories' : 'Top shops', last: 'Last time', average: 'Average', compare: 'Compare', earned: 'Income', count: 'How many times', biggest: 'Biggest' }[f.what] || (f.words || f.cats.length ? '' : 'Spending'), ['owe', 'remind', 'forecast', 'afford', 'project'].includes(f.what) ? '' : askWhen(f)].filter(Boolean).join(' · ');
   function openAsk(start, preset) {
     if (!gemOn() && !preset) { toast('Ask uses Gemini. Turn it on first (free)'); return openGemini(); }
     let talks = [], rec = null, busy = false;
@@ -5265,6 +5547,7 @@ ${audio ? 'Their voice recording is attached.' : 'Question: ' + question}`;
         }
         if (r.owe) return chips + `<div class="ask-ans">${r.owe.length ? r.owe.map(([id, v]) => `<div class="ask-owe"><b class="${v >= 0 ? 'inc' : 'exp'}">${money(Math.abs(v))}</b><small>${Math.abs(v) < 0.005 ? `${nm(id)} · all settled ✓` : v > 0 ? `${nm(id)} owes you` : `You owe ${nm(id)}`}</small></div>`).join('') : '<small>Nobody owes anything ✓</small>'}${acts()}</div>` + next;
         const h = askHead(f, r);
+        if (r.pj) return `<div class="ask-ans"><small>${esc(askTitle(f))}</small><b class="${h.cls}">${h.big}</b><small>${h.lbl}</small>${r.pj.map(x => pjRow(x.p)).join('')}${acts()}</div>` + next;
         if (r.plan) return `<div class="ask-ans"><small>${esc(askTitle(f))}</small><b class="${h.cls}">${h.big}</b><small>${h.lbl}</small><small>${h.sub}</small>
           ${r.s.inc ? `<div class="ask-plan"><div><span>Income this month</span><b>${money(r.s.inc, false)}</b></div><div><span>Spent so far</span><b class="exp">${money(r.s.exp, false)}</b></div>${r.s.toPay + r.s.reserve > 0 ? `<div><span>Bills and needs still to pay</span><b>${money(r.s.toPay + r.s.reserve, false)}</b></div>` : ''}<div><span>Left to spend</span><b class="${r.s.left >= 0 ? 'inc' : 'exp'}">${money(r.s.left, false)}</b></div></div>` : ''}${acts()}</div>` + next;
         if (f.what === 'top') return chips + `<div class="ask-ans"><small>${esc(askTitle(f))}</small>${(r.top || []).length ? `<div class="ask-top">${r.top.map((e, j) => `<div><span><i>${j + 1}</i>${f.by === 'category' ? esc(catLabel(e.k)) : esc(e.k)}<small>${e.n} time${e.n === 1 ? '' : 's'}</small></span><b>${money(e.v, false)}</b><em style="width:${Math.round(e.v / r.top[0].v * 100)}%"></em></div>`).join('')}</div>` : '<small>No entries match.</small>'}${acts()}</div>` + next;
@@ -5282,7 +5565,7 @@ ${audio ? 'Their voice recording is attached.' : 'Question: ' + question}`;
             <div class="ask-orb"><button id="ak-big" class="${rec ? 'rec' : ''}" aria-label="Tap and ask">${rec ? IC('square', 30) : IC('mic', 34)}</button><b>${rec ? 'Listening… tap to stop' : busy ? 'Thinking…' : 'Tap and ask'}</b></div>
             ${rc.length ? `<label class="lbl">Recent</label><div class="chip-row wrap">${rc.map(x => `<button class="chip" data-q="${esc(x)}">${IC('history', 15)}${esc(x)}</button>`).join('')}</div>` : ''}
             <label class="lbl">Try</label>${['මේ මාසේ කෑමට කීයද ගියේ?', 'PickMe walata kiyada giye?', 'Who owes me money?', 'Can I afford 5000 this month?', 'Top 5 shops last 3 months'].map(x => `<button class="ask-sug" data-q="${esc(x)}">${IC('message-circle', 15)}${esc(x)}</button>`).join('')}
-            <p class="ask-priv">${IC('lock', 13)} Gemini sees only your question, with your category and account names and the words in your notes. Your entries, amounts and balances are counted on this phone and never sent.</p>`;
+            <p class="ask-priv">${IC('lock', 13)} Gemini sees only your question, with your category, account and project names and the words in your notes. Your entries, amounts and balances are counted on this phone and never sent.</p>`;
         } else box.innerHTML = talks.map((x, k) => `<div class="ask-q">${esc(x.q)}</div>${x.wait ? `<div class="ask-ans wait"><small>${IC('sparkles', 14)} Thinking…</small></div>` : x.err ? `<div class="vo-ask vo-busy"><p><b>${esc(x.err)}</b></p>${x.busy ? `<div class="vo-qb"><button class="on" data-retry="${k}">${IC('refresh-cw', 15)} Try again</button></div>` : ''}</div>`
           : x.f.question && x.f.options.length && !x.r ? `<div class="vo-ask"><p><b>${esc(x.f.question)}</b></p><div class="vo-qb">${x.f.options.map((o, j) => `<button data-opt="${k}" data-j="${j}">${esc(o)}</button>`).join('')}</div></div>` : ans(k, x)}`).join('')
           + (rec || busy ? `<div class="ask-q wait">${rec ? 'Listening… tap ■ to stop' : 'Thinking…'}</div>` : '');
@@ -5344,7 +5627,7 @@ ${audio ? 'Their voice recording is attached.' : 'Question: ' + question}`;
       if (start) ask(start);
     } });
   }
-  function openEditor(tx, presetDate, presetAccount, draft, type) {
+  function openEditor(tx, presetDate, presetAccount, draft, type, pj) {   // pj = the project this money is for
     if (tx) tx = splitMain(tx) || tx;   // a friend's part opens the payment it belongs to
     const editing = !!tx;
     const d = D();
@@ -5357,6 +5640,7 @@ ${audio ? 'Their voice recording is attached.' : 'Question: ' + question}`;
     let tags = [...(tx && tx.tags || draft && draft.tags || [])];
     let topId = null, subId = null, subRow = false, catTouched = !!st.categoryId, repeat = false;
     if (st.categoryId) { const top = Store.topCategory(st.categoryId); topId = top && top.id; subId = st.categoryId !== topId ? st.categoryId : null; subRow = !subId; }
+    pj = pjOfCat(st.categoryId) || (pj && pjGet(pj) ? pj : null);
     const lastAcc = (t) => localStorage.getItem('lastAcc_' + t);
     const firstAcc = (skip) => { const ord = (a) => ((d.groups.find(g => g.id === a.groupId) || {}).order || 0) * 1000 + (a.order || 0); return (d.accounts.filter(a => !a.hidden && a.id !== skip).sort((a, b) => ord(a) - ord(b))[0] || {}).id; };
     const usualFor = (t) => t === 'transfer' ? (Store.account(lastAcc(t)) ? lastAcc(t) : '') : usualAcc(t) || '';
@@ -5374,7 +5658,7 @@ ${audio ? 'Their voice recording is attached.' : 'Question: ' + question}`;
       <button class="add-amt" id="ed-amtbox" aria-label="Amount"><small>${esc(d.settings.currency)}</small><b id="ed-amt">0</b><em id="ed-eq"></em></button>
       <div class="add-mid">
         ${draft && draft.banner ? `<div class="sms-banner">${esc(draft.banner)}</div>` : draft ? `<div class="sms-banner">📩 Filled from your bank SMS${draft.dupe ? ' · <b>looks already added!</b>' : ''} — check it${draft.type === 'transfer' || draft.categoryId ? '' : ', pick a category'}, tap Save</div>` : ''}
-        <div id="ed-hist"></div><div id="ed-cats"></div><div id="ed-accs"></div><div id="ed-date"></div><div id="ed-nw"></div><div id="ed-fee"></div><div id="ed-extra"></div>${draft && draft.onRemove ? `<div class="add-two"><button class="add-b del" id="ed-rm">${IC('trash-2', 16)} Remove</button></div>` : ''}
+        <div id="ed-pj"></div><div id="ed-hist"></div><div id="ed-cats"></div><div id="ed-accs"></div><div id="ed-date"></div><div id="ed-nw"></div><div id="ed-fee"></div><div id="ed-extra"></div>${draft && draft.onRemove ? `<div class="add-two"><button class="add-b del" id="ed-rm">${IC('trash-2', 16)} Remove</button></div>` : ''}
         ${editing ? `<div class="add-two">${tx.type === 'expense' && !tx.feeOf ? `<button class="add-b" id="ed-sub">${IC('repeat', 16)} ${subOf(tx) ? 'Subscription' : 'It repeats'}</button>` : ''}${tx.type === 'expense' && !tx.feeOf && shopFor(tx) ? `<button class="add-b" id="ed-shop">🛍️ All ${esc(shopFor(tx).name.slice(0, 14))}</button>` : ''}
           <button class="add-b" id="ed-dup">${IC('copy-plus', 16)} Duplicate</button><button class="add-b del" id="ed-del">${IC('trash-2', 16)} Delete</button></div>` : ''}
       </div>
@@ -5396,20 +5680,26 @@ ${audio ? 'Their voice recording is attached.' : 'Question: ' + question}`;
       const usual = {}, cur = () => subId || topId;
 
       function setCat(id, fromRow) {
-        const top = Store.topCategory(id); topId = top.id; subId = id !== top.id ? id : null; subRow = fromRow || !subId; catTouched = true; paintCats();
+        const top = Store.topCategory(id); topId = top.id; subId = id !== top.id ? id : null; subRow = fromRow || !subId; catTouched = true; if (pjOfCat(id) !== pj) { pj = pjOfCat(id); paintPj(); } paintCats();
+      }
+      // which project this money is for: only when Projects are on, or the entry has one already
+      function paintPj() {
+        const box = q('#ed-pj'), p = pjGet(pj); if (st.type === 'transfer' || (!p && !pjActive().length)) { box.innerHTML = ''; return; }
+        box.innerHTML = p ? row('ed-proj', `<i class="badge emoji">${esc(pjEmoji(p))}</i>`, 'Project', esc(pjName(p))) : `<button class="pj-slim" id="ed-proj">${IC('chart-column', 15)} Project: <b>None</b><u>›</u></button>`;
+        q('#ed-proj').onclick = () => pickProject(pj, (id) => { if (id === pj) return; pj = id; topId = subId = null; subRow = false; catTouched = !!id; paintPj(); paintCats(); });
       }
       function paintCats() {
         if (st.type === 'transfer') { q('#ed-hist').innerHTML = q('#ed-cats').innerHTML = q('#ed-nw').innerHTML = ''; return; }
-        const l = usual[st.type] = usual[st.type] || usualCats(st.type, 4), sel = subRow ? topId : cur(), shown = !sel || l.includes(sel) ? l : [sel, ...l.slice(0, 3)];
+        const uk = st.type + (pj || ''), l = usual[uk] = usual[uk] || usualCats(st.type, 4, pj), sel = subRow ? topId : cur(), shown = !sel || l.includes(sel) ? l : [sel, ...l.slice(0, 3)];
         const subs = topId && subRow ? d.categories.filter(c => c.parentId === topId && (!c.deleted || c.id === subId)).sort((a, b) => a.order - b.order) : [];
         q('#ed-cats').innerHTML = `<div class="add-cats">${shown.map(id => { const c = Store.category(id), top = Store.topCategory(id), ic = Icons.forName(top.name, top.type), e = splitEmoji(c.name).emoji || splitEmoji(top.name).emoji;
-          return `<button data-cat="${esc(id)}" class="${id === sel ? 'on' : ''}"><i>${Icons.svg(ic, 27, e)}</i><span>${esc(splitEmoji(c.name).label.replace(/\s*-\s*(needs|wants)$/i, ''))}</span></button>`; }).join('')}<button data-cat=""><i class="li-i">${IC('search', 24)}</i><span>All</span></button></div>
+          return `<button data-cat="${esc(id)}" class="${id === sel ? 'on' : ''}"><i>${Icons.svg(ic, 27, e)}</i><span>${esc(splitEmoji(c.name).label.replace(/\s*-\s*(needs|wants)$/i, ''))}</span></button>`; }).join('')}<button data-cat=""><i class="li-i">${IC(pj ? 'plus' : 'search', 24)}</i><span>All</span></button></div>
           ${subs.length ? `<div class="add-subs">${subs.map(s => `<button class="chip ${s.id === subId ? 'sel' : ''}" data-sub="${esc(s.id)}">${esc(splitEmoji(s.name).label)}</button>`).join('')}</div>` : ''}`;
         $$('[data-cat]', el).forEach(b => b.onclick = () => b.dataset.cat ? setCat(b.dataset.cat) : pickCategory(st.type, async (id) => {
           if (id !== 'turn') return setCat(id);
           const n = await UI.prompt('New category', '', 'e.g. 🍕 Food'); if (!n) return;
-          await Store.upsertCategory({ name: n, type: st.type, parentId: null }); setCat(d.categories[d.categories.length - 1].id);
-        }, '＋ New category', st.note));
+          await Store.upsertCategory({ name: n, type: st.type, parentId: null, ...(pj ? { pj } : {}) }); setCat(d.categories[d.categories.length - 1].id);
+        }, '＋ New category', st.note, { pj }));
         $$('[data-sub]', el).forEach(b => b.onclick = () => setCat(b.dataset.sub === subId ? topId : b.dataset.sub, true));
         paintHist(); paintNw();
       }
@@ -5422,7 +5712,7 @@ ${audio ? 'Their voice recording is attached.' : 'Question: ' + question}`;
         $$('[data-hist]', h).forEach(b => b.onclick = () => setCat(b.dataset.hist));
       }
       function paintNw() {
-        if (st.type !== 'expense') { q('#ed-nw').innerHTML = ''; return; }
+        if (st.type !== 'expense' || pj) { q('#ed-nw').innerHTML = ''; return; }
         const v = nwTouched ? nwChoice : cur() ? catNw(cur()) : null;
         q('#ed-nw').innerHTML = `<div class="add-two nw"><button class="add-b need ${v === 'need' ? 'on' : ''}" data-nw="need">${IC('circle-check', 17)} Need</button><button class="add-b want ${v === 'want' ? 'on' : ''}" data-nw="want">${IC('heart', 17)} Want</button></div>`;
         $$('[data-nw]', el).forEach(b => b.onclick = () => { nwTouched = true; nwChoice = v === b.dataset.nw ? null : b.dataset.nw; paintNw(); });
@@ -5506,7 +5796,7 @@ ${audio ? 'Their voice recording is attached.' : 'Question: ' + question}`;
       }
       function paintAll() {
         $$('[data-type]', el).forEach(b => b.classList.toggle('on', b.dataset.type === st.type)); box.dataset.type = st.type;
-        paintAmount(); paintCats(); paintAccs(); paintDate(); paintExtra();
+        paintAmount(); paintPj(); paintCats(); paintAccs(); paintDate(); paintExtra();
       }
 
       async function save(mode) {
@@ -5518,7 +5808,7 @@ ${audio ? 'Their voice recording is attached.' : 'Question: ' + question}`;
         if (!by && !Store.account(st.accountId)) { toast('Choose an account'); return; }
         if (st.type === 'transfer' && (!st.toAccountId || st.toAccountId === st.accountId)) { toast(st.toAccountId ? 'Choose two different accounts' : 'Pick where the money went (To)'); return; }
         if (draft && draft.hold) {   // a voice card: the changes go back to the card, nothing is saved yet
-          const v = st.type === 'expense' ? (nwTouched ? nwChoice : catNw(cur())) : null;
+          const v = st.type === 'expense' && !pj ? (nwTouched ? nwChoice : catNw(cur())) : null;
           draft.hold({ type: st.type, amount, date: st.date, note: st.note.trim(), categoryId: st.type === 'transfer' ? null : cur(), accountId: by || st.accountId, toAccountId: st.type === 'transfer' ? st.toAccountId : null, nw: v, tags: st.type !== 'transfer' ? tags : [], sp: cut ? JSON.parse(JSON.stringify(sp)) : null });
           close(); return;
         }
@@ -5528,14 +5818,14 @@ ${audio ? 'Their voice recording is attached.' : 'Question: ' + question}`;
           accountId: by || st.accountId, time: editing && !dup ? st.time : smsAt || Date.now(),
         };
         if (st.type === 'transfer') out.toAccountId = st.toAccountId; else out.categoryId = cur();
-        if (st.type === 'expense') { const v = nwTouched ? nwChoice : catNw(cur()); if (v) out.nw = v; }
+        if (st.type === 'expense' && !pj) { const v = nwTouched ? nwChoice : catNw(cur()); if (v) out.nw = v; }
         if (st.type !== 'transfer' && (tags.length || tx && tx.tags)) out.tags = tags;
         if (editing && !dup) for (const k of ['shop', 'fx', 'ref']) if (st[k]) out[k] = st[k];   // from a bank SMS
         if (draft && draft.ref && !editing && out.type === 'expense') out.ref = draft.ref;
         if (dup) out.date = today();
         if (tx && !dup && isLost(tx) && out.type === 'expense' && out.accountId === tx.accountId) out.lost = true;   // still money this person won't pay back
 
-        const savedBefore = savedIn(D().txs.filter(t => inPeriod(t, S.y, S.m)));
+        const savedBefore = savedIn(myTxs().filter(t => inPeriod(t, S.y, S.m)));
         if (cut) out.split = { how: sp.how, ...(by ? { by, who: sp.who, val: cut.val } : {}), ...(sp.how === 'percent' ? { pct: sp.pct } : {}) };
         const oldParts = editing && !dup ? splitParts(tx) : [], oldTx = editing ? JSON.parse(JSON.stringify([tx, ...splitParts(tx)])) : null;
         if (cut || oldParts.length) {   // my part and my friends' parts: saved together, or not at all
@@ -5553,7 +5843,7 @@ ${audio ? 'Their voice recording is attached.' : 'Question: ' + question}`;
         if (!by) localStorage.setItem('lastAcc_' + st.type, st.accountId);
         [S.y, S.m] = monthOfDate(out.date);
         close(); toast(dup ? 'Duplicated for today' : editing ? 'Updated' : mode === 'again' ? 'Saved ✓ Add the next one' : 'Saved'); render();
-        if (mode === 'again') setTimeout(() => openEditor(null, out.date, null, null, out.type), 240);
+        if (mode === 'again') setTimeout(() => openEditor(null, out.date, null, null, out.type, pj), 240);
         else if (!dup && shPeople(D().txs.find(t => t.id === out.id) || out).length && (!editing || shShared(out, oldTx))) setTimeout(() => offerShare(D().txs.find(t => t.id === out.id) || out, editing), 450);
         else if (repeat && out.type === 'expense') setTimeout(() => editSub(null, D().txs.find(t => t.id === out.id) || out), 260);
         // remember "this account number = that account" for the next bank SMS
@@ -5629,7 +5919,7 @@ ${audio ? 'Their voice recording is attached.' : 'Question: ' + question}`;
 
   // money that is gone and nobody knows where: its own category, made the first time it is needed
   async function lostCategory() {
-    const find = () => D().categories.find(c => c.type === 'expense' && !c.deleted && /forgotten spending/i.test(c.name));
+    const find = () => D().categories.find(c => c.type === 'expense' && !c.deleted && !c.pj && /forgotten spending/i.test(c.name));
     if (!find()) await Store.upsertCategory({ name: '🤷 Forgotten spending', type: 'expense', parentId: null });
     return find().id;
   }
@@ -5787,7 +6077,7 @@ ${audio ? 'Their voice recording is attached.' : 'Question: ' + question}`;
     $('#fab').style.display = '';   // it sits in the middle of the tab bar, so it never covers an entry
   }
   $$('.tabbar button').forEach(b => b.onclick = () => { if (b.dataset.tab === 'trans') return goPage('home'); S.tab = b.dataset.tab; S.searching = false; window.scrollTo(0, 0); render(); });
-  $('#fab').onclick = () => openEditor(null);
+  $('#fab').onclick = () => { const p = S.tab === 'trans' && S.page === 'pj' && pjGet(S.pj); openEditor(null, null, null, null, null, p && !p.done ? p.id : null); };
   remRefresh(); Native.onDaily(remTap);
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { remRefresh(); if (S.tab === 'trans' && !document.querySelector('.sheet-wrap.open')) render(); } });
   // SMS handed to the app: from Share (?sms=...) or from an automation app (#sms=... — the part after # never leaves the phone)
@@ -5818,6 +6108,7 @@ ${audio ? 'Their voice recording is attached.' : 'Question: ' + question}`;
   UI.onRootBack(() => {
     if (inSetup() && setup && setup.step === 1) { setup.step--; render(); return true; }
     if (S.searching) { S.searching = false; S.search = ''; render(); return true; }
+    if (S.tab === 'trans' && /^pjs?$/.test(S.page)) { pjBack(); return true; }
     if (S.tab !== 'trans' || S.page !== 'home') { goPage('home'); return true; }
     toast('Press back again to exit'); return 'exit-next';
   });
