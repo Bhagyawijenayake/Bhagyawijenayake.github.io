@@ -1,12 +1,13 @@
 {
   "test": {
-    "versionCode": 79,
-    "versionName": "79",
-    "url": "https://github.com/Bhagyawijenayake/Bhagyawijenayake.github.io/releases/download/android-v79/Pocket-Ledger-TEST.apk",
-    "notes": "New: Projects. See the profit or loss of a shop, a YouTube channel, a job or an investment. It is off at first: turn it on in More, Projects.",
+    "versionCode": 80,
+    "versionName": "80",
+    "url": "https://github.com/Bhagyawijenayake/Bhagyawijenayake.github.io/releases/download/android-v80/Pocket-Ledger-TEST.apk",
+    "notes": "The Add screen now fits your phone without scrolling, also with Projects on. Each entry is now written to your phone right away. From the next update, you can save a backup before you update.",
     "news": [
-      "New: Projects. See the profit or loss of a shop, a YouTube channel, a job or an investment",
-      "It is off at first. Turn it on in More → Projects"
+      "The Add screen now fits your phone without scrolling, also with Projects on",
+      "Each entry is now written to your phone right away",
+      "From the next update, you can save a backup before you update"
     ]
   }
 }
