@@ -1,9 +1,9 @@
 // Main app: screens (Home / Stats / Accounts / More) and the transaction editor.
 (() => {
   const { esc, $, $$, money, short, MONTHS, pad, isoDate, today, parseDate, dayLabel, splitEmoji, colorFor, toast, sheet } = UI;
-  const APP_VERSION = 79;   // bump together with CACHE in sw.js
+  const APP_VERSION = 80;   // bump together with CACHE in sw.js
   // shown once on the website after it updates itself; write new lines for every version (Android reads "news" in android.json)
-  const WHATS_NEW = ['New: Projects. See the profit or loss of a shop, a YouTube channel, a job or an investment', 'It is off at first. Turn it on in More → Projects'];
+  const WHATS_NEW = ['The Add screen now fits your phone without scrolling, also with Projects on', 'Each entry is now written to your phone right away'];
   const now = new Date();
   const S = {
     tab: 'trans', y: now.getFullYear(), m: now.getMonth(),
@@ -4053,12 +4053,17 @@ ${facts.text}` }] }],
 
   // the update message: logo, version, what is new. Answers true for the main button
   let upd = null, updT = null;   // upd: a newer Android version that waits (also under the bell)
-  function updSheet({ title, sub, news, safe, ok, later }) {
+  function updSheet({ title, sub, news, safe, ok, later, backup }) {
     return new Promise(res => sheet(`<div class="sheet-body upd"><img src="icons/icon-192.png" alt=""><h3>${esc(title)}</h3><p class="upd-v">${esc(sub)}</p>
       <ul>${news.filter(Boolean).map(x => `<li>${esc(x)}</li>`).join('')}</ul>${safe ? `<p class="upd-s">${esc(safe)}</p>` : ''}
-      <div class="row-btns">${later ? '<button class="btn ghost" data-a="no">Later</button>' : ''}<button class="btn primary" data-a="yes">${esc(ok)}</button></div></div>`, { onMount: (el, close) => {
+      ${backup ? `<button class="btn block upd-b" data-a="bk">${IC('download', 17)} Save a backup first</button>` : ''}<div class="row-btns">${later ? '<button class="btn ghost" data-a="no">Later</button>' : ''}<button class="btn primary" data-a="yes">${esc(ok)}</button></div></div>`, { onMount: (el, close) => {
       const no = el.querySelector('[data-a=no]'); if (no) no.onclick = () => { res(false); close(); };
       el.querySelector('[data-a=yes]').onclick = () => { res(true); close(); };
+      const bk = el.querySelector('[data-a=bk]'); if (bk) bk.onclick = async () => {   // the same file as More → Save backup file; the message stays open
+        bk.disabled = true; bk.textContent = 'Saving…';
+        const n = await Native.saveDoc(JSON.stringify(D()), `pocket-ledger-backup-${today()}.json`).catch(() => null);
+        if (n) bk.innerHTML = '✓ Backup saved in Documents'; else { bk.disabled = false; bk.textContent = 'Save a backup first'; exportJson(); }
+      };
     } }));
   }
   // the website updates by itself: say so once, when nothing else is open. New people never see it
@@ -4086,7 +4091,7 @@ ${facts.text}` }] }],
         if (document.querySelector('#sheet-root .sheet-wrap')) { clearTimeout(updT); updT = setTimeout(() => nativeUpdate(false), 60e3); return; }
         localStorage.setItem('updNag', k);
       }
-      if (!await updSheet({ title: `Version ${u.versionName} is ready`, sub: `You have version ${APP_VERSION}`, news: Array.isArray(u.news) ? u.news : [u.notes], safe: 'Your data stays. Android asks you to confirm.', ok: 'Update now', later: true })) return;
+      if (!await updSheet({ title: `Version ${u.versionName} is ready`, sub: `You have version ${APP_VERSION}`, news: Array.isArray(u.news) ? u.news : [u.notes], safe: 'Your data stays. Android asks you to confirm.', ok: 'Update now', later: true, backup: D().txs.length > 0 })) return;
       manual = true;   // from here on, show any problem
       toast('Downloading update…');
       await safetyCopyNow();
@@ -5658,7 +5663,7 @@ ${audio ? 'Their voice recording is attached.' : 'Question: ' + question}`;
       <button class="add-amt" id="ed-amtbox" aria-label="Amount"><small>${esc(d.settings.currency)}</small><b id="ed-amt">0</b><em id="ed-eq"></em></button>
       <div class="add-mid">
         ${draft && draft.banner ? `<div class="sms-banner">${esc(draft.banner)}</div>` : draft ? `<div class="sms-banner">📩 Filled from your bank SMS${draft.dupe ? ' · <b>looks already added!</b>' : ''} — check it${draft.type === 'transfer' || draft.categoryId ? '' : ', pick a category'}, tap Save</div>` : ''}
-        <div id="ed-pj"></div><div id="ed-hist"></div><div id="ed-cats"></div><div id="ed-accs"></div><div id="ed-date"></div><div id="ed-nw"></div><div id="ed-fee"></div><div id="ed-extra"></div>${draft && draft.onRemove ? `<div class="add-two"><button class="add-b del" id="ed-rm">${IC('trash-2', 16)} Remove</button></div>` : ''}
+        <div id="ed-top"><div id="ed-pj"></div></div><div id="ed-hist"></div><div id="ed-cats"></div><div id="ed-accs"></div><div id="ed-date"></div><div id="ed-nw"></div><div id="ed-fee"></div><div id="ed-extra"></div>${draft && draft.onRemove ? `<div class="add-two"><button class="add-b del" id="ed-rm">${IC('trash-2', 16)} Remove</button></div>` : ''}
         ${editing ? `<div class="add-two">${tx.type === 'expense' && !tx.feeOf ? `<button class="add-b" id="ed-sub">${IC('repeat', 16)} ${subOf(tx) ? 'Subscription' : 'It repeats'}</button>` : ''}${tx.type === 'expense' && !tx.feeOf && shopFor(tx) ? `<button class="add-b" id="ed-shop">🛍️ All ${esc(shopFor(tx).name.slice(0, 14))}</button>` : ''}
           <button class="add-b" id="ed-dup">${IC('copy-plus', 16)} Duplicate</button><button class="add-b del" id="ed-del">${IC('trash-2', 16)} Delete</button></div>` : ''}
       </div>
@@ -5684,8 +5689,11 @@ ${audio ? 'Their voice recording is attached.' : 'Question: ' + question}`;
       }
       // which project this money is for: only when Projects are on, or the entry has one already
       function paintPj() {
-        const box = q('#ed-pj'), p = pjGet(pj); if (st.type === 'transfer' || (!p && !pjActive().length)) { box.innerHTML = ''; return; }
-        box.innerHTML = p ? row('ed-proj', `<i class="badge emoji">${esc(pjEmoji(p))}</i>`, 'Project', esc(pjName(p))) : `<button class="pj-slim" id="ed-proj">${IC('chart-column', 15)} Project: <b>None</b><u>›</u></button>`;
+        const box = q('#ed-pj'), p = pjGet(pj), on = st.type !== 'transfer' && (!!p || !!pjActive().length), top = q('#ed-top');
+        top.classList.toggle('duo', on); if (on) top.append(q('#ed-date')); else q('#ed-accs').after(q('#ed-date'));   // side by side with the date, so it takes no extra space
+        if (top.dataset.on !== String(on)) { top.dataset.on = on; paintDate(); }
+        if (!on) { box.innerHTML = ''; return; }
+        box.innerHTML = row('ed-proj', p ? `<i class="badge emoji">${esc(pjEmoji(p))}</i>` : `<i class="badge li-b">${IC('chart-column', 18)}</i>`, 'Project', esc(p ? pjName(p) : 'None'));
         q('#ed-proj').onclick = () => pickProject(pj, (id) => { if (id === pj) return; pj = id; topId = subId = null; subRow = false; catTouched = !!id; paintPj(); paintCats(); });
       }
       function paintCats() {
@@ -5732,7 +5740,7 @@ ${audio ? 'Their voice recording is attached.' : 'Question: ' + question}`;
         paintFee();
       }
       function paintDate() {
-        q('#ed-date').innerHTML = row('ed-day', `<i class="badge li-b">${IC('calendar', 20)}</i>`, 'Date', esc(dayLabel(st.date)));
+        q('#ed-date').innerHTML = row('ed-day', `<i class="badge li-b">${IC('calendar', 20)}</i>`, 'Date', esc(q('#ed-top').classList.contains('duo') ? dayLabel(st.date).replace(/ · .*/, '') : dayLabel(st.date)));
         q('#ed-day').onclick = () => chooseDay(st.date, (v) => { st.date = v; paintDate(); });
       }
       // the fee you paid last time you moved money between these same two accounts
@@ -5913,7 +5921,10 @@ ${audio ? 'Their voice recording is attached.' : 'Question: ' + question}`;
         const sb = q('#ed-sub'); if (sb) sb.onclick = () => { close(); setTimeout(() => subOf(tx) ? editSub(subOf(tx)) : editSub(null, tx), 230); };
         const sh = q('#ed-shop'); if (sh) sh.onclick = () => { close(); setTimeout(() => showShop(shopFor(tx).k), 230); };
       }
-      paintAll();
+      // everything fits without scrolling: when it does not, the rows get smaller, then the keys
+      const mid = q('.add-mid'), fit = () => { if (/INPUT|TEXTAREA/.test((document.activeElement || {}).tagName)) return; if (box.dataset.fh !== String(innerHeight)) { box.dataset.fh = innerHeight; box.classList.remove('t1', 't2', 't3'); } for (const c of ['t1', 't2', 't3']) { if (mid.scrollHeight - mid.clientHeight < 2) return; box.classList.add(c); } };
+      paintAll(); fit();
+      new MutationObserver(fit).observe(mid, { childList: true, subtree: true }); if (window.ResizeObserver) new ResizeObserver(fit).observe(mid);
     } });
   }
 

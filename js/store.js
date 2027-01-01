@@ -73,7 +73,7 @@ const Store = (() => {
     if (!loaded) throw new Error('Your data is still loading. Close the app and open it again.');
     const db = await openDb();
     await new Promise((res, rej) => {
-      const t = db.transaction(STORE, 'readwrite');
+      const t = db.transaction(STORE, 'readwrite', { durability: 'strict' });
       t.objectStore(STORE).put(data, KEY);
       t.oncomplete = res; t.onerror = () => rej(t.error);
     });
@@ -84,7 +84,7 @@ const Store = (() => {
   async function setBlob(key, value) {
     const db = await openDb();
     await new Promise((res, rej) => {
-      const t = db.transaction(STORE, 'readwrite'); t.objectStore(STORE).put(value, key);
+      const t = db.transaction(STORE, 'readwrite', { durability: 'strict' }); t.objectStore(STORE).put(value, key);
       t.oncomplete = res; t.onerror = () => rej(t.error);
     });
   }
