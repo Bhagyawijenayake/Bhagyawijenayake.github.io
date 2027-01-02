@@ -47,36 +47,71 @@ const Store = (() => {
   let dbp = null;
   let loaded = false, markReady; const ready = new Promise(r => markReady = r);
   let onSave = null;   // called after every save (Android safety copy)
+  // Android app: a second copy of the data in plain files, { read(), write(json, rev) }. Every save gets a higher number (data.rev),
+  // so when the database comes back empty or behind, the newer one of the two is used
+  let mirror = null, rev = 0, repaired = null;
 
   function openDb() {
     if (!dbp) dbp = new Promise((res, rej) => {
       const r = indexedDB.open(DB_NAME, 1);
       r.onupgradeneeded = () => r.result.createObjectStore(STORE);
       r.onsuccess = () => res(r.result);
-      r.onerror = () => rej(r.error);
+      r.onerror = () => { dbp = null; rej(r.error); };
     });
     return dbp;
   }
+  // a damaged database file keeps losing what is saved into it: throw the file away and start a new one
+  async function freshDb() {
+    let tpl; try { tpl = await getBlob('mmTemplate'); } catch (e) { }
+    try { (await openDb()).close(); } catch (e) { }
+    dbp = null;
+    await new Promise((res, rej) => { const r = indexedDB.deleteDatabase(DB_NAME); r.onsuccess = r.onblocked = res; r.onerror = () => rej(r.error); });
+    if (tpl) await setBlob('mmTemplate', tpl);
+  }
+  const good = (d) => !!d && Array.isArray(d.txs) && Array.isArray(d.accounts) && Array.isArray(d.categories);
 
   async function load() {
-    const db = await openDb();
-    const v = await new Promise((res, rej) => {
-      const t = db.transaction(STORE).objectStore(STORE).get(KEY);
-      t.onsuccess = () => res(t.result); t.onerror = () => rej(t.error);
-    });
-    data = v || emptyData(); loaded = true; markReady();
+    const copy = mirror ? mirror.read().catch(e => { console.warn('second copy', e); return null; }) : null;
+    let v, err = null;
+    try {
+      const db = await openDb();
+      v = await new Promise((res, rej) => {
+        const t = db.transaction(STORE).objectStore(STORE).get(KEY);
+        t.onsuccess = () => res(t.result); t.onerror = () => rej(t.error);
+      });
+    } catch (e) { err = e; }
+    // files that don't answer must not keep the app closed, unless they are all we have
+    let c = await Promise.race([copy, new Promise(r => setTimeout(r, good(v) ? 3000 : 20000))]); if (!c || !good(c.data)) c = null;
+    const was = good(v) ? v.txs.length : 0;
+    if (c && !c.old && (!good(v) || (+c.data.rev || 0) > (+v.rev || 0))) {
+      data = c.data;   // the files are newer, or the database lost everything
+      if (data.txs.length && (!good(v) || data.txs.length !== was)) repaired = { n: data.txs.length, was };
+    } else if (c && c.old && !good(v) && c.data.txs.length) {
+      data = c.data; repaired = { n: data.txs.length, was, at: c.at };   // only a daily safety copy is left
+    } else if (err) throw err;   // nothing to repair it with: never save over it
+    else data = v || emptyData();
+    rev = +data.rev || 0;
+    loaded = true;
+    if (data !== v && (c || err)) {
+      try { if (!good(v)) await freshDb(); await save(); } catch (e) { console.warn('repair', e); }   // the files still have it: tried again at the next start
+    } else if (mirror && v && (!c || c.old)) mirror.write(JSON.stringify(data), rev).catch(() => {});   // first start with this version
+    markReady();
     if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
     return data;
   }
 
   async function save() {
     if (!loaded) throw new Error('Your data is still loading. Close the app and open it again.');
-    const db = await openDb();
-    await new Promise((res, rej) => {
-      const t = db.transaction(STORE, 'readwrite', { durability: 'strict' });
-      t.objectStore(STORE).put(data, KEY);
-      t.oncomplete = res; t.onerror = () => rej(t.error);
-    });
+    data.rev = rev = Math.max(rev, +data.rev || 0) + 1;
+    const file = mirror ? mirror.write(JSON.stringify(data), rev).then(() => true, e => { console.warn('second copy', e); return false; }) : null;
+    try {
+      const db = await openDb();
+      await new Promise((res, rej) => {
+        const t = db.transaction(STORE, 'readwrite', { durability: 'strict' });
+        t.objectStore(STORE).put(data, KEY);
+        t.oncomplete = res; t.onerror = t.onabort = () => rej(t.error);
+      });
+    } catch (e) { if (!file || !await file) throw e; console.warn('database', e); }   // saved in the files: the next start takes it from there
     if (onSave) onSave();
   }
 
@@ -145,6 +180,7 @@ const Store = (() => {
       if (i >= 0) {
         const old = data.txs[i];
         for (const k of ['mmUid', 'mmInUid', 'mmPair', 'sh', 'shT', 'mineSh']) if (old[k] && !(k in tx)) tx[k] = old[k];
+        if (old.goal && tx.type === 'transfer' && !('goal' in tx)) tx.goal = old.goal;
         data.txs[i] = tx;
       } else data.txs.push(tx);
     }
@@ -198,6 +234,6 @@ const Store = (() => {
       + data.categories.filter(c => !c.mmUid || (c.utime || 0) > since).length;
   }
 
-  return { START, ready, set onSave(f) { onSave = f; }, load, save, get, replace, uid, account, category, topCategory, effect, balances,
+  return { START, ready, set onSave(f) { onSave = f; }, set mirror(m) { mirror = m; }, get repaired() { return repaired; }, load, save, get, replace, uid, account, category, topCategory, effect, balances,
            upsertTx, addTxs, removeTxs, deleteTx, saveSplit, feeTx, upsertAccount, upsertCategory, emptyData, setBlob, getBlob, pendingChanges };
 })();

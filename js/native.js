@@ -58,35 +58,66 @@ const Native = (() => {
   // DATA = inside the app (survives updates). DOCUMENTS/Pocket Ledger = on the phone (also survives an uninstall; Android 11+).
   const COPY = /^pocket-ledger-auto-(\d{4}-\d\d-\d\d)(-\d+)?\.json$/;
   const copyDirs = () => [['DATA', 'safety'], ...((+(navigator.userAgent.match(/Android (\d+)/) || [])[1] || 0) >= 11 ? [['DOCUMENTS', 'Pocket Ledger']] : [])];
-  async function safetyCopy(json, day) {
+  const held = {};   // how many entries each copy has
+  async function safetyCopy(json, day, n) {
     const fs = P('Filesystem'); if (!fs) return 0;
     let ok = 0;
     for (const [directory, dir] of copyDirs()) {
       try {
         let old = []; try { old = (await fs.readdir({ path: dir, directory })).files.filter(f => COPY.test(f.name)); } catch (e) { }
-        // today's copy is much bigger than what we have now? Then keep it and write next to it.
+        // today's copy has clearly more entries than what we have now? Then keep it and write next to it.
         const today = old.filter(f => f.name.includes(day)).sort((a, b) => b.mtime - a.mtime)[0];
         let name = `pocket-ledger-auto-${day}.json`;
-        if (today) name = today.size > json.length * 2 ? `pocket-ledger-auto-${day}-${Date.now()}.json` : today.name;
+        const id = (x) => dir + '/' + x; if (today && !(id(today.name) in held)) { held[id(today.name)] = 0; try { held[id(today.name)] = JSON.parse((await fs.readFile({ path: dir + '/' + today.name, directory, encoding: 'utf8' })).data).txs.length; } catch (e) { } }
+        if (today) name = today.size > json.length * 2 || n < held[id(today.name)] * .9 ? `pocket-ledger-auto-${day}-${Date.now()}.json` : today.name;
         const put = (n) => fs.writeFile({ path: dir + '/' + n, data: json, directory, encoding: 'utf8', recursive: true });
         try { await put(name); } catch (e) { name = `pocket-ledger-auto-${day}-${Date.now()}.json`; await put(name); }   // a file left by an earlier install can't be overwritten
-        ok++;
+        held[id(name)] = n; ok++;
         const days = [...new Set([...old.map(f => f.name), name].map(n => n.match(COPY)[1]))].sort().reverse().slice(7);
         for (const f of old) if (days.includes(f.name.match(COPY)[1])) await fs.deleteFile({ path: dir + '/' + f.name, directory }).catch(() => {});
       } catch (e) { console.warn('safety copy', directory, e); }
     }
     return ok;
   }
-  // newest copy inside the app that has entries in it
+  // the copy inside the app from the newest day with entries in it; of more than one that day, the fullest
   async function lastCopy() {
     const fs = P('Filesystem'); if (!fs) return null;
     try {
       const l = (await fs.readdir({ path: 'safety', directory: 'DATA' })).files.filter(f => COPY.test(f.name)).sort((a, b) => b.mtime - a.mtime);
+      let best = null, day;
       for (const f of l) {
-        try { const d = JSON.parse((await fs.readFile({ path: 'safety/' + f.name, directory: 'DATA', encoding: 'utf8' })).data); if (d.txs.length) return { data: d, at: f.mtime }; } catch (e) { }
+        const on = f.name.match(COPY)[1]; if (best && on !== day) break;
+        try { const d = JSON.parse((await fs.readFile({ path: 'safety/' + f.name, directory: 'DATA', encoding: 'utf8' })).data); if (d.txs.length > (best ? best.data.txs.length : 0)) { best = { data: d, at: f.mtime }; day = on; } } catch (e) { }
       }
+      return best;
     } catch (e) { }
     return null;
+  }
+  // ---- second copy of the data, written at every save: two files in turn, so a write that is cut off never harms the other one ----
+  const SLOTS = ['live/a.json', 'live/b.json'];
+  let slot = 0, busy = null, next = null;
+  async function liveRead() {
+    const fs = P('Filesystem'); if (!fs) return null;
+    const got = await Promise.all(SLOTS.map(async path => {
+      try { const d = JSON.parse((await fs.readFile({ path, directory: 'DATA', encoding: 'utf8' })).data); return d && Array.isArray(d.txs) ? d : null; } catch (e) { return null; }
+    }));
+    const i = got[1] && (!got[0] || (+got[1].rev || 0) > (+got[0].rev || 0)) ? 1 : 0;
+    slot = 1 - i;   // the next write goes over the older or broken one
+    if (got[i]) return { data: got[i] };
+    if (localStorage.getItem('erased')) return null;
+    const c = await lastCopy(); return c && { ...c, old: true };
+  }
+  // while one write runs, only the newest waiting one is kept
+  function liveWrite(json) {
+    if (!P('Filesystem')) return Promise.reject(new Error('no files'));
+    if (busy || next) { if (!next) { next = {}; next.p = busy.catch(() => {}).then(() => { const j = next.json; next = null; return putLive(j); }); } next.json = json; return next.p; }
+    return putLive(json);
+  }
+  function putLive(json) {
+    const path = SLOTS[slot];
+    const p = busy = P('Filesystem').writeFile({ path, data: json, directory: 'DATA', encoding: 'utf8', recursive: true })
+      .then(() => { slot = 1 - slot; }).finally(() => { if (busy === p) busy = null; });
+    return p;
   }
   function onPause(cb) { const a = P('App'); if (a) a.addListener('pause', cb); }
 
@@ -147,6 +178,17 @@ const Native = (() => {
       return 'ok';
     } catch (e) { console.warn('notification', e); return 'unsupported'; }
   }
+  // a notification right now (budget alerts, ids 9400-9499). Answers false when this phone may not show it
+  async function notify(x) {
+    const ln = P('LocalNotifications'); if (!ln) return false;
+    try { if (await notifState(false) !== 'granted') return false;
+      await ln.schedule({ notifications: [{ id: x.id, title: x.title, body: x.body, largeBody: x.body, ...more(x), isExactNotification: false, smallIcon: 'ic_stat_ledger', iconColor: '#5b3bd1' }] }); return true;
+    } catch (e) { console.warn('alert', e); return false; }
+  }
+  function onBud(cb) { const ln = P('LocalNotifications'); if (ln) ln.addListener('localNotificationActionPerformed', (e) => { const x = e && e.notification && e.notification.extra; if (x && x.bud) cb(); }); }
+  // the phone's own fingerprint, face or PIN: { ok } or { none: true } when the phone has no screen lock
+  const unlock = (title) => P('PocketNative').unlock({ title });
+  const hideRecents = (on) => P('PocketNative').hideRecents({ on: !!on }).catch(() => {});
   async function testNotification() {
     const ln = P('LocalNotifications');
     if (await notifState(true) !== 'granted') return false;
@@ -209,6 +251,6 @@ const Native = (() => {
     const pn = P('PocketNative'); if (pn) pn.setBarColor({ color }).catch(() => {});
   }
 
-  return { getPic, onBack, on, ready, get info() { return info; }, saveFile, saveDoc, driveToken, driveClear, safetyCopy, lastCopy, onPause, notifState, setReminders, onDaily, setSubs, setOne, onBill, testNotification,
+  return { notify, onBud, unlock, hideRecents, liveRead, liveWrite, getPic, onBack, on, ready, get info() { return info; }, saveFile, saveDoc, driveToken, driveClear, safetyCopy, lastCopy, onPause, notifState, setReminders, onDaily, setSubs, setOne, onBill, testNotification,
     shareText: (text) => P('Share').share({ text }), onShared, onLink, onSmsTap, onResume, askSms, smsHealth, openPhone, readSms, statusBar, checkUpdate, installUpdate };
 })();

@@ -1,9 +1,9 @@
 // Main app: screens (Home / Stats / Accounts / More) and the transaction editor.
 (() => {
   const { esc, $, $$, money, short, MONTHS, pad, isoDate, today, parseDate, dayLabel, splitEmoji, colorFor, toast, sheet } = UI;
-  const APP_VERSION = 80;   // bump together with CACHE in sw.js
+  const APP_VERSION = 81;   // bump together with CACHE in sw.js
   // shown once on the website after it updates itself; write new lines for every version (Android reads "news" in android.json)
-  const WHATS_NEW = ['The Add screen now fits your phone without scrolling, also with Projects on', 'Each entry is now written to your phone right away'];
+  const WHATS_NEW = ['Savings goals: save for one thing and see how much to put away each month', 'Budget alerts: a message when a budget is nearly used, and when you go over'];
   const now = new Date();
   const S = {
     tab: 'trans', y: now.getFullYear(), m: now.getMonth(),
@@ -3026,6 +3026,7 @@ ${facts.text}` }] }],
       <div class="home-accs">${accs.map(a => `<button class="home-acc" data-hacc="${esc(a.id)}"><span>${accBadge(a)}<span>${esc(splitEmoji(a.name).emoji ? splitEmoji(a.name).label : a.name)}<small>${esc(no(a))}</small></span></span><b class="${(bal[a.id] || 0) < 0 ? 'exp' : ''}">${money(bal[a.id] || 0, false)}</b></button>`).join('')}</div>` : '',
       latest: `<div class="home-lbl">Latest <button id="list-all">See all</button></div>
       ${latest.length ? `<section class="day home-latest">${latest.map(t => txRow(t)).join('')}</section>` : '<p class="empty-msg">No entries yet.</p>'}`,
+      goals: homeGoals(),
       pjs: homeProjects(),
       cards: yourCards(),
     };
@@ -3033,8 +3034,8 @@ ${facts.text}` }] }],
       + homeOrder().map(k => B[k] ? `<div class="hblk" data-blk="${k}">${B[k]}</div>` : '').join('');
   }
   // ---------- HOME BLOCKS: hold any block to change their order ----------
-  const HOME_BLOCKS = { hero: ['wallet', 'Top card', 'Left this month and the next bill'], tip: ['lightbulb', 'Tip of the day', 'One Gemini tip'], buds: ['target', 'Budgets', 'Turns red when you go over'], latest: ['list', 'Latest entries', 'Your 4 newest entries'], pjs: ['chart-column', 'Projects', 'Profit or loss of your projects'], accs: ['landmark', 'Accounts', 'Your accounts, side by side'], cards: ['pin', 'Your cards', 'Week check-in and pinned questions'] };
-  const homeOrder = () => { let l = []; try { l = JSON.parse(localStorage.getItem('homeOrder') || '[]'); } catch (e) { l = []; } l = l.filter(k => HOME_BLOCKS[k]); if (l.length && !l.includes('buds')) l.splice(Math.max(l.indexOf('hero'), l.indexOf('tip')) + 1, 0, 'buds'); if (l.length && !l.includes('pjs')) l.splice(l.indexOf('latest') + 1, 0, 'pjs'); for (const k of Object.keys(HOME_BLOCKS)) if (!l.includes(k)) l.push(k); return l; };
+  const HOME_BLOCKS = { hero: ['wallet', 'Top card', 'Left this month and the next bill'], tip: ['lightbulb', 'Tip of the day', 'One Gemini tip'], buds: ['target', 'Budgets', 'Turns red when you go over'], latest: ['list', 'Latest entries', 'Your 4 newest entries'], goals: ['piggy-bank', 'Goals', 'What you are saving for'], pjs: ['chart-column', 'Projects', 'Profit or loss of your projects'], accs: ['landmark', 'Accounts', 'Your accounts, side by side'], cards: ['pin', 'Your cards', 'Week check-in and pinned questions'] };
+  const homeOrder = () => { let l = []; try { l = JSON.parse(localStorage.getItem('homeOrder') || '[]'); } catch (e) { l = []; } l = l.filter(k => HOME_BLOCKS[k]); if (l.length && !l.includes('buds')) l.splice(Math.max(l.indexOf('hero'), l.indexOf('tip')) + 1, 0, 'buds'); if (l.length && !l.includes('pjs')) l.splice(l.indexOf('latest') + 1, 0, 'pjs'); if (l.length && !l.includes('goals')) l.splice(l.indexOf('latest') + 1, 0, 'goals'); for (const k of Object.keys(HOME_BLOCKS)) if (!l.includes(k)) l.push(k); return l; };
   function arrangeHome() {
     sheet(`<div class="sheet-body arr"><div class="vo-head"><h3>Arrange Home</h3><button class="add-x" data-a="ok" aria-label="Done">${IC('x', 20)}</button></div>
       <p class="muted small">Drag a block by its handle to move it.</p><div class="arr-list" id="arr"></div>
@@ -3042,7 +3043,7 @@ ${facts.text}` }] }],
       ${localStorage.getItem('weekCardOff') === '1' ? `<button class="link-btn" id="arr-week">${IC('calendar-check', 14)} Show the week check-in again</button>` : ''}
       <button class="btn primary block" data-a="ok">Done</button></div>`, { onMount: (el, close) => {
       const box = el.querySelector('#arr');
-      const paint = (order) => { box.innerHTML = order.filter(k => k !== 'pjs' || homeProjects()).map(k => `<div class="arr-row" data-k="${k}"><span class="arr-h" aria-label="Drag">${IC('grip-vertical', 22)}</span><i>${IC(HOME_BLOCKS[k][0], 20)}</i><span><b>${HOME_BLOCKS[k][1]}</b><small>${HOME_BLOCKS[k][2]}</small></span></div>`).join(''); bind(); };
+      const paint = (order) => { box.innerHTML = order.filter(k => (k !== 'pjs' || homeProjects()) && (k !== 'goals' || homeGoals())).map(k => `<div class="arr-row" data-k="${k}"><span class="arr-h" aria-label="Drag">${IC('grip-vertical', 22)}</span><i>${IC(HOME_BLOCKS[k][0], 20)}</i><span><b>${HOME_BLOCKS[k][1]}</b><small>${HOME_BLOCKS[k][2]}</small></span></div>`).join(''); bind(); };
       const save = () => { localStorage.setItem('homeOrder', JSON.stringify($$('.arr-row', box).map(r => r.dataset.k))); render(); };
       function bind() {
         $$('.arr-row', box).forEach(row => {
@@ -3115,7 +3116,7 @@ ${facts.text}` }] }],
       goPage('list');
     });
     $$('[data-hacc]', root).forEach(b => b.onclick = () => openAccount(b.dataset.hacc));
-    on('#home-vo', () => openVoice()); on('#pj-all', () => { S.pjMore = false; goPage('pjs'); });
+    on('#home-vo', () => openVoice()); on('#pj-all', () => { S.pjMore = false; goPage('pjs'); }); on('#gl-all', () => { S.glMore = false; goPage('goals'); }); $$('[data-gl]', root).forEach(b => b.onclick = () => { S.glMore = false; glOpen(b.dataset.gl); });
     $$('[data-pj]', root).forEach(b => b.onclick = () => pjOpen(b.dataset.pj));
     $$('[data-yc]', root).forEach(b => b.onclick = () => { const id = b.dataset.yc; if (id === 'bills') return openSubs(); if (id === 'week') { const [a, c] = [isoDate(new Date(parseDate(today()).getTime() - ((parseDate(today()).getDay() + 6) % 7) * 864e5)), today()]; return openAsk(null, { q: 'This week', f: { what: 'spent', cats: [], people: [], accs: [], words: '', from: a, to: c, title: 'This week' } }); }
       const p = pins().find(x => x.id === id); if (p) openAsk(null, p); });
@@ -3231,6 +3232,7 @@ ${facts.text}` }] }],
     if (inSetup()) return viewSetup();
     if (S.page === 'pj' && !pjGet(S.pj)) S.page = 'pjs'; if (/^pjs?$/.test(S.page) && !pjOn()) S.page = 'home';
     if (S.page === 'pjs') return viewProjects(); if (S.page === 'pj') return viewProject();
+    if (S.page === 'goal' && !glGet(S.gl)) S.page = 'goals'; if (S.page === 'goals') return viewGoals(); if (S.page === 'goal') return viewGoal();
     if (!D().txs.length) return emptyState();
     if (filterOn() || S.searching) S.page = 'list';
     return S.page === 'todo' ? viewTodo() : S.page === 'list' ? viewList() : viewHome();
@@ -3278,6 +3280,7 @@ ${facts.text}` }] }],
   function bindTrans(root) {
     if (inSetup()) return bindSetup(root);
     if (S.page === 'pjs') return bindProjects(root); if (S.page === 'pj') return bindProject(root);
+    if (S.page === 'goals') return bindGoals(root); if (S.page === 'goal') return bindGoal(root);
     if (D().txs.length && S.page !== 'list') return S.page === 'todo' ? bindTodo(root) : bindHome(root);
     const pn = $('#pj-note', root); if (pn) pn.onclick = () => { S.pjMore = false; goPage('pjs'); };
     const th = $('#to-home', root); if (th) th.onclick = () => goPage('home');
@@ -3919,6 +3922,9 @@ ${facts.text}` }] }],
         <button id="m-subs">${menuIc('repeat')}<span>Bills and subscriptions<small>${subList().length ? `${subList().length} bill${subList().length > 1 ? 's' : ''} · next: ${esc((() => { const n = subList().map(s => [subDue(s), s.name]).sort()[0]; return n[1] + ', ' + dayLabel(n[0]); })())}` : 'Dialog, electricity, EMI, with a reminder'}</small></span></button>
         <div class="pj-mrow"><button id="m-pjs">${menuIc('chart-column')}<span>Projects<small>${pjOn() && pjAll().length ? `${pjAll().length} project${pjAll().length === 1 ? '' : 's'} · tap to open` : 'Profit or loss for a business or investment'}</small></span></button><label class="switch"><input type="checkbox" id="m-pjon" aria-label="Projects" ${pjOn() ? 'checked' : ''}><i></i></label></div>
         <button id="m-budget">${menuIc('target')}<span>Budget and savings<small>${planText(planOf())} · ${(n => n ? n + ' category budget' + (n > 1 ? 's' : '') : 'no category budgets')(budgetCats().length)}</small></span></button>
+        <button id="m-goals">${menuIc('piggy-bank')}<span>Savings goals<small>${glActive().length ? `${glActive().length} goal${glActive().length === 1 ? '' : 's'} · tap to open` : 'Save for one thing, like a phone or a trip'}</small></span></button>
+        <button id="m-balert">${menuIc('bell')}<span>Budget alerts<small>${baGet().on ? `On · at ${baGet().at}%${baGet().over ? ' and when you go over' : ''}` : 'Off'}</small></span></button>
+        ${Native.on ? `<button id="m-lock">${menuIc('lock')}<span>App lock<small>${lkOn() ? 'On · fingerprint or phone PIN' : 'Off · open the app with your fingerprint'}</small></span></button>` : ''}
         <button id="m-month">${menuIc('calendar-days')}<span>My months<small>Now: ${range(...curMonth())} · change the dates</small></span></button>
         <button id="m-cats">${menuIc('tag')}<span>Categories<small>Add, rename or remove categories</small></span></button>
         <div class="theme-row"><span class="theme-lbl">${menuIc('sun')}Look</span><div class="seg small theme-seg">${[['light', IC('sun', 15) + ' Light'], ['dark', IC('moon', 15) + ' Dark'], ['auto', IC('smartphone', 15) + ' Auto']].map(([v, l]) => `<button data-theme-pick="${v}" class="${(localStorage.getItem('theme') || 'light') === v ? 'on' : ''}">${l}</button>`).join('')}</div></div>
@@ -4106,7 +4112,7 @@ ${facts.text}` }] }],
     clearTimeout(copyT); copyT = null;
     if (!Native.on) return 0;
     await Store.ready;
-    return D().txs.length ? Native.safetyCopy(JSON.stringify(D()), today()) : 0;
+    return D().txs.length ? Native.safetyCopy(JSON.stringify(D()), today(), D().txs.length) : 0;
   }
   async function offerCopy() {
     if (D().txs.length || localStorage.getItem('erased')) return;
@@ -4138,6 +4144,7 @@ ${facts.text}` }] }],
     $('#m-pjon', root).onchange = (e) => pjSwitch(e.target.checked);
     $('#m-pjs', root).onclick = () => { if (!pjOn()) return pjSwitch(true); S.pjMore = true; goPage('pjs'); };
     $('#m-budget', root).onclick = openBudgetPage;
+    $('#m-goals', root).onclick = () => { S.glMore = true; goPage('goals'); }; $('#m-balert', root).onclick = openBudAlerts; const mlk = $('#m-lock', root); if (mlk) mlk.onclick = openLock;
     $$('[data-size-pick]', root).forEach(b => b.onclick = () => { localStorage.setItem('size', b.dataset.sizePick); document.documentElement.dataset.size = b.dataset.sizePick; render(); });
     const td = $('#m-tidy', root); if (td) td.onclick = openTidy;
     $('#m-subs', root).onclick = openSubs;
@@ -4305,6 +4312,253 @@ ${facts.text}` }] }],
         };
         if (!id) setTimeout(() => el.querySelector('#ce-name').focus(), 300);
       } });
+  }
+
+  // ---------- SAVINGS GOALS: save for one thing ----------
+  // D().goals = [{ id, name, target, by: '2027-06' or '', acc: the account it is kept in, base: saved before, done, created }]
+  // Money put in is a normal transfer with goal = its id (out of that account = money taken out), so changing or deleting the entry changes the goal.
+  const glAll = () => D().goals || [], glGet = (id) => glAll().find(g => g.id === id) || null, glActive = () => glAll().filter(g => !g.done);
+  const glName = (g) => splitEmoji(g.name).label || g.name, glEmoji = (g) => splitEmoji(g.name).emoji || '🎯';
+  const glTxs = (g) => D().txs.filter(t => t.goal === g.id && t.type === 'transfer'), glV = (g, t) => t.toAccountId === g.acc ? t.amount : t.accountId === g.acc ? -t.amount : 0;
+  const glUp = (v) => { const s = v >= 1000 ? 10 : 1; return Math.ceil(v / s - 1e-9) * s; };   // rounded up, so the last month is never short
+  const ymAdd = (n) => { const [y, m] = monthOf(...curMonth(), -n); return monthKey(y, m); };
+  const ymName = (k) => `${FULL[+k.slice(5) - 1]}${+k.slice(0, 4) === curMonth()[0] ? '' : ' ' + k.slice(0, 4)}`;
+  const ymLeft = (k) => { const [y, m] = curMonth(); return (+k.slice(0, 4) - y) * 12 + +k.slice(5) - 1 - m + 1; };   // months to save in, this one too
+  // { saved, left, n: months left, month: to put away every month, put: put away this month, due: still to put this month, p: 0-1 }
+  function glSum(g) {
+    const cur = curMonth(); let saved = +g.base || 0, put = 0;
+    for (const t of glTxs(g)) { const v = glV(g, t); saved += v; if (inPeriod(t, ...cur)) put += v; }
+    saved = cents(Math.max(0, saved)); put = cents(put);
+    const left = cents(Math.max(0, g.target - saved)), n = g.by ? ymLeft(g.by) : 0, rest = Math.max(0, g.target - Math.max(0, saved - put));
+    const month = n > 0 ? Math.min(cents(rest), glUp(rest / n)) : 0;
+    return { saved, left, n, month, put, rest, due: cents(Math.min(left, Math.max(0, month - put))), p: g.target ? Math.min(1, saved / g.target) : 0, late: !!g.by && n <= 0 && left > 0 };
+  }
+  function glRow(g) {
+    const s = glSum(g), r = !s.left ? ['✓', 'Reached'] : s.late ? [pjM(s.left), 'to go'] : s.n ? [pjM(s.month), 'a month'] : [pjM(s.left), 'to go'];
+    return `<button class="pj gl" data-gl="${esc(g.id)}"><span class="pj-e">${esc(glEmoji(g))}</span><span class="pj-m"><b>${esc(glName(g))}</b><small>${pjM(s.saved)} of ${pjM(g.target)}</small><span class="gl-bar"><i style="width:${s.p * 100}%"></i></span></span>
+      <span class="pj-r ${s.left ? '' : 'pj-g'}">${r[0]}<small>${r[1]}</small></span></button>`;
+  }
+  function homeGoals() {
+    const l = glActive(); if (!l.length) return '';
+    return `<div class="home-lbl">Goals <button id="gl-all">See all</button></div>${l.slice(0, 3).map(glRow).join('')}`;
+  }
+  const glOpen = (id) => { S.gl = id; goPage('goal'); };
+  function glBack() {
+    if (S.page === 'goal') return goPage('goals');
+    if (S.glMore) { S.glMore = false; goPage('home'); S.tab = 'more'; render(); } else goPage('home');
+  }
+  const glHead = (t, right = '') => `<header class="top pj-top"><button class="icon-btn" id="gl-back" aria-label="Back">${IC('arrow-left', 20)}</button><h1>${t}</h1>${right}</header>`;
+  function viewGoals() {
+    const act = glActive(), done = glAll().filter(g => g.done), sums = act.map(glSum), sum = (k) => cents(sums.reduce((a, s) => a + s[k], 0));
+    return glHead('Savings goals') + (act.length ? `<div class="pj-hero"><small>Saved for your goals</small><b>${pjM(sum('saved'))}</b><small>${sum('due') ? `${pjM(sum('due'))} more to put away this month` : sum('put') > 0 && sum('left') ? 'Done for this month ✓' : sum('left') ? `${pjM(sum('left'))} to go` : 'All reached 🎉'}</small></div>${act.map(glRow).join('')}`
+      : `<div class="pj-none"><i>🎯</i><b>No goals yet</b><small>Save for one thing, like a phone or a trip. See how much to put away each month.</small></div>`)
+      + `<button class="btn primary block" id="gl-new">${IC('plus', 18)} New goal</button>${done.length ? `<details class="pj-done"><summary>Finished goals (${done.length})</summary>${done.map(glRow).join('')}</details>` : ''}`;
+  }
+  function bindGoals(root) {
+    $('#gl-back', root).onclick = glBack; $('#gl-new', root).onclick = () => editGoal();
+    $$('[data-gl]', root).forEach(b => b.onclick = () => glOpen(b.dataset.gl));
+  }
+  // what if you save another amount: [[a month, 'May']]
+  function glWhat(s) {
+    if (!s.left) return [];
+    const nice = (v) => { const k = Math.pow(10, Math.max(0, Math.floor(Math.log10(v)) - 1)) * 5; return v >= 100 ? Math.round(v / k) * k : Math.ceil(v); };
+    const base = s.month || s.rest / 12, l = s.month ? [nice(base * 1.25), s.month, nice(base * .75)] : [nice(s.rest / 3), nice(s.rest / 6), nice(base)];
+    return [...new Set(l)].filter(v => v > 0).sort((a, b) => b - a).map(v => [v, Math.max(1, Math.ceil(s.rest / v - 1e-9))]).filter(x => x[1] <= 600).map(([v, k]) => [v, ymName(ymAdd(k - 1))]);
+  }
+  function viewGoal() {
+    const g = glGet(S.gl), s = glSum(g), C = 2 * Math.PI * 70, what = glWhat(s), list = glTxs(g).sort(sortTx), [, cm] = curMonth();
+    const card = !s.left ? ['🎉 You have all the money', pjM(s.saved), g.done ? 'This goal is finished' : 'Bought it? Finish the goal in its settings', 'good']
+      : s.late ? ['The date has passed', `${pjM(s.left)} to go`, 'Pick a new date in its settings', 'bad'] : !s.n ? ['Still to save', pjM(s.left), 'No date. Save when you can', '']
+      : s.due ? ['To put away this month', pjM(s.due), `${pjM(s.left)} to go · ${s.n} month${s.n === 1 ? '' : 's'} left`, ''] : [`Done for ${FULL[cm]} ✓`, pjM(s.put), `${pjM(s.left)} to go · ${s.n} month${s.n === 1 ? '' : 's'} left`, 'good'];
+    return glHead(esc(glName(g)), `<button class="icon-btn" id="gl-menu" aria-label="Goal settings">${IC('settings', 20)}</button>`) + `
+      <div class="gl-top"><div class="gl-ring"><svg viewBox="0 0 170 170" aria-hidden="true"><circle cx="85" cy="85" r="70"/>${s.p ? `<circle class="v" cx="85" cy="85" r="70" stroke-dasharray="${C * s.p} ${C}"/>` : ''}</svg><em>${esc(glEmoji(g))}</em></div>
+        <b>${pjM(s.saved)}</b><small>of ${pjM(g.target)}${g.by ? ` · by ${FULL[+g.by.slice(5) - 1]} ${g.by.slice(0, 4)}` : ''}</small></div>
+      <div class="pj-hero ${card[3]}"><small>${card[0]}</small><b>${card[1]}</b><small>${card[2]}</small></div>
+      ${g.done || !s.left ? '' : `<button class="save-big gl-add" id="gl-add">＋ Add money</button>`}
+      ${what.length ? `<div class="pj-c"><h4>If you save</h4>${what.map(([v, w]) => `<div class="pj-ln"><span>${pjM(v)} a month</span><b>Ready in ${w}</b></div>`).join('')}</div>` : ''}
+      ${list.length || +g.base > 0 ? `<div class="pj-c"><h4>Money in this goal</h4>${list.slice(0, 30).map(t => `<button class="pj-ln" data-gt="${esc(t.id)}"><span>${esc(dayLabel(t.date))}</span><b>${pjSign(glV(g, t))}</b></button>`).join('')}${+g.base > 0 ? `<div class="pj-ln"><span>Already saved</span><b>${pjM(+g.base)}</b></div>` : ''}</div>` : ''}`;
+  }
+  function bindGoal(root) {
+    const g = glGet(S.gl), a = $('#gl-add', root);
+    $('#gl-back', root).onclick = glBack; $('#gl-menu', root).onclick = () => glMenu(g); if (a) a.onclick = () => glMoney(g);
+    $$('[data-gt]', root).forEach(b => b.onclick = () => openEditor(D().txs.find(t => t.id === b.dataset.gt)));
+  }
+  const numIn = (v) => { const n = parseFloat(String(v).replace(/[, ]/g, '')); return n > 0 ? cents(n) : 0; };
+  // 150000 is shown as 150,000 while you type
+  function commas(i) { i.addEventListener('input', () => { const raw = i.value.replace(/[^\d.]/g, ''), [a, ...b] = raw.split('.'), at = i.value.length - (i.selectionStart || 0); i.value = a.replace(/^0+(?=\d)/, '').replace(/\B(?=(\d{3})+$)/g, ',') + (b.length ? '.' + b.join('').slice(0, 2) : ''); const p = Math.max(0, i.value.length - at); try { i.setSelectionRange(p, p); } catch (e) { } }); }
+  const glHome = () => (D().accounts.filter(a => !a.hidden && isSavings(a))[0] || {}).id || '';
+  const glAcc = (id) => { const a = Store.account(id); return a ? accName(a) : '🐷 New account: Savings'; };
+  function editGoal(g) {
+    let emoji = g ? glEmoji(g) : '🎯', by = g ? g.by : ymAdd(5), acc = g ? g.acc : glHome(), busy = false; const was = g ? glSum(g) : null;
+    sheet(`<div class="same"><div class="add-top"><button class="add-x" data-a="x" aria-label="Close">✕</button><h3>${g ? 'Edit goal' : 'New goal'}</h3></div><div class="same-mid gl-ed">
+      <label class="add-h" for="gl-n">What are you saving for?</label><div class="ce-head"><button class="ce-big" id="gl-e" aria-label="Pick a picture">${esc(emoji)}</button><input class="input ce-name" id="gl-n" value="${esc(g ? glName(g) : '')}" maxlength="40" placeholder="Name, e.g. Phone" autocomplete="off"></div>
+      <label class="add-h" for="gl-t">How much?</label><input class="input" id="gl-t" inputmode="decimal" autocomplete="off" placeholder="0" value="${g ? pjM(g.target) : ''}">
+      <p class="add-h">By when?</p><div class="chip-row wrap" id="gl-by"></div>
+      ${g ? '' : `<label class="add-h" for="gl-b">Already saved <small>optional</small></label><input class="input" id="gl-b" inputmode="decimal" autocomplete="off" placeholder="0">
+      <p class="add-h">Where do you keep it?</p><button class="big-row" id="gl-a"></button>`}
+      <div class="pj-hero" id="gl-r"></div></div><div class="same-foot"><button class="save-big" data-a="ok">${g ? '✓ Save' : 'Save goal'}</button></div></div>`, { full: true, onMount: (el, close) => {
+      const q = (s) => el.querySelector(s), nm = q('#gl-n'), tg = q('#gl-t'), bs = q('#gl-b');
+      const have = () => g ? cents(Math.max(0, was.saved - was.put)) : bs ? numIn(bs.value) : 0;
+      const calc = () => {
+        const t = numIn(tg.value), rest = Math.max(0, t - have()), n = by ? ymLeft(by) : 0, box = q('#gl-r'); box.hidden = !t;
+        const [a, b, c] = !rest ? ['You already have it', pjM(t), ''] : n > 0 ? ['Put away every month', pjM(Math.min(rest, glUp(rest / n))), n === 1 ? `Only this month, ${ymName(by)}` : `${n} months, ${FULL[curMonth()[1]]} to ${ymName(by)}`] : by ? ['The date has passed', `${pjM(rest)} to go`, 'Pick a new date'] : ['Still to save', pjM(rest), 'No date. Save when you can'];
+        box.innerHTML = `<small>${a}</small><b>${b}</b>${c ? `<small>${c}</small>` : ''}`;
+      };
+      const dates = () => {
+        const l = [[ymAdd(2), '3 months'], [ymAdd(5), '6 months'], [ymAdd(11), '1 year'], ['', 'No date']], own = !l.some(x => x[0] === by);
+        q('#gl-by').innerHTML = l.map(([k, t]) => `<button class="chip ${k === by ? 'sel' : ''}" data-by="${k}">${t}</button>`).join('') + `<button class="chip ${own ? 'sel' : ''}" data-by="pick">${own ? ymName(by) : 'Pick a month'}</button>`;
+        $$('[data-by]', el).forEach(b => b.onclick = () => {
+          const set = (k) => { by = k; dates(); calc(); }; if (b.dataset.by !== 'pick') return set(b.dataset.by);
+          pickList('By which month?', `<div class="chip-row wrap">${Array.from({ length: 36 }, (_, i) => ymAdd(i)).map(k => `<button class="chip ${k === by ? 'sel' : ''}" data-pick="${k}">${ymName(k)}</button>`).join('')}</div>`, set);
+        });
+      };
+      const where = () => { const b = q('#gl-a'); if (b) b.innerHTML = `<span>${glAcc(acc)}</span><u>›</u>`; };
+      dates(); calc(); where(); commas(tg); tg.addEventListener('input', calc); if (bs) { commas(bs); bs.addEventListener('input', calc); }
+      q('#gl-e').onclick = () => pickEmoji(e => { emoji = e; q('#gl-e').textContent = e; });
+      if (q('#gl-a')) q('#gl-a').onclick = () => pickAccount('Where do you keep it?', null, (id) => { acc = id === 'turn' ? '' : id; where(); }, glHome() ? '' : '＋ Make a new account called Savings');
+      q('[data-a=x]').onclick = close;
+      q('[data-a=ok]').onclick = async () => {
+        const typed = splitEmoji(nm.value.trim()), name = (typed.emoji ? typed.label : nm.value).trim(), t = numIn(tg.value);
+        if (!name) { toast('Give it a name'); return nm.focus(); } if (!t) { toast('How much does it cost?'); return tg.focus(); } if (busy) return; busy = true;
+        const full = `${typed.emoji || emoji} ${name}`;
+        if (g) { Object.assign(g, { name: full, target: t, by }); await Store.save(); close(); render(); return toast('Saved'); }
+        if (!Store.account(acc)) { const gs = D().groups, gr = gs.find(x => /sav/i.test(x.name)) || gs[gs.length - 1], a = { name: 'Savings', groupId: gr && gr.id, hidden: false, person: false, savings: true }; await Store.upsertAccount(a); acc = a.id; }
+        const ng = { id: Store.uid(), name: full, target: t, by, acc, base: have(), done: false, created: Date.now() };
+        D().goals = [...glAll(), ng]; await Store.save(); close(); toast('Goal saved'); glOpen(ng.id);
+      };
+      if (!g) setTimeout(() => nm.focus(), 350);
+    } });
+  }
+  // put money in (out = take money out of the goal)
+  function glMoney(g, out) {
+    const s = glSum(g), usual = localStorage.getItem('lastAcc_transfer'), ok = (id) => { const a = Store.account(id); return a && !a.hidden && !isPerson(a) && id !== g.acc; };
+    const keep = Store.account(g.acc), bal = Store.balances(), cand = [usual, ...homeAccs().filter(a => !isSavings(a)).map(a => a.id), ...D().accounts.map(a => a.id)].filter(ok);
+    let other = (!out && cand.find(id => (bal[id] || 0) >= Math.max(1, s.due))) || cand[0] || '', busy = false;   // one with enough money in it
+    const line = (l, id, tap) => `<${tap ? 'button' : 'div'} class="big-row" ${tap ? 'id="gm-a"' : ''}><span><small>${l}</small>${Store.account(id) ? accName(Store.account(id)) : 'Pick an account'}</span>${Store.account(id) ? `<em>${money(bal[id] || 0, false)}</em>` : ''}${tap ? '<u>›</u>' : ''}</${tap ? 'button' : 'div'}>`;
+    if (!keep) return toast('The account of this goal is gone. Pick another one in its settings');
+    sheet(`<div class="same"><div class="add-top"><button class="add-x" data-a="x" aria-label="Close">✕</button><h3>${out ? 'Take money out of' : 'Add money to'} ${esc(glName(g))}</h3></div><div class="same-mid gl-ed">
+      <div class="gl-amt"><small>${esc(D().settings.currency)}</small><input id="gm-v" inputmode="decimal" autocomplete="off" aria-label="Amount" placeholder="0" value="${out ? '' : pjM(s.due || (s.n > 0 ? Math.min(s.month, s.left) : 0)).replace(/^0$/, '')}"></div>
+      <div id="gm-box"></div><div class="pj-c"><h4>${esc(glEmoji(g))} ${esc(glName(g))}</h4><div class="pj-ln"><span>Now</span><b>${pjM(s.saved)}</b></div><div class="pj-ln"><span>After this</span><b id="gm-n"></b></div><span class="gl-bar"><i id="gm-i"></i></span></div>
+      <p class="pj-hint">This moves your own money. It does not count as spending.</p>${out ? '' : `<button class="link-btn" id="gm-c">It is already in ${esc(accLabel(keep))}. Only count it</button>`}</div>
+      <div class="same-foot"><button class="save-big" data-a="ok"></button></div></div>`, { full: true, onMount: (el, close) => {
+      const q = (x) => el.querySelector(x), inp = q('#gm-v'), val = () => numIn(inp.value);
+      const calc = () => { const v = val(), a = cents(Math.max(0, s.saved + (out ? -v : v))); q('#gm-n').textContent = `${pjM(a)} of ${pjM(g.target)}`; q('#gm-i').style.width = Math.min(100, a / g.target * 100) + '%'; q('[data-a=ok]').textContent = v ? `✓ Move ${pjM(v)}` : '✓ Move'; };
+      const rows = () => { q('#gm-box').innerHTML = out ? line('From', g.acc) + line('To', other, true) : line('From', other, true) + line('To', g.acc); q('#gm-a').onclick = () => pickAccount(out ? 'Where does it go?' : 'Where is it now?', g.acc, (id) => { other = id; rows(); }); };
+      const end = async (f) => { const v = val(); if (!v) { toast('Type the amount'); return inp.focus(); } if (out && v > s.saved) return toast(`This goal has only ${pjM(s.saved)}`); if (busy) return; busy = true; await f(v); close(); render(); const now = glSum(g); if (!now.left && s.left) { setTimeout(confetti, 250); toast(`🎉 You reached your goal: ${glName(g)}`); } else toast(out ? 'Money taken out' : 'Saved for your goal ✓'); };
+      rows(); calc(); commas(inp); inp.addEventListener('input', calc); q('[data-a=x]').onclick = close;
+      q('[data-a=ok]').onclick = () => { if (!other) return toast('Pick an account'); end((v) => Store.upsertTx({ type: 'transfer', amount: v, date: today(), time: Date.now(), accountId: out ? g.acc : other, toAccountId: out ? other : g.acc, note: `Goal: ${glName(g)}`, goal: g.id })); };
+      if (q('#gm-c')) q('#gm-c').onclick = () => end(async (v) => { g.base = cents((+g.base || 0) + v); await Store.save(); });
+      if (!inp.value) setTimeout(() => inp.focus(), 350);
+    } });
+  }
+  function glMenu(g) {
+    sheet(`<div class="sheet-body pj-menu"><h3>${esc(glEmoji(g))} ${esc(glName(g))}</h3>${[['edit', 'pencil', 'Name, amount and date', ''], ['acc', 'landmark', 'Where you keep it', Store.account(g.acc) ? esc(accLabel(Store.account(g.acc))) : 'Pick an account'], ['out', 'undo-2', 'Take money out', 'Back to another account'], ['done', g.done ? 'rotate-ccw' : 'circle-check', g.done ? 'Open it again' : 'Finish goal', g.done ? 'To add more money' : 'You bought it, or you stop saving for it'], ['del', 'trash-2', 'Delete goal', 'Your money and entries stay']]
+      .filter(x => !(x[0] === 'out' && (g.done || !glSum(g).saved))).map(([k, i, t, s]) => `<button class="big-row ${k === 'del' ? 'pj-del' : ''}" data-a="${k}"><i class="badge li-b">${IC(i, 20)}</i><span>${t}${s ? `<small>${s}</small>` : ''}</span><u>›</u></button>`).join('')}</div>`, { onMount: (el, close) => {
+      const later = (f) => { close(); setTimeout(f, 230); };
+      const go = { edit: () => later(() => editGoal(g)), out: () => later(() => glMoney(g, true)),
+        // what was moved there stays counted: it becomes "already saved", because the old entries belong to the old account
+        acc: () => later(() => pickAccount('Where do you keep it?', g.acc, async (id) => { const v = glSum(g).saved; for (const t of glTxs(g)) { delete t.goal; t.utime = Date.now(); } Object.assign(g, { acc: id, base: v }); await Store.save(); render(); toast('Saved'); })),
+        done: async () => { g.done = !g.done; await Store.save(); close(); render(); toast(g.done ? 'Goal finished' : 'Goal is open again'); },
+        del: async () => { if (!await UI.confirm(`Delete ${glName(g)}?`, 'Your money stays in your accounts, and your entries stay in the app.', 'Delete', true)) return; for (const t of glTxs(g)) { delete t.goal; t.utime = Date.now(); } D().goals = glAll().filter(x => x !== g); await Store.save(); close(); goPage('goals'); toast('Goal deleted'); } };
+      $$('button[data-a]', el).forEach(b => b.onclick = go[b.dataset.a]);
+    } });
+  }
+
+  // ---------- BUDGET ALERTS: a notification when a budget is nearly used, and one when it is passed ----------
+  // kept on this phone: budAl = { on, at: 80, over }, budSeen = { m: '2027-01', c: { category: [level 0-2, budget] } }
+  const baGet = () => { const d = { on: true, at: 80, over: true }; try { return Object.assign(d, JSON.parse(localStorage.getItem('budAl') || '{}')); } catch (e) { return d; } };
+  const baLevel = (p, a) => p > 1 ? 2 : p >= a.at / 100 ? 1 : 0;
+  // quiet = only remember how things are now (the first start, another percent, a changed budget), so nothing old is told
+  async function baCheck(quiet) {
+    const a = baGet(), [y, m] = curMonth(), key = monthKey(y, m), spent = spentByTop(y, m), out = [], c = {}; let seen = null;
+    try { seen = JSON.parse(localStorage.getItem('budSeen')); } catch (e) { }
+    if (!seen || !seen.c) quiet = true; const old = !quiet && seen.m === key ? seen.c : {};
+    for (const k of budgetCats()) {
+      const s = spent.get(k.id) || 0, b = +k.budget, l = baLevel(s / b, a), w = old[k.id] || (seen && seen.c && seen.m === key && !quiet ? [l, b] : [0, b]);   // a new budget starts as it is now
+      c[k.id] = [w[1] === b ? Math.max(l, w[0]) : l, b];
+      if (!quiet && w[1] === b && l > w[0] && (!w[0] || a.over)) out.push({ k, s, b, l });
+    }
+    localStorage.setItem('budSeen', JSON.stringify({ m: key, c }));
+    if (!a.on || !out.length) return;
+    const list = out.length > 3 ? [{ title: `${out.length} budgets need a look`, body: out.map(x => `${budLabel(x.k).n}: ${x.l > 1 ? 'over' : Math.floor(x.s / x.b * 100) + '%'}`).join(', '), id: 9400 }]
+      : out.map(x => { const n = budLabel(x.k), t = `${n.e} ${n.n}`; return { id: 9401 + [...x.k.id].reduce((h, ch) => (h * 31 + ch.charCodeAt(0)) % 90, 0), title: x.l > 1 ? `${t} is over budget` : `${t}: ${Math.floor(x.s / x.b * 100)}% used`,
+        body: `You spent ${pjM(x.s)} of ${pjM(x.b)}. ` + (x.l > 1 ? `That is ${pjM(cents(x.s - x.b))} over.` : x.s < x.b ? `${pjM(cents(x.b - x.s))} left until ${+mEnd(y, m).slice(8)} ${FULL[+mEnd(y, m).slice(5, 7) - 1]}.` : 'Nothing is left.') }; });
+    for (const x of list) if (!await baShow(x)) setTimeout(() => toast(`${x.title}. ${x.body}`), 1600);   // no notifications here: say it in the app
+  }
+  async function baShow(x) {
+    if (Native.on) return Native.notify({ ...x, extra: { bud: 1 } });
+    if (!window.Notification || Notification.permission !== 'granted' || !navigator.serviceWorker || !navigator.serviceWorker.controller) return false;
+    try { await (await navigator.serviceWorker.ready).showNotification(x.title, { body: x.body, icon: 'icons/icon-192.png', tag: 'bud' + x.id }); return true; } catch (e) { return false; }
+  }
+  let baT = null; const baSoon = () => { clearTimeout(baT); baT = setTimeout(baCheck, 900); };
+  const sw2 = (id, t, s, on) => `<label class="big-row"><span>${t}<small>${s}</small></span><span class="switch"><input type="checkbox" id="${id}" ${on ? 'checked' : ''}><i></i></span></label>`;
+  const setPage = (title, paint) => sheet(`<div class="same bp st-p"><div class="add-top"><button class="add-x" data-a="back" aria-label="Back">‹</button><h3>${title}</h3></div><div class="same-mid"></div></div>`, { full: true, onMount: (el, close) => { el.querySelector('[data-a=back]').onclick = () => { close(); render(); }; paint(el.querySelector('.same-mid'), close); } });
+  function openBudAlerts() {
+    setPage('🔔 Budget alerts', (box, close) => {
+      const set = async (v) => { localStorage.setItem('budAl', JSON.stringify({ ...baGet(), ...v })); await baCheck(true); paint(); };
+      const paint = () => {
+        const a = baGet(), sp = spentByTop(...curMonth()), l = budgetCats().map(c => [c, (sp.get(c.id) || 0) / +c.budget]).sort((p, q) => q[1] - p[1]);
+        box.innerHTML = sw2('ba-on', 'Budget alerts', 'A message on your phone when a budget is nearly used', a.on)
+          + (a.on ? `<p class="add-h">First alert at</p><div class="st-seg">${[70, 80, 90].map(n => `<button data-at="${n}" class="${n === a.at ? 'on' : ''}">${n}%</button>`).join('')}</div>${sw2('ba-over', 'Also when I go over', 'A second message when a budget is passed', a.over)}` : '')
+          + (l.length ? `<div class="pj-c"><h4>Your budgets now</h4>${l.map(([c, p]) => { const n = budLabel(c); return `<div class="pj-ln"><span>${esc(n.e)} ${esc(n.n)}</span><b class="${p > 1 ? 'pj-x' : ''}">${Math.floor(p * 100)}%</b></div>`; }).join('')}</div><p class="pj-hint">The alert comes when you save an entry. You get each alert once a month for each budget.</p>`
+            : `<p class="pj-hint">You have no category budgets yet. Make one first, then the alerts can watch it.</p><button class="btn primary block" id="ba-mk">Make a budget</button>`) + '<div id="ba-perm"></div>';
+        box.querySelector('#ba-on').onchange = async (e) => { const on = e.target.checked; if (on) await askNotes(); set({ on }); };
+        const o = box.querySelector('#ba-over'); if (o) o.onchange = (e) => set({ over: e.target.checked });
+        $$('[data-at]', box).forEach(b => b.onclick = () => set({ at: +b.dataset.at }));
+        const mk = box.querySelector('#ba-mk'); if (mk) mk.onclick = () => { close(); setTimeout(openBudgetPage, 240); };
+        if (a.on) noteState().then(s => { const p = box.querySelector('#ba-perm'); if (s === 'granted' || !p) return;
+          p.innerHTML = `<p class="pj-hint"><b>Notifications are off on this ${Native.on ? 'phone' : 'browser'}.</b> Until you turn them on, the alert shows only inside the app.</p>${s === 'unsupported' ? '' : '<button class="btn primary block">Turn on notifications</button>'}`;
+          const b = p.querySelector('button'); if (b) b.onclick = async () => { if (await askNotes() !== 'granted' && Native.on) Native.openPhone('notif').catch(() => {}); paint(); }; });
+      }; paint();
+    });
+  }
+  const noteState = async () => Native.on ? Native.notifState(false) : window.Notification ? Notification.permission : 'unsupported';
+  const askNotes = async () => Native.on ? Native.notifState(true) : window.Notification ? Notification.requestPermission() : 'unsupported';
+
+  // ---------- APP LOCK (Android): the phone's own fingerprint, face or PIN ----------
+  // localStorage appLock = minutes away before it locks again ('' = off). The cover goes on whenever you leave, so the recent apps list shows no money
+  const lkMin = () => { const v = localStorage.getItem('appLock'); return v === null || v === '' ? null : +v; }, lkOn = () => Native.on && lkMin() !== null;
+  const LK = { locked: false, asking: false, left: 0, ended: 0 };
+  function lkCover(on) {
+    let c = document.getElementById('lock');
+    if (on && !c) { c = document.createElement('div'); c.id = 'lock'; c.innerHTML = `<img src="icons/icon-192.png" alt=""><h2>MoneyTalk is locked</h2><p>Your money stays private</p><button class="btn primary">Unlock</button>`; c.querySelector('button').onclick = lkAsk; document.body.append(c); if (document.activeElement) document.activeElement.blur(); }
+    if (!on && c) c.remove();
+    for (const e of document.body.children) if (e.id !== 'lock' && e.tagName !== 'SCRIPT') e.inert = on;
+    if (on) c.classList.toggle('ask', LK.locked);
+  }
+  async function lkAsk() {
+    if (LK.asking) return; LK.asking = true; let r;
+    try { r = await Native.unlock('Unlock MoneyTalk'); } catch (e) { r = { ok: false }; }
+    LK.asking = false; LK.ended = Date.now();
+    if (r.none) { localStorage.removeItem('appLock'); Native.hideRecents(false); toast('Your phone has no screen lock now, so the app lock is off'); }   // never locked out
+    if (r.ok || r.none) { LK.locked = false; LK.left = 0; lkCover(false); }
+  }
+  function lkStart() {
+    if (!Native.on) return;
+    if (lkOn()) { LK.locked = true; lkCover(true); Native.hideRecents(true); lkAsk(); }
+    Native.onPause(() => { if (!lkOn() || LK.asking || LK.locked) return; LK.left = Date.now(); lkCover(true); });
+    Native.onResume(() => {
+      if (!lkOn() || LK.asking) return;
+      if (!LK.locked) { const gone = Date.now() - LK.left; if (!LK.left || (gone >= 0 && gone < lkMin() * 60e3)) { LK.left = 0; return lkCover(false); } LK.locked = true; lkCover(true); }
+      if (Date.now() - (LK.ended || 0) > 1500) lkAsk();   // just cancelled: wait for a tap on Unlock
+    });
+  }
+  function openLock() {
+    setPage('🔒 App lock', (box) => {
+      const paint = () => {
+        const on = lkOn(), m = lkMin();
+        box.innerHTML = sw2('lk-on', 'Lock MoneyTalk', 'Ask for my fingerprint when the app opens', on)
+          + (on ? `<p class="add-h">Lock again</p><div class="st-seg">${[[0, 'Right away'], [1, 'After 1 min'], [5, 'After 5 min']].map(([v, t]) => `<button data-m="${v}" class="${v === m ? 'on' : ''}">${t}</button>`).join('')}</div>` : '')
+          + `<p class="pj-hint">It uses the fingerprint, face or PIN you already use to unlock your phone. There is no new PIN to remember.</p><div id="lk-no"></div>`;
+        $$('[data-m]', box).forEach(b => b.onclick = () => { localStorage.setItem('appLock', b.dataset.m); paint(); });
+        box.querySelector('#lk-on').onchange = async (e) => {   // both ways need your finger, so nobody else can turn it off
+          const want = e.target.checked; LK.asking = true; let r; try { r = await Native.unlock(want ? 'Turn on the app lock' : 'Turn off the app lock'); } catch (x) { r = { ok: false }; } LK.asking = false;
+          if (r.ok || (r.none && !want)) { if (want) localStorage.setItem('appLock', '1'); else localStorage.removeItem('appLock'); Native.hideRecents(want); toast(want ? 'App lock is on' : 'App lock is off'); }
+          paint();
+          if (r.none && want) { const n = box.querySelector('#lk-no'); n.innerHTML = '<p class="pj-hint"><b>Your phone has no screen lock.</b> Set a PIN or fingerprint for the phone first, then come back here.</p><button class="btn primary block">Open phone settings</button>'; n.querySelector('button').onclick = () => Native.openPhone('security').catch(() => {}); }
+        };
+      }; paint();
+    });
   }
 
   // ---------- PROJECTS: profit or loss ----------
@@ -6120,12 +6374,15 @@ ${audio ? 'Their voice recording is attached.' : 'Question: ' + question}`;
     if (inSetup() && setup && setup.step === 1) { setup.step--; render(); return true; }
     if (S.searching) { S.searching = false; S.search = ''; render(); return true; }
     if (S.tab === 'trans' && /^pjs?$/.test(S.page)) { pjBack(); return true; }
+    if (S.tab === 'trans' && /^goals?$/.test(S.page)) { glBack(); return true; }
     if (S.tab !== 'trans' || S.page !== 'home') { goPage('home'); return true; }
     toast('Press back again to exit'); return 'exit-next';
   });
 
-  Native.onBack(UI.nativeBack);
+  Native.onBack((exit) => LK.locked ? exit() : UI.nativeBack(exit));
+  lkStart();
 
+  if (Native.on) Store.mirror = { read: Native.liveRead, write: Native.liveWrite };
   Store.load().then(() => {
     // open on the month with the latest data if current month is empty
     const d = D(); [S.y, S.m] = curMonth();
@@ -6136,15 +6393,19 @@ ${audio ? 'Their voice recording is attached.' : 'Question: ' + question}`;
     render();
     // the phone closed the app while the voice screen was open: open it again with the cards
     if (localStorage.getItem('voiceOpen') === '1' && (vPending() || localStorage.getItem('voiceDraft'))) setTimeout(() => openVoice(), 300);
+    const fix = Store.repaired;   // the saved file was damaged and has been repaired
+    if (fix) setTimeout(() => sheet(`<div class="sheet-body"><h3>Your entries are back ✓</h3><p>The saved file on this phone was damaged. MoneyTalk repaired it by itself and brought back your <b>${fix.n.toLocaleString('en-US')}</b> entries.</p>
+      ${fix.at ? `<p class="muted">They come from the safety copy of ${esc(fmtWhen(fix.at))}. Please check if something you added after that is missing.</p>` : ''}
+      <div class="row-btns"><button class="btn primary" data-a="ok">OK</button></div></div>`, { onMount: (el, close) => { el.querySelector('[data-a=ok]').onclick = close; } }), 700);
     armAutoBackup();
     checkSms();
     setTimeout(webUpdated, 1500);
-    Store.onSave = remSoon;
+    Store.onSave = () => { remSoon(); baSoon(); }; baCheck(!localStorage.getItem('budSeen'));
     if (Native.on) {
       setTimeout(remAsk, 2500);
-      Store.onSave = () => { remSoon(); if (D().txs.length) localStorage.removeItem('erased'); clearTimeout(copyT); copyT = setTimeout(() => { safetyCopyNow(); subNotify(); }, 5000); };
+      Store.onSave = () => { remSoon(); baSoon(); if (D().txs.length) localStorage.removeItem('erased'); clearTimeout(copyT); copyT = setTimeout(() => { safetyCopyNow(); subNotify(); }, 5000); };
       Native.onPause(() => { if (remT) { clearTimeout(remT); remT = null; remRefresh(); } if (copyT) safetyCopyNow(); });
-      offerCopy(); safetyCopyNow(); subNotify(); Native.onBill(billTap);
+      offerCopy(); safetyCopyNow(); subNotify(); Native.onBill(billTap); Native.onBud(() => { document.querySelectorAll('#sheet-root .sheet-wrap').forEach(w => w.remove()); setTimeout(openBudgetView, 300); });
     }
     if (Native.on) Native.ready.then(() => { setTimeout(() => nativeUpdate(false), 4000); Native.onResume(() => nativeUpdate(false)); });
   }).catch(err => {   // could not read the saved data: say so, and never save over it

@@ -159,7 +159,7 @@ const Importer = (() => {
       if (deleted.has(t.mmUid)) continue;                       // deleted here, will be removed there on next send
       const mine = curByMm.get(t.mmUid);
       if (!mine) { if (cur.txs.find(x => x.id === t.id)) t.id = Store.uid(); cur.txs.push(fix(t)); st.added++; }
-      else if (newer(mine, t)) { const id = mine.id, feeOf = mine.feeOf, nw = mine.nw, tags = mine.tags, { shop, fx, ref, split, splitOf, sh, shT, mineSh, lost } = mine; Object.keys(mine).forEach(k => delete mine[k]); Object.assign(mine, fix(t), { id }); if (lost && mine.type === 'expense') mine.lost = true; if (feeOf) mine.feeOf = feeOf; if (nw) mine.nw = nw; if (tags) mine.tags = tags; if (shop) mine.shop = shop; if (fx) mine.fx = fx; if (ref) mine.ref = ref; if (split) mine.split = split; if (splitOf) mine.splitOf = splitOf; if (sh) mine.sh = sh; if (shT) mine.shT = shT; if (mineSh) mine.mineSh = true; st.updated++; }
+      else if (newer(mine, t)) { const id = mine.id, feeOf = mine.feeOf, nw = mine.nw, tags = mine.tags, { shop, fx, ref, split, splitOf, sh, shT, mineSh, lost, goal } = mine; Object.keys(mine).forEach(k => delete mine[k]); Object.assign(mine, fix(t), { id }); if (lost && mine.type === 'expense') mine.lost = true; if (goal && mine.type === 'transfer') mine.goal = goal; if (feeOf) mine.feeOf = feeOf; if (nw) mine.nw = nw; if (tags) mine.tags = tags; if (shop) mine.shop = shop; if (fx) mine.fx = fx; if (ref) mine.ref = ref; if (split) mine.split = split; if (splitOf) mine.splitOf = splitOf; if (sh) mine.sh = sh; if (shT) mine.shT = shT; if (mineSh) mine.mineSh = true; st.updated++; }
     }
     // gone from Money Manager -> remove here, unless it was changed here after the last sync
     cur.txs = cur.txs.filter(t => {
