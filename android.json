@@ -1,13 +1,14 @@
 {
   "test": {
-    "versionCode": 80,
-    "versionName": "80",
-    "url": "https://github.com/Bhagyawijenayake/Bhagyawijenayake.github.io/releases/download/android-v80/Pocket-Ledger-TEST.apk",
-    "notes": "The Add screen now fits your phone without scrolling, also with Projects on. Each entry is now written to your phone right away. From the next update, you can save a backup before you update.",
+    "versionCode": 81,
+    "versionName": "81",
+    "url": "https://github.com/Bhagyawijenayake/Bhagyawijenayake.github.io/releases/download/android-v81/Pocket-Ledger-TEST.apk",
+    "notes": "Savings goals: save for one thing and see how much to put away each month. Budget alerts: a message when a budget is nearly used, and when you go over. App lock: open MoneyTalk with your fingerprint or phone PIN (More, App lock). If the saved file on your phone is damaged, the app brings your entries back by itself.",
     "news": [
-      "The Add screen now fits your phone without scrolling, also with Projects on",
-      "Each entry is now written to your phone right away",
-      "From the next update, you can save a backup before you update"
+      "Savings goals: save for one thing and see how much to put away each month",
+      "Budget alerts: a message when a budget is nearly used, and when you go over",
+      "App lock: open MoneyTalk with your fingerprint or phone PIN (More, App lock)",
+      "If the saved file on your phone is damaged, the app brings your entries back by itself"
     ]
   }
 }
